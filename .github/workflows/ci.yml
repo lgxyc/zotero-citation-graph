@@ -34,6 +34,14 @@ jobs:
       - run: npm run verify
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm run test:browser
+      - name: Exercise the XPI in an isolated Zotero profile
+        timeout-minutes: 6
+        run: |
+          curl -fsSL --retry 3 https://download.zotero.org/client/release/10.0.11/Zotero-10.0.11_linux-x86_64.tar.xz -o "$RUNNER_TEMP/zotero.tar.xz"
+          sha256sum "$RUNNER_TEMP/zotero.tar.xz"
+          mkdir "$RUNNER_TEMP/client"
+          tar -xJf "$RUNNER_TEMP/zotero.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/client"
+          xvfb-run -a python3 scripts/zotero/run.py "$RUNNER_TEMP/client/zotero" build/*.xpi
       - name: Check release files
         working-directory: build
         run: |

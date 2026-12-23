@@ -14,7 +14,7 @@ export default [
 		}
 	},
 	{
-		files: ["bootstrap.js", "prefs.js", "src/*.js", "content/*.js", "dev/*.js"],
+		files: ["bootstrap.js", "prefs.js", "src/*.js", "content/*.js", "dev/*.js", "scripts/zotero/*.js"],
 		languageOptions: { sourceType: "script", globals: globals.browser }
 	},
 	{
