@@ -49,3 +49,11 @@ test("mark reference and citing groups as chronological inferences", () => {
 	assert.match(panel, /data-relation="earlier"><h3>参考文献<small>按年份推断/);
 	assert.match(panel, /data-relation="later"><h3>引用本文的文献<small>按年份推断/);
 });
+
+test("reserve the preview footer for the same actions as the panel", () => {
+	const [card, panel] = details({ reading: { name: "Read" } });
+	const footer = card.split("<footer>")[1].split("</footer>")[0];
+	assert.doesNotMatch(footer, /reading-marks/);
+	assert.match(footer, /data-open-pdf.*data-select/s);
+	assert.ok(panel.includes(footer));
+});

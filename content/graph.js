@@ -26,6 +26,9 @@
 	const abstractText = n => n.abstract?.trim() || (n.noteSummary ? "笔记摘要 · " + n.noteSummary : "");
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
+	const paperActions = `
+		<button class="btn" data-open-pdf aria-live="polite">打开 PDF</button>
+		<button class="btn" data-select>在 Zotero 中定位</button>`;
 	const paperTags = n => {
 		const tags = [...new Set(n.tags || [])].filter(Boolean);
 		return tags.length ? `<ul class="paper-tags" aria-label="标签">${tags.map(tag => `<li>${esc(tag)}</li>`).join("")}</ul>` : "";
@@ -867,17 +870,16 @@
 			const abstract = abstractText(n);
 			card.innerHTML = `
 				<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
-					<span>${esc(prefix?.[1] || n.group)}</span><button aria-label="关闭预览">×</button></header>
+					<span>${esc(prefix?.[1] || n.group)}</span><button class="btn dismiss" aria-label="关闭预览">×</button></header>
 				<div class="preview-body">
 					<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
 					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
+					${readingMarks(n)}
 					${paperTags(n)}
 					${abstract ? `<div id="preview-abstract" class="clamped">${esc(abstract)}</div>
 						<button aria-controls="preview-abstract" aria-expanded="false" hidden>展开摘要</button>` : ""}
 				</div>
-				<footer>${readingMarks(n)}
-					<button data-open-pdf aria-live="polite">打开 PDF</button>
-					<button data-select title="在 Zotero 中定位" aria-label="在 Zotero 中定位">定位</button></footer>`;
+				<footer>${paperActions}</footer>`;
 			card.querySelector("header button").onclick = () => this.hideCard();
 			this.bindPaperActions(card, n);
 			card.hidden = false;
@@ -936,10 +938,7 @@
 				<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
 				${paperTags(n)}
 				${abstractText(n) ? `<div class="abstract">${esc(abstractText(n))}</div>` : ""}
-				<div class="links">
-					<button class="btn" id="open-pdf" data-open-pdf aria-live="polite">打开 PDF</button>
-					<button class="btn" id="select" data-select>在 Zotero 中定位</button>
-				</div>
+				<div class="links">${paperActions}</div>
 				${section("earlier", "参考文献")}
 				${section("later", "引用本文的文献")}
 				${section("unknown", "同年或年份未知")}
