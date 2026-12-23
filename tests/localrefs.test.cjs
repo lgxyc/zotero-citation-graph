@@ -12,7 +12,7 @@ function paper(id, key, date, relatedItems, libraryID = 1) {
 	});
 }
 
-function fixture(items) {
+function fixture(items, overrides = {}) {
 	const Zotero = {
 		Prefs: { get: () => undefined },
 		Date: { strToDate: year => ({ year }) },
@@ -20,7 +20,7 @@ function fixture(items) {
 		Collections: { getByLibrary: () => [] },
 		CreatorTypes: { getPrimaryIDForType: () => 1 }
 	};
-	const context = vm.createContext({ Zotero });
+	const context = vm.createContext({ Zotero: { ...Zotero, ...overrides } });
 	for (const file of ["../content/reading", "resolver", "plugin"]) {
 		vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/", file + ".js"), "utf8"), context);
 	}
@@ -76,4 +76,76 @@ test("use only a labeled note summary when the original abstract is missing", as
 	const node = (await plugin.buildGraph()).nodes[0];
 	assert.equal(node.abstract, "");
 	assert.equal(node.noteSummary, "示例摘要");
+});
+
+test("use a bounded local PDF index only when no item or note abstract is available", async () => {
+	const reads = [];
+	const item = {
+		...paper(1, "a", 2024, []),
+		getBestAttachments: async () => [
+			{ isPDFAttachment: () => false },
+			{ isPDFAttachment: () => true, key: "missing" },
+			{ isPDFAttachment: () => true, key: "indexed" }
+		]
+	};
+	const items = [item, { ...item, id: 2, key: "b", getNotes: () => [4] },
+		{ ...item, id: 3, key: "c", getField: field => field === "abstractNote" ? "Original" : "" }];
+	const plugin = fixture(items, {
+		FullText: { getItemCacheFile: attachment => ({ path: attachment.key }) },
+		File: { getContentsAsync: async (name, charset, limit) => {
+			reads.push(name);
+			if (name === "missing") throw new Error("No cache");
+			assert.equal(charset, "utf-8");
+			assert.ok(limit > 0 && limit <= 16384);
+			return "Demo\nAbstract—This is a fictional paper with an indexed abstract.\nIndex Terms—Demo\nI. INTRODUCTION";
+		} }
+	});
+	const { nodes } = await plugin.buildGraph();
+	assert.deepEqual(reads, ["missing", "indexed"]);
+	assert.equal(nodes[0].pdfAbstract, "This is a fictional paper with an indexed abstract.");
+	assert.equal(nodes[1].noteSummary, "示例摘要");
+	assert.equal(nodes[2].abstract, "Original");
+});
+
+test("require a recognizable end to the PDF abstract", () => {
+	const plugin = fixture([]);
+	assert.equal(plugin.indexedAbstract("Demo\nABSTRACT\nFirst line\nsecond line.\n1. Introduction\nBody"), "First line\nsecond line.");
+	assert.equal(plugin.indexedAbstract("摘　要：示例内容。\n关键词：标签"), "示例内容。");
+	assert.equal(plugin.indexedAbstract("Abstract—Example.\nI. I NTRODUCTION\nText"), "Example.");
+	assert.equal(plugin.indexedAbstract("Abstract\nNo clear ending"), "");
+	assert.equal(plugin.indexedAbstract("This abstract is mentioned in the text.\nKeywords"), "");
+});
+
+test("remove IEEE publication footnotes interrupting a two-column abstract", () => {
+	const plugin = fixture([]);
+	const text = "Abstract—Our fictional\nReceived 1 May 2024; revised 3 June 2024.\nDigital Object Identifier 10.1109/DEMO.2024.123\npaper.\nIndex Terms—Example";
+	assert.equal(plugin.indexedAbstract(text), "Our fictional\npaper.");
+	assert.equal(plugin.indexedAbstract("【摘 要】示例。\n【关键词】主题"), "示例。");
+});
+
+test("read only the first page of a local unindexed PDF without requesting remote files", async () => {
+	const calls = [];
+	const item = {
+		...paper(1, "a", 2024, []),
+		getBestAttachments: async () => [1, 2].map(id => ({
+			id, isPDFAttachment: () => true, fileExists: async () => id === 2
+		}))
+	};
+	const plugin = fixture([item], {
+		FullText: { getItemCacheFile: () => ({ path: "missing" }) },
+		File: { getContentsAsync: async () => { throw new Error("Not indexed"); } },
+		PDFWorker: { getFullText: async (...args) => {
+			calls.push(args);
+			return { text: "Abstract\nA local paper.\n1 A Sample Section\nNot part of the abstract." };
+		} }
+	});
+	assert.equal((await plugin.buildGraph()).nodes[0].pdfAbstract, "A local paper.");
+	assert.deepEqual(calls, [[2, 1]]);
+});
+
+test("recognize flattened first-page text returned by Zotero PDFWorker", () => {
+	const plugin = fixture([]);
+	assert.equal(plugin.indexedAbstract("Authors Abstract Example of a local PDF abstract. 1 Introduction"), "Example of a local PDF abstract.");
+	assert.equal(plugin.indexedAbstract("Authors Abstract—Sample text. I. I NTRODUCTION Body"), "Sample text.");
+	assert.equal(plugin.indexedAbstract("This abstract is mentioned in the text. Keywords"), "");
 });

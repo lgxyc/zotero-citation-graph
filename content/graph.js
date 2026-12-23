@@ -23,7 +23,11 @@
 		</div>`;
 	const groupColor = (graph, name) => (graph.groups.find(g => g.name === name) || { color: "#888" }).color;
 	const visibleReadings = n => (n.reading?.matches || (n.reading ? [n.reading] : [])).filter(r => r.display !== "none");
-	const abstractText = n => n.abstract?.trim() || (n.noteSummary ? "笔记摘要 · " + n.noteSummary : "");
+	const abstractText = n => {
+		if (n.abstract?.trim()) return n.abstract.trim();
+		if (n.noteSummary) return "笔记摘要 · " + n.noteSummary;
+		return n.pdfAbstract ? "PDF 摘要 · " + n.pdfAbstract : "";
+	};
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
 	const paperActions = `
@@ -449,7 +453,7 @@
 		matches(n, query) {
 			if (!query || n.label.toLowerCase().includes(query)) return true;
 			if (n.papers) return false;
-			return [n.title, n.abstract, n.venue, n.outlet, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
+			return [n.title, abstractText(n), n.venue, n.outlet, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
 				.some(value => String(value || "").toLowerCase().includes(query));
 		},
 

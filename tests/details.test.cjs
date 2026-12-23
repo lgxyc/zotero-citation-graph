@@ -65,3 +65,8 @@ test("long abstracts are fully expanded in both views", () => {
 		assert.doesNotMatch(html, /clamped|展开摘要|<details/);
 	}
 });
+
+test("identify indexed PDF abstracts and preserve the source order", () => {
+	for (const html of details({ pdfAbstract: "<indexed>" })) assert.match(html, /PDF 摘要 · &lt;indexed&gt;/);
+	for (const html of details({ noteSummary: "Note", pdfAbstract: "Indexed" })) assert.doesNotMatch(html, /Indexed/);
+});

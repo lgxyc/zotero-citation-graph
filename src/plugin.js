@@ -434,10 +434,60 @@ var CitationGraph = {
 		};
 	},
 
+	indexedAbstract(text) {
+		// PDFWorker can return a page as one line, including section headings.
+		if (!text.trim().includes("\n")) {
+			text = text.replace(/\s+(?=(?:Abstract|ABSTRACT)\b|摘\s*要[：:])/, "\n")
+				.replace(/(?<=[.。!?])\s+(?=(?:[I1]\.?\s+)?i\s*ntroduction\b|index terms\b|key[ -]?words\b|关键词|引言)/i, "\n");
+		}
+		const heading = /^[^\S\r\n]*(?:abstract\b|【?摘[^\S\r\n]*要】?)[ \t\u3000]*[—–.:：-]?/im.exec(text);
+		if (!heading || heading.index > 4000) return "";
+		const body = text.slice(heading.index + heading[0].length);
+		const firstSection = body.search(/^1\.?[ \t]+[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){2,}[ \t]*$/m);
+		const marker = body.search(/^[^\S\r\n]*(?:index terms\b|key[ -]?words\b|ccs concepts\b|(?:\d{4} )?acm subject class|【?关\s*键\s*词|(?:[I1][.、]?\s*)?(?:i[ \t]*ntroduction\b|motivation\b|引\s*言|绪\s*论))|(?<=[.。])\s+(?=关键词[：:\s])/im);
+		const end = [marker, firstSection].filter(index => index >= 0).sort((a, b) => a - b)[0] ?? -1;
+		if (end <= 0 || end > 6000) return "";
+		// In two-column PDFs, the publication footnote can interrupt the abstract.
+		return body.slice(0, end).replace(/^(?:Manuscript )?Received \d[\s\S]*?Digital Object Identifier 10\.\S+[ \t]*$/im, "").replace(/\n{2,}/g, "\n").trim();
+	},
+
+	async pdfAbstract(item) {
+		if (!Zotero.FullText?.getItemCacheFile) return "";
+		for (const attachment of await item.getBestAttachments()) {
+			if (!attachment.isPDFAttachment()) continue;
+			let text;
+			try {
+				const file = Zotero.FullText.getItemCacheFile(attachment);
+				text = await Zotero.File.getContentsAsync(file.path, "utf-8", 16384);
+			}
+			catch {
+				// Unindexed and remote-only PDFs can have no local text cache.
+			}
+			if (!text && Zotero.PDFWorker?.getFullText && await attachment.fileExists()) {
+				text = (await Zotero.PDFWorker.getFullText(attachment.id, 1)).text;
+			}
+			const abstract = this.indexedAbstract(text || "");
+			if (abstract) return abstract;
+		}
+		return "";
+	},
+
 	async buildGraph(scope) {
 		let { items, groupOf, groups, name, libraryID } = await this.collectScope(scope);
 		const config = this.readingConfig();
 		let nodes = items.map(it => this.nodeOf(it, groupOf.get(it.id), config));
+		// Bound concurrent attachment lookups even when opening an entire library.
+		for (let i = 0; i < nodes.length; i += 8) {
+			await Promise.all(nodes.slice(i, i + 8).map(async (node, offset) => {
+				if (node.abstract?.trim() || node.noteSummary) return;
+				try {
+					node.pdfAbstract = await this.pdfAbstract(items[i + offset]);
+				}
+				catch (error) {
+					Zotero.logError(error);
+				}
+			}));
+		}
 		let edges = CitationGraphResolver.buildEdges(items);
 		return {
 			mode: "full",
