@@ -496,15 +496,20 @@ var CitationGraph = {
 		return this.selectGraph(this.scopeForSelection(win.ZoteroPane), win);
 	},
 
-	async selectGraph(scope, win) {
+	async selectGraph(scope, win, focusID) {
 		for (const [id, tab] of this._tabs) {
 			const current = tab.host.scope;
 			if (tab.win === win && current.type === scope.type
 				&& current.id === scope.id && current.libraryID === scope.libraryID) {
-				return win.Zotero_Tabs.select(id);
+				await win.Zotero_Tabs.select(id);
+				if (focusID) {
+					await tab.ready;
+					this.post(tab.iframe, { cg: "focus", focusID });
+				}
+				return;
 			}
 		}
-		return this.openGraph(scope, win);
+		return this.openGraph(scope, win, focusID);
 	},
 
 	async openGraphForItem(item) {
@@ -512,10 +517,10 @@ var CitationGraph = {
 		const pane = win.ZoteroPane;
 		const scope = pane.getSelectedLibraryID() === item.libraryID
 			? this.scopeForSelection(pane) : { type: "library", libraryID: item.libraryID };
-		return this.selectGraph(scope, win);
+		return this.selectGraph(scope, win, String(item.id));
 	},
 
-	async openGraph(scope, win = Zotero.getMainWindow()) {
+	async openGraph(scope, win = Zotero.getMainWindow(), focusID) {
 		if (!scope) return;
 		let doc = win.document;
 		let { name, libraryID } = await this.collectScope(scope);
@@ -530,8 +535,12 @@ var CitationGraph = {
 		iframe.setAttribute("flex", "1");
 		tab.container.appendChild(iframe);
 		let host = this.makeHost({ scope, libraryID, rename: name => win.Zotero_Tabs.rename(tab.id, `文献图谱 · ${name}`) });
-		this.whenLoaded(iframe).then(() => this.attachHost(iframe, host));
-		this._tabs.set(tab.id, { win, iframe, host });
+		const ready = this.whenLoaded(iframe).then(() => this.attachHost(iframe, host));
+		this._tabs.set(tab.id, { win, iframe, host, ready });
+		if (focusID) {
+			await ready;
+			this.post(iframe, { cg: "focus", focusID });
+		}
 	},
 
 	/** A content <browser> showing one of our pages, like Zotero's reader and feed-abstract views. */

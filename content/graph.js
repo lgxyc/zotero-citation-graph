@@ -72,6 +72,11 @@
 					this.state.query = this.el.search.value = "";
 				}
 				this.setGraph(graph);
+				if (this.pendingFocus) {
+					const node = this.byID.get(this.pendingFocus);
+					this.pendingFocus = null;
+					if (node) this.pin(node);
+				}
 			}
 			catch (e) {
 				if (this.graph) this.el.scopes.value = this.graph.current;
@@ -595,6 +600,11 @@
 			});
 		},
 
+		focusPaper(focusID) {
+			if (this.loading) this.pendingFocus = focusID;
+			else if (this.byID.has(focusID)) this.pin(this.byID.get(focusID));
+		},
+
 		pin(node) {
 			this.hideCard();
 			if (this.playback) this.stopPlayback();
@@ -1030,6 +1040,7 @@
 		}
 		else if (m.cg === "start") page.start(remoteHost);
 		else if (m.cg === "refresh") page.refresh();
+		else if (m.cg === "focus" && mode === "full") page.focusPaper(m.focusID);
 	});
 
 	if (window.CitationGraphHost) page.start(window.CitationGraphHost);       // development harness

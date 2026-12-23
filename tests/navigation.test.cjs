@@ -30,11 +30,32 @@ test("item pane follows the current saved search, collection or library", async 
 
 test("item navigation selects the existing tab for the same scope and window", async () => {
 	const { win, plugin, item } = fixture();
-	const selected = [];
+	const selected = [], messages = [];
+	plugin.post = (frame, message) => messages.push({ ...message });
 	win.Zotero_Tabs = { select: id => selected.push(id) };
 	plugin.openGraph = () => assert.fail("unexpected duplicate tab");
 	plugin._tabs.set("library", { win, host: { scope: { type: "library", libraryID: 1 } } });
 	plugin._tabs.set("search", { win, host: { scope: { type: "search", id: 8 } } });
 	await plugin.openGraphForItem(item);
 	assert.deepEqual(selected, ["search"]);
+	assert.deepEqual(messages, [{ cg: "focus", focusID: "42" }]);
+});
+
+test("an item link pins the latest requested paper when graph loading finishes", async () => {
+	const source = fs.readFileSync(path.join(__dirname, "../content/graph.js"), "utf8");
+	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
+		location: { hash: "" }
+	});
+	const pinned = [];
+	graph.el = { scopes: {}, panel: {} };
+	graph.host = { getGraph: async () => "{}" };
+	graph.setGraph = () => { graph.byID = new Map([["42", { id: "42" }], ["43", { id: "43" }]]); };
+	graph.pin = node => pinned.push(node.id);
+	const loading = graph.load();
+	graph.focusPaper("42");
+	graph.focusPaper("43");
+	await loading;
+	graph.focusPaper("42");
+	await graph.refresh();
+	assert.deepEqual(pinned, ["43", "42"]);
 });
