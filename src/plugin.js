@@ -505,9 +505,11 @@ var CitationGraph = {
 	},
 
 	async openGraphForItem(item) {
-		let collIDs = item.getCollections();
-		if (collIDs.length) return this.openGraph({ type: "collection", id: collIDs[0] });
-		return this.openGraph({ type: "library", libraryID: item.libraryID });
+		const win = Zotero.getMainWindow();
+		const pane = win.ZoteroPane;
+		const scope = pane.getSelectedLibraryID() === item.libraryID
+			? this.scopeForSelection(pane) : { type: "library", libraryID: item.libraryID };
+		return this.openGraph(scope, win);
 	},
 
 	async openGraph(scope, win = Zotero.getMainWindow()) {
