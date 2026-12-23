@@ -43,3 +43,9 @@ test("both views show all distinct tags as text", () => {
 test("keep the copyable label accessible without a visible caption", () => {
 	assert.match(details()[1], /<label class="short-label"><input aria-label="文献短标签" readonly value="Lee"/);
 });
+
+test("mark reference and citing groups as chronological inferences", () => {
+	const panel = details()[1];
+	assert.match(panel, /data-relation="earlier"><h3>参考文献<small>按年份推断/);
+	assert.match(panel, /data-relation="later"><h3>引用本文的文献<small>按年份推断/);
+});

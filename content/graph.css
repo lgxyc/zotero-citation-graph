@@ -245,3 +245,4 @@ svg.graph:active { cursor: grabbing; }
 
 .paper-tags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0; padding: 0; list-style: none; }
 .paper-tags li { min-width: 0; overflow-wrap: anywhere; padding: 2px 7px; border-radius: 5px; background: var(--panel-2); color: var(--accent); font-size: var(--text-secondary); }
+.panel h3 small { margin-left: 8px; font-size: var(--text-caption); color: var(--muted); font-weight: 400; letter-spacing: normal; }

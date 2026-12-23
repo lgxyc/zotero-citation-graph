@@ -37,6 +37,8 @@
 
 ## Explore a research thread
 
+The paper panel groups earlier and later related items as inferred references and citing papers. Same-year and undated links remain separate.
+
 **Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover over a paper to preview its abstract and expand longer text. The paper panel also shows the abstract. Both views list Zotero tags separately from reading status. If the field is empty, both views use a note paragraph labeled “摘要:” or “Abstract:” and identify its source.
 
 **Start with a paper.** Click a node to bring its neighbors into focus. The sidebar groups them by publication year and lets you open the PDF or locate the item in Zotero.

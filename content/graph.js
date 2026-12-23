@@ -924,7 +924,7 @@
 				const list = rows.length ? `<ul class="rel">${rows.map(({ other }) =>
 					`<li><span class="dot"></span><button data-id="${esc(other.id)}" title="${esc(other.title)}">${esc(other.label)}</button></li>`
 				).join("")}</ul>` : '<p class="rel-empty">暂无</p>';
-				return `<section data-relation="${key}"><h3>${title}</h3>${list}</section>`;
+				return `<section data-relation="${key}"><h3>${title}${key === "unknown" ? "" : "<small>按年份推断</small>"}</h3>${list}</section>`;
 			};
 			const authors = this.authors.filter(author => author.papers.includes(n));
 			panel.innerHTML = `
@@ -940,8 +940,8 @@
 					<button class="btn" id="open-pdf" data-open-pdf aria-live="polite">打开 PDF</button>
 					<button class="btn" id="select" data-select>在 Zotero 中定位</button>
 				</div>
-				${section("earlier", "较早的关联文献")}
-				${section("later", "较晚的关联文献")}
+				${section("earlier", "参考文献")}
+				${section("later", "引用本文的文献")}
 				${section("unknown", "同年或年份未知")}
 				${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
 					`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
