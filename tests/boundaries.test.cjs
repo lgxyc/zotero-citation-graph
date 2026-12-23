@@ -29,3 +29,16 @@ test("forced additions of ignored library, profile and build files fail the proj
 	for (const file of files) assert.ok(result.stderr.includes(file), result.stderr);
 	assert.doesNotMatch(result.stderr, /^prefs\.js$/m);
 });
+
+test("duplicated implementations and unused variables fail lint", async () => {
+	const code = "const unused = 1;\n" + ["left", "right"].map(name =>
+		`export function ${name}(value) {
+			const square = value * value;
+			const doubled = square + square;
+			return doubled - value;
+		}`).join("\n");
+	const [result] = await new ESLint().lintText(code, { filePath: "scripts/example.mjs" });
+	const rules = result.messages.map(m => m.ruleId);
+	assert.ok(rules.includes("no-unused-vars"));
+	assert.ok(rules.includes("sonarjs/no-identical-functions"));
+});

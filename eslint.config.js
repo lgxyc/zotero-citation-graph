@@ -1,9 +1,18 @@
 import js from "@eslint/js";
+import sonarjs from "eslint-plugin-sonarjs";
 import globals from "globals";
 
 export default [
 	{ ignores: ["content/lib/**", "build/**", ".agents/worktrees/**"] },
 	js.configs.recommended,
+	{
+		plugins: { sonarjs },
+		rules: {
+			"sonarjs/no-identical-functions": "error",
+			"sonarjs/no-duplicated-branches": "error",
+			"sonarjs/no-unused-collection": "error"
+		}
+	},
 	{
 		files: ["bootstrap.js", "prefs.js", "src/*.js", "content/*.js", "dev/*.js"],
 		languageOptions: { sourceType: "script", globals: globals.browser }
