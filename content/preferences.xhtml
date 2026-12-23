@@ -1,0 +1,28 @@
+<vbox xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+      xmlns:html="http://www.w3.org/1999/xhtml"
+      id="citation-graph-prefs" onload="CitationGraphPrefs.init()">
+	<groupbox>
+		<label><html:h2>文献图谱</html:h2></label>
+		<description>仅显示本地条目关联。箭头由早期文献指向后期文献。同年或年份缺失时不显示箭头。</description>
+	</groupbox>
+	<groupbox>
+		<label><html:h2>条目侧栏</html:h2></label>
+		<hbox align="center">
+			<label value="关联文献区域的初始高度（像素）" control="cg-ego-height"/>
+			<html:input id="cg-ego-height" type="number" min="120" max="900" style="width: 6em" preference="extensions.zotero.citationgraph.egoHeight"/>
+		</hbox>
+	</groupbox>
+	<groupbox>
+		<label><html:h2>阅读状态</html:h2></label>
+		<description>按从上到下的顺序使用第一个匹配的状态。没有条件的状态不参与匹配。若均未匹配，则使用默认状态。</description>
+		<html:div id="cg-rules"/>
+		<html:div id="cg-actions"/>
+		<html:p id="cg-feedback" role="status"/>
+		<html:details>
+			<html:summary>导入或导出配置</html:summary>
+			<html:p>导出后复制下方文本。导入时粘贴配置并预览，保存后生效。</html:p>
+			<html:textarea id="cg-json" rows="6" aria-label="阅读状态 JSON 配置" style="width:100%"/>
+			<html:div id="cg-transfer"/>
+		</html:details>
+	</groupbox>
+</vbox>

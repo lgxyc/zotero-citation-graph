@@ -1,0 +1,40 @@
+# Zotero Citation Graph user guide
+
+[简体中文](guide.zh-CN.md) · [Project home](../README.md)
+
+## Check your first link
+
+After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels.
+
+Solid lines come from Zotero Related Items. An arrow points from the earlier paper to the later one. Ties and missing publication years leave the line undirected. Check the bibliography to confirm an actual citation.
+
+## Explore
+
+Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. The item sidebar lists immediate neighbors.
+
+On the **图谱** tab, search for a title, author or venue. Switch between **关系图** (network) and **时间线** (timeline). Use the top-right button to collapse the sidebar.
+
+- **Select a paper.** Its **文献** panel groups earlier neighbors in orange, later ones in blue-violet and uncertain ones in gray. The labels “参考文献” and “引用本文的文献” are inferred from dates. Hiding arrows leaves the groups unchanged. Press Esc or click empty space to clear the selection.
+- **Return to the source.** Click **打开 PDF** to open the local PDF in Zotero or return to its existing reader tab. **在 Zotero 中定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field.
+- **Follow an author.** Dashed lines connect papers to a shared author. Enable author nodes under **显示**. Select a name or use the author menu to filter. Hiding author nodes keeps this filter active. Clear it with ×. Names must match across at least two papers, so identical names can merge people and spelling variants can split them.
+- **Watch the sequence.** Click **播放动画** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
+- **Adjust the view.** Under **外观**, change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **力度**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认外观和力度** resets these controls.
+
+## Reading status
+
+Open **Settings → 文献图谱 → 阅读状态**. The initial rules draw a green ring for the tag `已读` and an orange ring for `正在阅读`. All other papers default to `未读` with no marker. Add, remove or reorder states, edit their names, icons and colors, and choose a ring, fill or no marker. Click **保存阅读设置** to save, then **刷新数据** in the graph. The rules stay on this computer and leave Zotero items unchanged.
+
+For example, click **新增状态** and create **Review** for papers tagged `review` in the collection `This week`. Select **全部条件** (all conditions), add a tag equality test and a collection equality test, and move this state above **已读** if it should take precedence.
+
+Rules run from top to bottom. The first matching state wins. Each state can require all or any of its conditions. A state without conditions can serve as the fallback. Text comparisons are case-sensitive. Collection names refer to direct membership. Use Zotero field names such as `extra`. A saved position on any file attachment counts as reading progress, even on the first page.
+
+Under **导入或导出配置**, export and copy the JSON to share rules. Paste a configuration and click **预览导入** to review it. Imports and resets take effect after saving.
+
+To mark a paper as in progress when it has either a saved position or a manual tag, choose **任一条件** (any condition). Set **附件阅读进度** to **存在** and add a **标签** condition equal to `reading`. Place this state below **已读** so a completed paper with a saved position keeps its completed status.
+
+## Troubleshooting
+
+- **Only dots appear.** Check the Related pane in Zotero and include both papers in the current scope. Clear the author filter, restore hidden groups and click **刷新数据**. Shared authors and tags do not create solid links.
+- **The graph is off screen.** Click **适应窗口** to fit the graph. If only labels are missing, check text transparency under **外观**.
+- **A status looks wrong.** Check higher-priority rules, capitalization and direct collection membership. If the name is right but no color appears, check whether **节点显示** is set to **不标记** (no marker). Save and refresh the graph.
+- **A PDF will not open.** Click **在 Zotero 中定位** and check that Zotero can open a local PDF attachment for that item. The browser demo cannot open attachments or select items in Zotero.

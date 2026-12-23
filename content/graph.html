@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文献图谱</title>
+<link rel="stylesheet" href="graph.css">
+</head>
+<body>
+<div id="app" class="app" hidden></div>
+<div id="boot" class="boot">正在加载文献图谱…</div>
+<script src="lib/d3.min.js"></script>
+<script src="labels.js"></script>
+<script src="relations.js"></script>
+<script src="geometry.js"></script>
+<script src="graph.js"></script>
+<script>
+	// Outside Zotero (development): ?dev loads a sample host with example data.
+	if (location.search.includes("dev")) {
+		var s = document.createElement("script");
+		s.src = "../dev/sample-host.js";
+		document.body.appendChild(s);
+	}
+</script>
+</body>
+</html>

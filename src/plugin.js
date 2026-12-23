@@ -1,0 +1,695 @@
+/* exported CitationGraph */
+/* global Zotero, CitationGraphResolver, CGReading */
+
+"use strict";
+
+var CitationGraph = {
+	TAB_TYPE: "citationgraph",          // no "-" allowed: Zotero splits tab types on it
+	PALETTE: ["#2563a8", "#b45309", "#0d9488", "#7c3aed", "#be185d", "#4d7c0f", "#c2410c", "#a16207", "#0e7490", "#9333ea", "#dc2626", "#6b7280"],
+
+	id: null,
+	version: null,
+	rootURI: null,
+	_menuIDs: [],
+	_paneID: null,
+	_prefPaneID: null,
+	_tabs: new Map(),
+	_windows: new Set(),
+
+	log(msg) {
+		Zotero.debug(`Citation Graph: ${msg}`);
+	},
+
+	pref(name, fallback) {
+		let value = Zotero.Prefs.get(`citationgraph.${name}`);
+		return value === undefined || value === null || value === "" ? fallback : value;
+	},
+
+	// ------------------------------------------------------------------ lifecycle
+	async startup({ id, version, rootURI }) {
+		this.id = id;
+		this.version = version;
+		this.rootURI = rootURI;
+		this._egoFrames = new Set();
+		this._onMessage = event => this.handleMessage(event);
+		Zotero.CitationGraph = this;                       // reachable from the settings pane
+		// Tabs of our type must not be restored from a previous session: Zotero has no restore
+		// hook for them and would stop restoring the remaining tabs.
+		Zotero.initializationPromise.then(() => this.scrubSessionState()).catch(e => Zotero.logError(e));
+		let errors = [];
+		let step = async (name, fn) => {
+			try {
+				await fn();
+			}
+			catch (e) {
+				errors.push(`${name}: ${e && e.message ? e.message : e}`);
+				Zotero.logError(e);
+			}
+		};
+		await step("menus", () => this.registerMenus());
+		await step("section", () => this.registerSection());
+		await step("preferences", () => this.registerPrefPane());
+		for (let win of Zotero.getMainWindows()) {
+			this.onMainWindowLoad(win);
+		}
+		this.log(`started ${version}${errors.length ? `, errors: ${errors.join("; ")}` : ""}`);
+	},
+
+	shutdown() {
+		for (let [tabID, tab] of this._tabs) {
+			try {
+				tab.win.Zotero_Tabs.close(tabID);
+			}
+			catch {
+				// window already gone
+			}
+		}
+		this._tabs.clear();
+		for (let menuID of this._menuIDs) Zotero.MenuManager.unregisterMenu(menuID);
+		this._menuIDs = [];
+		if (this._paneID) Zotero.ItemPaneManager.unregisterSection(this._paneID);
+		this._paneID = null;
+		if (this._prefPaneID) Zotero.PreferencePanes.unregister(this._prefPaneID);
+		this._prefPaneID = null;
+		for (let win of this._windows) this.onMainWindowUnload(win);
+		delete Zotero.CitationGraph;
+	},
+
+	onMainWindowLoad(win) {
+		if (this._windows.has(win)) return;
+		this._windows.add(win);
+		try {
+			// A live update can leave the previous version's Fluent bundle in the window.
+			win.document.querySelector('link[rel="localization"][href="citation-graph.ftl"]')?.remove();
+			win.MozXULElement.insertFTLIfNeeded("citation-graph.ftl");
+		}
+		catch (e) {
+			Zotero.logError(e);
+		}
+
+		try {
+			this.addToolbarButton(win);
+		}
+		catch (e) {
+			Zotero.logError(e);
+		}
+
+		// Belt and braces for the session-restore problem described in startup()
+		try {
+			let hooks = win.Zotero_Tabs && win.Zotero_Tabs.tabHooks;
+			if (hooks && hooks.restoreState) {
+				hooks.restoreState[this.TAB_TYPE] = async () => ({ itemID: null });
+			}
+		}
+		catch (e) {
+			Zotero.logError(e);
+		}
+	},
+
+	onMainWindowUnload(win) {
+		for (let [tabID, tab] of [...this._tabs]) {
+			if (tab.win === win) this._tabs.delete(tabID);
+		}
+		win.document?.getElementById("citation-graph-toolbar")?.remove();
+		win.document?.querySelector('link[rel="localization"][href="citation-graph.ftl"]')?.remove();
+		this._windows.delete(win);
+	},
+
+	/** RPC endpoint for the pages: {cg:"call", id, method, args} from one of our iframes → the iframe's current host. */
+	_onMessage: null,
+
+	frames() {
+		let frames = [...this._tabs.values()].map(t => t.iframe);
+		for (let f of this._egoFrames) frames.push(f);
+		return frames.filter(f => f && f.contentWindow);
+	},
+
+	async handleMessage(event) {
+		let m = event.data;
+		if (!m || typeof m !== "object" || (m.cg !== "call" && m.cg !== "ready")) return;
+		let iframe = this.frames().find(f => f._cgWin === event.currentTarget || f.contentWindow === event.currentTarget);
+		if (!iframe) return;
+		if (m.cg === "ready") {
+			if (iframe._cgHost) this.post(iframe, { cg: "start" });
+			return;
+		}
+		let host = iframe._cgHost;
+		let reply = { cgReply: m.id, ok: false };
+		try {
+			if (!host || typeof host[m.method] !== "function") throw new Error(`unknown host method ${m.method}`);
+			let result = await host[m.method](...(m.args || []));
+			reply = { cgReply: m.id, ok: true, result: result === undefined ? null : result };
+		}
+		catch (e) {
+			reply.error = String((e && e.message) || e);
+			Zotero.logError(e);
+		}
+		this.post(iframe, reply);
+	},
+
+	post(iframe, message) {
+		try {
+			iframe.contentWindow.postMessage(message, "*");
+		}
+		catch (e) {
+			Zotero.logError(e);
+		}
+	},
+
+	scrubSessionState() {
+		try {
+			let state = Zotero.Session && Zotero.Session.state;
+			for (let w of (state && state.windows) || []) {
+				if (Array.isArray(w.tabs)) {
+					w.tabs = w.tabs.filter(t => !(t.type || "").startsWith(this.TAB_TYPE));
+				}
+			}
+		}
+		catch (e) {
+			Zotero.logError(e);
+		}
+	},
+
+	// ------------------------------------------------------------------ registration
+	addToolbarButton(win) {
+		const doc = win.document;
+		const spacer = doc.querySelector("#zotero-items-toolbar > spacer");
+		if (!spacer || doc.getElementById("citation-graph-toolbar")) return;
+		const button = doc.createXULElement("toolbarbutton");
+		button.id = "citation-graph-toolbar";
+		button.setAttribute("class", "zotero-tb-button");
+		button.setAttribute("tooltiptext", "文献图谱");
+		button.setAttribute("aria-label", "文献图谱");
+		button.style.cssText = 'list-style-image: url("resource://citationgraph/icons/section20.svg"); '
+			+ '-moz-context-properties: fill, fill-opacity; fill: light-dark(#2563a8, #83bbff);';
+		button.addEventListener("command", () => this.openGraphForSelection(win).catch(e => Zotero.logError(e)));
+		spacer.before(button);
+	},
+
+	registerMenus() {
+		let icon = this.rootURI + "content/icons/menu16.svg";
+		let add = (options) => {
+			let id = Zotero.MenuManager.registerMenu(options);
+			if (id) this._menuIDs.push(id);
+			else this.log(`menu ${options.menuID} was rejected`);
+		};
+		add({
+			menuID: "citation-graph-tools",
+			pluginID: this.id,
+			target: "main/menubar/tools",
+			menus: [{
+				menuType: "submenu",
+				l10nID: "citation-graph-tools-submenu",
+				icon,
+				menus: [
+					{ menuType: "menuitem", l10nID: "citation-graph-menu-open-selection", onCommand: () => this.openGraphForSelection() },
+					{ menuType: "menuitem", l10nID: "citation-graph-menu-open-items", onCommand: (ev, ctx) => this.openGraph(this.scopeForItems(ctx.items)) },
+					{ menuType: "separator" },
+					{ menuType: "menuitem", l10nID: "citation-graph-menu-preferences", onCommand: () => this.openPreferences() }
+				]
+			}]
+		});
+		add({
+			menuID: "citation-graph-collection",
+			pluginID: this.id,
+			target: "main/library/collection",
+			menus: [
+				{ menuType: "menuitem", l10nID: "citation-graph-collection-open", icon, onCommand: (ev, ctx) => this.openGraph(this.scopeForRows(ctx.collectionTreeRows)) }
+			]
+		});
+		add({
+			menuID: "citation-graph-item",
+			pluginID: this.id,
+			target: "main/library/item",
+			menus: [
+				{ menuType: "menuitem", l10nID: "citation-graph-item-open", icon, onCommand: (ev, ctx) => this.openGraph(this.scopeForItems(ctx.items)) }
+			]
+		});
+	},
+
+	registerSection() {
+		this._paneID = Zotero.ItemPaneManager.registerSection({
+			paneID: "citation-graph",
+			pluginID: this.id,
+			header: { l10nID: "citation-graph-section-header", icon: this.rootURI + "content/icons/section16.svg" },
+			sidenav: { l10nID: "citation-graph-section-sidenav", icon: this.rootURI + "content/icons/section20.svg" },
+			sectionButtons: [
+				{
+					type: "cg-open",
+					icon: this.rootURI + "content/icons/open16.svg",
+					l10nID: "citation-graph-section-button-open",
+					onClick: ({ item }) => this.openGraphForItem(item)
+				}
+			],
+			onItemChange: ({ item, setEnabled }) => {
+				setEnabled(!!item && item.isRegularItem());
+			},
+			onRender: ({ body, doc }) => {
+				this.ensureEgoFrame(body, doc);
+			},
+			onAsyncRender: async ({ body, item }) => {
+				if (item && item.isRegularItem()) await this.renderEgo(body, item);
+			}
+		});
+		if (!this._paneID) this.log("item pane section was rejected");
+	},
+
+	async registerPrefPane() {
+		try {
+			this._prefPaneID = await Zotero.PreferencePanes.register({
+				pluginID: this.id,
+				src: this.rootURI + "content/preferences.xhtml",
+				scripts: ["content/reading.js", "content/preferences.js"].map(path => this.rootURI + path),
+				image: this.rootURI + "content/icons/section20.svg",
+				label: "文献图谱"
+			});
+		}
+		catch (e) {
+			Zotero.logError(e);
+		}
+	},
+
+	openPreferences() {
+		Zotero.Utilities.Internal.openPreferences(this._prefPaneID, {});
+	},
+
+	// ------------------------------------------------------------------ scopes
+	/** A scope names the set of items a graph is built from. */
+	scopeForRows(rows) {
+		let row = rows && rows[0];
+		if (row?.isSearch?.()) return { type: "search", id: row.ref.id };
+		if (row?.isCollection?.()) {
+			return { type: "collection", id: row.ref.id };
+		}
+		let libraryID = row && row.ref ? row.ref.libraryID : Zotero.Libraries.userLibraryID;
+		return { type: "library", libraryID };
+	},
+
+	scopeForItems(items) {
+		items = (items || []).filter(it => it.isRegularItem());
+		if (!items.length) return null;
+		return { type: "items", libraryID: items[0].libraryID, itemIDs: items.map(it => it.id) };
+	},
+
+	scopeForSelection(zp = Zotero.getActiveZoteroPane()) {
+		let search = zp.getSelectedSavedSearch?.();
+		if (search) return { type: "search", id: search.id };
+		let coll = zp.getSelectedCollection();
+		if (coll) return { type: "collection", id: coll.id };
+		return { type: "library", libraryID: zp.getSelectedLibraryID() };
+	},
+
+	descendantItemIDs(collection, out = new Set()) {
+		for (let id of collection.getChildItems(true, false)) out.add(id);
+		for (let child of collection.getChildCollections()) this.descendantItemIDs(child, out);
+		return out;
+	},
+
+	regular(items) {
+		return items.filter(it => it && it.isRegularItem() && !it.deleted);
+	},
+
+	/** Items of a scope plus a group (colour) for each: subcollections of a collection,
+	 *  top-level collections of a library. */
+	async collectScope(scope) {
+		let items = [], groupOf = new Map(), groups = [], name = "", libraryID;
+		let assign = (colls, fallback) => {
+			for (let c of colls) {
+				let ids = this.descendantItemIDs(c);
+				for (let id of ids) if (!groupOf.has(id)) groupOf.set(id, c.name);
+				groups.push(c.name);
+			}
+			for (let it of items) if (!groupOf.has(it.id)) groupOf.set(it.id, fallback);
+			if (items.some(it => groupOf.get(it.id) === fallback)) groups.push(fallback);
+		};
+		if (scope.type === "search") {
+			let search = Zotero.Searches.get(scope.id);
+			if (!search || search.deleted) throw new Error("该分类已被删除，请切换分类");
+			name = this.searchLabel(search.name);
+			libraryID = search.libraryID;
+			let ids = await search.search();
+			items = ids.length ? this.regular(await Zotero.Items.getAsync(ids)).filter(item => item.libraryID === libraryID) : [];
+			assign([], name);
+		}
+		else if (scope.type === "collection") {
+			let coll = Zotero.Collections.get(scope.id);
+			if (!coll) throw new Error(`找不到分类（编号 ${scope.id}）`);
+			libraryID = coll.libraryID;
+			name = coll.name;
+			items = this.regular(Zotero.Items.get([...this.descendantItemIDs(coll)]));
+			assign(coll.getChildCollections().sort((a, b) => a.name.localeCompare(b.name)), coll.name);
+		}
+		else if (scope.type === "library") {
+			libraryID = scope.libraryID;
+			name = Zotero.Libraries.get(libraryID).name;
+			items = this.regular(await Zotero.Items.getAll(libraryID, true, false));
+			assign(Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name)), "未归入文件夹");
+		}
+		else if (scope.type === "items") {
+			libraryID = scope.libraryID;
+			items = this.regular(Zotero.Items.get(scope.itemIDs));
+			name = "选中的文献";
+			assign(Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name)), "未归入文件夹");
+		}
+		else {
+			throw new Error(`无法识别所选的文献范围`);
+		}
+		await Zotero.Items.loadDataTypes(items);          // creators, tags, notes, relations may be lazy for group libraries
+		let groupList = groups.map((g, i) => ({ name: g, color: this.PALETTE[i % this.PALETTE.length] }));
+		return { items, groupOf, groups: groupList, name, libraryID };
+	},
+
+	// ------------------------------------------------------------------ graph data
+	noteText(html) {
+		return String(html || "")
+			.replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+			.replace(/<\/(p|div|h\d|li|tr|br)>/gi, "\n")
+			.replace(/<br\s*\/?>/gi, "\n")
+			.replace(/<[^>]+>/g, "")
+			.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'")
+			.replace(/\n\s*\n+/g, "\n").trim();
+	},
+
+	readingConfig() {
+		const raw = this.pref("readingRules", "");
+		if (raw) {
+			try {
+				return CGReading.validate(JSON.parse(raw));
+			}
+			catch (error) {
+				Zotero.logError(error);
+			}
+		}
+		return CGReading.defaults();
+	},
+
+	nodeOf(item, group, config) {
+		let primary = null;
+		try {
+			primary = Zotero.CreatorTypes.getPrimaryIDForType(item.itemTypeID);
+		}
+		catch {
+			primary = null;
+		}
+		let creators = item.getCreators();
+		let authors = creators.filter(c => primary === null || c.creatorTypeID === primary);
+		if (!authors.length) authors = creators;
+		let names = authors.map(c => c.fieldMode === 1 ? c.lastName : [c.lastName, c.firstName].filter(Boolean).join(", "));
+		let notes = [];
+		for (let id of item.getNotes()) {
+			let note = Zotero.Items.get(id);
+			if (note) notes.push(this.noteText(note.getNote()));
+		}
+		let venue = "";
+		for (let field of ["publicationTitle", "proceedingsTitle", "conferenceName", "bookTitle", "publisher"]) {
+			try {
+				venue = item.getField(field);
+			}
+			catch {
+				venue = "";
+			}
+			if (venue) break;
+		}
+		return {
+			id: String(item.id),
+			key: item.key,
+			libraryID: item.libraryID,
+			title: item.getField("title") || "",
+			shortTitle: item.getField("shortTitle") || "",
+			journalAbbreviation: item.getField("journalAbbreviation") || "",
+			conferenceName: item.getField("conferenceName") || "",
+			authors: names,
+			first_author: names.length ? names[0].split(",")[0].trim() : "",
+			year: CitationGraphResolver.yearOf(item),
+			venue,
+			url: item.getField("url") || "",
+			abstract: item.getField("abstractNote") || "",
+			notes,
+			reading: CGReading.resolve(config, item, Zotero),
+			group
+		};
+	},
+
+	async buildGraph(scope) {
+		let { items, groupOf, groups, name, libraryID } = await this.collectScope(scope);
+		const config = this.readingConfig();
+		let nodes = items.map(it => this.nodeOf(it, groupOf.get(it.id), config));
+		let edges = CitationGraphResolver.buildEdges(items);
+		return {
+			mode: "full",
+			generated: new Date().toISOString(),
+			name,
+			scope,
+			libraryID,
+			groups,
+			nodes,
+			edges
+		};
+	},
+
+	async buildEgoGraph(item) {
+		let libraryID = item.libraryID;
+		let focus = String(item.id);
+		let pool = this.regular(await Zotero.Items.getAll(libraryID, true, false));
+		if (!pool.some(it => it.id === item.id)) pool.push(item);
+		await Zotero.Items.loadDataTypes(pool);
+		let touching = CitationGraphResolver.buildEdges(pool, item.id);
+		let neighbourIDs = new Set([focus]);
+		for (let e of touching) {
+			neighbourIDs.add(e.source);
+			neighbourIDs.add(e.target);
+		}
+		let byID = new Map(pool.map(it => [String(it.id), it]));
+		// Colour by top-level collection of the library
+		let groupOf = new Map(), groups = [];
+		let colls = Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name));
+		for (let c of colls) {
+			let ids = this.descendantItemIDs(c);
+			for (let id of neighbourIDs) {
+				if (ids.has(parseInt(id)) && !groupOf.has(id)) {
+					groupOf.set(id, c.name);
+					if (!groups.includes(c.name)) groups.push(c.name);
+				}
+			}
+		}
+		for (let id of neighbourIDs) if (!groupOf.has(id)) groupOf.set(id, "未归入文件夹");
+		if ([...groupOf.values()].includes("未归入文件夹")) groups.push("未归入文件夹");
+		const config = this.readingConfig();
+		let nodes = [...neighbourIDs].map(id => this.nodeOf(byID.get(id), groupOf.get(id), config));
+		return {
+			mode: "ego",
+			generated: new Date().toISOString(),
+			focus,
+			libraryID,
+			groups: groups.map((g, i) => ({ name: g, color: this.PALETTE[i % this.PALETTE.length] })),
+			nodes,
+			edges: touching
+		};
+	},
+
+	// ------------------------------------------------------------------ the graph tab
+	async openGraphForSelection(win = Zotero.getMainWindow()) {
+		const scope = this.scopeForSelection(win.ZoteroPane);
+		for (const [id, tab] of this._tabs) {
+			const current = tab.host.scope;
+			if (tab.win === win && current.type === scope.type
+				&& current.id === scope.id && current.libraryID === scope.libraryID) {
+				return win.Zotero_Tabs.select(id);
+			}
+		}
+		return this.openGraph(scope, win);
+	},
+
+	async openGraphForItem(item) {
+		let collIDs = item.getCollections();
+		if (collIDs.length) return this.openGraph({ type: "collection", id: collIDs[0] });
+		return this.openGraph({ type: "library", libraryID: item.libraryID });
+	},
+
+	async openGraph(scope, win = Zotero.getMainWindow()) {
+		if (!scope) return;
+		let doc = win.document;
+		let { name, libraryID } = await this.collectScope(scope);
+		let tab = win.Zotero_Tabs.add({
+			type: this.TAB_TYPE,
+			title: `文献图谱 · ${name}`,
+			data: {},
+			select: true,
+			onClose: () => this._tabs.delete(tab.id)
+		});
+		let iframe = this.createFrame(doc, "full");
+		iframe.setAttribute("flex", "1");
+		tab.container.appendChild(iframe);
+		let host = this.makeHost({ scope, libraryID, rename: name => win.Zotero_Tabs.rename(tab.id, `文献图谱 · ${name}`) });
+		this.whenLoaded(iframe).then(() => this.attachHost(iframe, host));
+		this._tabs.set(tab.id, { win, iframe, host });
+	},
+
+	/** A content <browser> showing one of our pages, like Zotero's reader and feed-abstract views. */
+	createFrame(doc, mode) {
+		let browser = doc.createXULElement("browser");     // same attributes as Zotero's reader: in-process content
+		browser.setAttribute("type", "content");
+		browser.setAttribute("transparent", "true");
+		browser.setAttribute("src", `resource://citationgraph/graph.html?v=${this.version}#${mode}`);
+		return browser;
+	},
+
+	/** Resolves once the frame shows our page (the load event of the content document). */
+	whenLoaded(frame) {
+		return new Promise((resolve) => {
+			let done = false;
+			let finish = () => {
+				if (done) return;
+				done = true;
+				resolve();
+			};
+			let onLoad = (event) => {
+				if (event.target !== frame.contentDocument) return;
+				frame.removeEventListener("load", onLoad, true);
+				finish();
+			};
+			frame.addEventListener("load", onLoad, true);
+			let tries = 0;
+			let poll = () => {
+				if (done) return;
+				let doc = frame.contentDocument;
+				if (doc && doc.readyState === "complete" && /citationgraph/.test(doc.documentURI || "")) return finish();
+				if (++tries < 100) setTimeout(poll, 100);
+			};
+			setTimeout(poll, 100);
+		});
+	},
+
+	attachHost(frame, host) {
+		frame._cgHost = host;
+		let cw = frame.contentWindow;
+		if (cw && frame._cgWin !== cw) {
+			cw.addEventListener("message", this._onMessage);
+			frame._cgWin = cw;
+		}
+		this.post(frame, { cg: "start" });
+	},
+
+	searchLabel(name) {
+		if (/^recent(?:ly)? modified$/i.test(name)) return "最近修改";
+		if (/^(?:recent(?:ly)?|rencent) added$/i.test(name)) return "最近添加";
+		return name;
+	},
+
+	async scopeOptions(libraryID, original) {
+		let choices = [{ key: "library", name: Zotero.Libraries.get(libraryID).name, scope: { type: "library", libraryID } }];
+		if (original.type === "items") choices.push({ key: "items", name: "选中的文献", scope: original });
+		for (let search of await Zotero.Searches.getAll(libraryID)) {
+			if (!search.deleted) choices.push({ key: "search:" + search.id, name: this.searchLabel(search.name), scope: { type: "search", id: search.id } });
+		}
+		let add = (collections, prefix) => {
+			for (let c of collections) {
+				if (c.deleted) continue;
+				let name = prefix + c.name;
+				choices.push({ key: "collection:" + c.id, name, scope: { type: "collection", id: c.id } });
+				add(c.getChildCollections(), name + " / ");
+			}
+		};
+		add(Zotero.Collections.getByLibrary(libraryID), "");
+		return choices;
+	},
+
+	/** Refresh the last successfully selected scope. */
+	makeHost({ scope, libraryID, rename }) {
+		let self = this;
+		const original = scope;
+		let paperIDs = new Set();
+		async function graph(key) {
+			let choices = await self.scopeOptions(libraryID, original);
+			let next = scope;
+			if (key) {
+				let choice = choices.find(option => option.key === key);
+				if (!choice) throw new Error("此分类不可用，请刷新");
+				next = choice.scope;
+			}
+			let data = await self.buildGraph(next);
+			if (key) {
+				scope = next;
+				await rename(data.name);
+			}
+			paperIDs = new Set(data.nodes.map(node => node.id));
+			data.display = self.pref("display", "{}");
+			data.choices = choices.map(({ key, name }) => ({ key, name }));
+			data.current = next.id ? next.type + ":" + next.id : next.type;
+			return JSON.stringify(data);
+		}
+		return {
+			mode: "full",
+			version: this.version,
+			get scope() { return scope; },
+			getGraph: graph,
+			async openPDF(itemID) {
+				if (!paperIDs.has(itemID)) return false;
+				const item = await Zotero.Items.getAsync(Number(itemID));
+				if (!item || item.deleted || item.libraryID !== libraryID || !item.isRegularItem()) return false;
+				for (const attachment of await item.getBestAttachments()) {
+					if (!attachment.isPDFAttachment() || !await attachment.fileExists()) continue;
+					await Zotero.Reader.open(attachment.id);
+					return true;
+				}
+				return false;
+			},
+			saveDisplay(settings) {
+				Zotero.Prefs.set("citationgraph.display", JSON.stringify(settings));
+			},
+			selectItem(itemID) {
+				return self.selectItem(parseInt(itemID));
+			},
+			setHeight() {},
+			log(msg) {
+				self.log(`page: ${msg}`);
+			}
+		};
+	},
+
+	async selectItem(itemID) {
+		let win = Zotero.getMainWindow();
+		win.Zotero_Tabs.select("zotero-pane");
+		await win.ZoteroPane.selectItem(itemID);
+	},
+
+	// ------------------------------------------------------------------ the item-pane section
+	ensureEgoFrame(body, doc) {
+		let iframe = body.querySelector("browser.citation-graph-ego");
+		if (iframe) return iframe;
+		iframe = this.createFrame(doc, "ego");
+		iframe.className = "citation-graph-ego";
+		iframe.style.cssText = `display:block; width:100%; height:${parseInt(this.pref("egoHeight", 260))}px; border:0; background:transparent;`;
+		body.appendChild(iframe);
+		iframe._cgReady = this.whenLoaded(iframe);
+		this._egoFrames.add(iframe);
+		return iframe;
+	},
+
+	async renderEgo(body, item) {
+		let iframe = this.ensureEgoFrame(body, body.ownerDocument);
+		await iframe._cgReady;
+		let self = this;
+		let host = {
+			mode: "ego",
+			version: this.version,
+			focusID: String(item.id),
+			async getGraph() {
+				return JSON.stringify(await self.buildEgoGraph(item));
+			},
+			selectItem(itemID) {
+				return self.selectItem(parseInt(itemID));
+			},
+			openFull() {
+				return self.openGraphForItem(item);
+			},
+			setHeight(px) {
+				iframe.style.height = `${Math.max(120, Math.min(900, parseInt(px) || 260))}px`;
+			},
+			log(msg) {
+				self.log(`ego: ${msg}`);
+			}
+		};
+		this.attachHost(iframe, host);
+	}
+};

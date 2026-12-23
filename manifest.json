@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "name": "文献图谱",
+  "version": "0.1.17",
+  "description": "根据 Zotero 本地关联和发表年份展示研究脉络，支持分类、共同作者和时间线。",
+  "author": "Zotero Citation Graph contributors",
+  "icons": {
+    "48": "content/icons/icon48.png",
+    "96": "content/icons/icon96.png"
+  },
+  "applications": {
+    "zotero": {
+      "id": "{ef66584e-6767-4e53-aade-3097214a2c4d}",
+      "strict_min_version": "7.0",
+      "strict_max_version": "10.*"
+    }
+  }
+}

@@ -1,0 +1,125 @@
+<p align="center">
+  <img src="assets/citation-graph.svg" width="100%" alt="Zotero Citation Graph">
+</p>
+
+<p align="center"><strong>从一篇论文出发，在 Zotero 里追踪相关文献、共同作者和研究脉络。</strong></p>
+
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#接入-ai-助手">接入 AI 助手</a> ·
+  <a href="docs/guide.zh-CN.md">使用指南</a> ·
+  <a href="https://github.com/lgxyc/zotero-citation-graph/releases/latest">下载</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/lgxyc/zotero-citation-graph/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgxyc/zotero-citation-graph?logo=github&amp;color=8250df"></a>
+  <a href="manifest.json"><img alt="Zotero 7 to 10" src="https://img.shields.io/badge/Zotero-7–10-cc2936?logo=zotero&amp;logoColor=white"></a>
+  <a href="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/lgxyc/zotero-citation-graph/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/lgxyc/zotero-citation-graph/total?color=087e8b"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e89a26"></a>
+</p>
+
+**Zotero Citation Graph** 把 Zotero 中的“相关条目”画成一张交互式文献图谱。选中一篇论文，看看哪些作者连接了不同研究方向，再从侧栏打开下一篇 PDF。图谱在本地运行，无需 AI 账号、Python 环境或云服务。
+
+![示例文库中的 12 篇论文、3 位共同作者和阅读状态标记](assets/sample-library.png)
+
+> [!NOTE]
+> **图谱上的连线能证明两篇论文有引用关系吗？** 实线表示 Zotero 已有关联，箭头从发表较早的论文指向较晚的论文。要确认谁引用了谁，请核对参考文献表，或用 [Link Paper](.agents/skills/link-paper/README.md) 查找原文证据。
+
+## 快速开始
+
+1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-citation-graph-0.1.17.xpi)**。只看图谱，下载这一个文件就够了。
+2. 在 Zotero 桌面版打开“工具 → 插件”，点击齿轮，选择“从文件安装插件”，打开刚下载的 XPI。如果已安装原作者的同名插件，请先停用旧版。
+3. 选中一个分类，点击搜索框旁的“文献图谱”。也可以只选几篇论文，右键打开图谱。
+
+**只有节点，没有连线？** 在 Zotero 中选一篇论文，在“相关条目”中添加另一篇，再回到图谱点击“刷新数据”。两篇论文都要在当前范围内。[查看完整操作指南](docs/guide.zh-CN.md)
+
+## 沿着一篇论文探索文库
+
+**从一篇论文出发。** 点击节点，图谱会突出显示与它直接相连的论文。侧栏按发表年份分组，可以直接打开 PDF，或回到 Zotero 定位条目。
+
+**看看谁连接了不同方向。** 打开“共同作者”，点击作者姓名，筛选这位作者在不同分类中参与的论文。虚线表示作者关系。插件按姓名匹配，遇到同名作者时需要核对题录。
+
+**按时间回看研究进展。** 切换到“时间线”，点击“播放动画”。论文按发表年份依次出现，连线会在两端的论文都出现后显示。缺少年份的论文最后出现。
+
+![时间线选中 Nova，右侧按年份列出五篇关联论文](assets/nova-timeline.png)
+
+两张图来自同一个虚构文库。选中 2023 年的 Nova 后，能看到两篇更早、两篇更晚的论文，以及一篇同年发表的论文。[在本地体验示例](#开发与预览)
+
+### 让阅读状态符合自己的习惯
+
+假设你每周五参加读书会，想把“读书会”分类里带有 `review` 标签的论文标出来。在“设置 → 文献图谱 → 阅读状态”里新增“周五讨论”，选一个紫色外圈，添加分类和标签两个条件，选择“全部条件”。把这条规则移到“已读”上方，已经读过但还要讨论的论文也会显示紫圈。
+
+保存后刷新图谱即可。规则只改变图谱上的显示，不会修改文献。[了解规则优先级、默认状态与配置分享](docs/guide.zh-CN.md)
+
+## 接入 AI 助手
+
+图谱展示文库里已有的关联。想找出遗漏的引用、核对论文原文，或让 AI 帮你检索文库，可以按需安装下面的工具。
+
+| 想做什么 | 下载 | 使用方式 |
+| --- | --- | --- |
+| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
+| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-mcp-0.1.17.zip) | [操作指南](.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
+| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/link-paper-0.1.17.zip) | 先[预览匹配结果](.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
+| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/mineru-0.1.17.zip) | [另行安装 MinerU](.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
+
+<details>
+<summary><strong>连接 Zotero MCP 服务端</strong></summary>
+
+在 Zotero 高级设置中启用本地 API。安装 [uv](https://docs.astral.sh/uv/) 后，从本项目根目录运行以下命令。
+
+```sh
+uv tool install ./.agents/mcp/zotero-mcp
+zotero-mcp --help
+```
+
+将以下配置合并到客户端的 MCP 配置文件中。如果客户端找不到命令，请改用可执行文件的绝对路径。
+
+```json
+{
+  "mcpServers": {
+    "zotero": {
+      "command": "zotero-mcp",
+      "args": ["serve"],
+      "env": { "ZOTERO_LOCAL": "true", "ZOTERO_LOCAL_WRITE": "false" }
+    }
+  }
+}
+```
+
+这份配置关闭了本地写入。AI 客户端仍能接收查询返回的文库内容。重启客户端后，可以试着让它按题名查找一篇论文，列出父条目下的 PDF。
+
+</details>
+
+<details>
+<summary><strong>安装 Skill，或不接入 MCP 直接预览引用</strong></summary>
+
+把需要的 Skill 解压到客户端的技能目录，保留包含 `SKILL.md` 的完整文件夹，然后重新加载客户端。Zotero MCP Skill 需要已连接的服务端。Link Paper 和 MinerU 可分别使用。
+
+使用 Link Paper 预览前，启用 Zotero 本地 API，安装 Python 3.10+ 和 Poppler。在项目根目录运行以下命令，将 `ABCDEFGH` 换成论文父条目的键。
+
+```sh
+python3 -B .agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
+```
+
+为找出哪些文献引用了目标论文，工具会扫描已同步个人文库中的其他 PDF。请先核对结果，再授权写入。写入需要 Zotero 10 或更高版本。Zotero 保存双向关联，本地证据报告保留实际引用方向。
+
+</details>
+
+## 开发与预览
+
+下载源码后，在浏览器中打开本地 `content/graph.html?dev#full`，无需连接 Zotero 即可体验示例文库。构建需要 Node.js 22、npm、Python 3.10+、zip 和 unzip。
+
+```sh
+npm ci
+npm run verify
+```
+
+安装包生成在 `build/` 目录。详见[架构说明](docs/ARCHITECTURE.md)、[贡献指南](CONTRIBUTING.md)和[安全问题反馈](SECURITY.md)。
+
+## 后续方向
+
+欢迎讨论英文插件界面，以及如何同时展示发表先后和已核实的引用方向。你可以[提交使用场景](https://github.com/lgxyc/zotero-citation-graph/issues/new/choose)，或查看[更新日志](CHANGELOG.md)。
+
+本项目基于 [Zotero Citation Graph](https://github.com/julianschelb/zotero-citation-graph) 继续开发。

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 244" width="1200" height="244" role="img" aria-labelledby="title">
+<title id="title">Zotero Citation Graph</title>
+<defs>
+  <linearGradient id="night" x2="1" y2=".5">
+    <stop stop-color="#10122d"/><stop offset=".57" stop-color="#20184c"/><stop offset="1" stop-color="#113c59"/>
+  </linearGradient>
+  <linearGradient id="type" x2="1" y2="0">
+    <stop stop-color="#ffffff"/><stop offset=".6" stop-color="#dbc7ff"/><stop offset="1" stop-color="#6cf4ed"/>
+  </linearGradient>
+  <linearGradient id="edge"><stop stop-color="#f680ce"/><stop offset=".47" stop-color="#afa3ff"/><stop offset="1" stop-color="#55efdd"/></linearGradient>
+  <pattern id="dust" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="15" cy="15" r="1" fill="white" opacity=".14"/></pattern>
+  <g id="mark" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#fa779f" stroke-width="11" d="M9 28 70 6l61 22-61 23Z"/>
+    <path stroke="#b198ff" stroke-width="11" d="m9 60 61 24 61-24"/>
+    <path stroke="#4beadd" stroke-width="11" d="m9 92 61 24 61-24"/>
+    <g fill="#fff"><circle cx="9" cy="60" r="9"/><circle cx="131" cy="60" r="9"/><circle cx="70" cy="116" r="9"/></g>
+  </g>
+</defs>
+<rect width="1200" height="244" rx="24" fill="url(#night)"/>
+<rect width="1200" height="244" rx="24" fill="url(#dust)"/>
+<use href="#mark" x="53" y="60"/>
+<g font-family="Arial,Helvetica,sans-serif" font-weight="700">
+  <text x="240" y="92" font-size="34" letter-spacing="10" fill="#ff99ba">ZOTERO</text>
+  <text x="235" y="172" font-size="76" letter-spacing="-3" fill="url(#type)">Citation Graph</text>
+</g>
+<g fill="none" stroke="url(#edge)" stroke-width="2">
+  <path d="M774 183Q809 72 873 64T980 128 1125 39M774 183Q859 225 980 128T1152 169M805 97Q868 89 923 196T1070 109L1152 169M873 64 923 196 980 128 1070 109 1125 39" opacity=".85"/>
+  <path d="M805 97 774 183 873 64Q1043 10 1070 109T1152 169M923 196Q1075 229 1152 169M805 97 980 128 1125 39 1152 169" opacity=".35"/>
+</g>
+<g stroke="#201b46" stroke-width="5">
+  <circle cx="774" cy="183" r="10" fill="#ff8aa7"/><circle cx="805" cy="97" r="8" fill="#ffbc75"/>
+  <circle cx="873" cy="64" r="18" fill="#ff8ac5"/><circle cx="923" cy="196" r="15" fill="#c0a1ff"/>
+  <circle cx="980" cy="128" r="25" fill="#ffdc75"/><circle cx="1070" cy="109" r="12" fill="#4ff7de"/>
+  <circle cx="1125" cy="39" r="10" fill="#98b5ff"/><circle cx="1152" cy="169" r="19" fill="#59e5e9"/>
+</g>
+<circle cx="980" cy="128" r="34" fill="none" stroke="#ffdc75" stroke-width="2"/>
+</svg>

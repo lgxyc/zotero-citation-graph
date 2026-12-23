@@ -1,0 +1,5512 @@
+"""
+Semantic search functionality for Zotero MCP.
+
+This module provides semantic search capabilities by integrating ChromaDB
+with the existing Zotero client to enable vector-based similarity search
+over research libraries.
+"""
+
+import contextlib
+import functools
+import json
+import logging
+import os
+import queue
+import re
+import sys
+import threading
+import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+from pyzotero.zotero_errors import ResourceNotFoundError
+
+from . import batch_common, chroma_worker, fulltext_cache, gemini_batch, openai_batch
+from .chroma_client import (
+    ChromaClient,
+    create_chroma_client,
+    unreadable_index_facts,
+    unreadable_index_message,
+)
+from .client import get_active_group_id, get_zotero_client
+from .client import read_config_for_update as _read_config_for_update
+from .config_light import (  # noqa: F401
+    _DEFAULT_RERANKER_CONFIG,
+    _DEFAULT_UPDATE_CONFIG,
+    load_reranker_config,
+    load_update_config,
+    reranker_enabled,
+    should_update,
+)
+from .embeddings.base import EmbeddingAPIUnreachable
+from .embeddings.registry import batch_capable_providers
+from .extract import PAGE_SEPARATOR
+from .identifiers import metadata_match_keys
+from .local_db import PERSONAL_LIBRARY_GROUP_ID, LocalZoteroReader
+from .utils import (
+    _paginate,
+    ensure_private_dir,
+    format_creators,
+    is_local_mode,
+    suppress_stdout,
+    write_json_atomic,
+)
+
+
+class _NoteTextParser(HTMLParser):
+    """Extract readable text from Zotero's HTML-formatted child notes."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _plain_note_text(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    parser = _NoteTextParser()
+    parser.feed(value)
+    parser.close()
+    return " ".join(part.strip() for part in parser.parts if part.strip())
+
+logger = logging.getLogger(__name__)
+
+_BATCH_MODULES = {"openai": openai_batch, "gemini": gemini_batch}
+
+SEARCH_ARTICLES = "articles"
+SEARCH_PASSAGES = "passages"
+
+
+def _count_items(count: int) -> str:
+    return f"{count:,} item" if count == 1 else f"{count:,} items"
+
+_IMPORTABLE_DESC = {"openai": "completed", "gemini": "succeeded"}
+
+
+def _batch_module(provider: str):
+    """Module implementing ``provider``'s Batch API flows."""
+    try:
+        return _BATCH_MODULES[provider]
+    except KeyError:
+        raise ValueError(
+            f"Unknown batch provider {provider!r}; expected one of {sorted(_BATCH_MODULES)}"
+        ) from None
+
+
+def _batch_adapter(provider: str):
+    """``provider``'s BatchAdapter, read off its module so that monkeypatched
+    module attributes are still honored (adapter methods call by bare name)."""
+    return _batch_module(provider).ADAPTER
+
+
+def _is_superseded(current: dict[str, Any], newest: dict[str, Any] | None) -> bool:
+    """Has ``newest`` taken over the items ``current`` was submitted for?
+
+    Only when it has may the older run's parked chunks be abandoned and its
+    sync watermark withheld. Three conditions, all necessary:
+
+    * **A different run.** Compared by ``run_id``, never by manifest path: the
+      same run reached through a differently spelled config path must not
+      supersede itself.
+    * **The same library.** A newer run for another ``group_id`` re-embeds none
+      of this run's items, so it supersedes nothing here.
+    * **Coverage.** A newer force-rebuild run re-embeds the whole library and
+      therefore covers anything older. A newer incremental run covers an older
+      incremental one (both were cut from the same sync watermark, which only a
+      complete import advances) but *not* an older force-rebuild run, whose
+      items it never touched.
+    """
+    if not newest or newest.get("run_id") == current.get("run_id"):
+        return False
+    if newest.get("group_id") != current.get("group_id"):
+        return False
+    return bool(newest.get("force_full_rebuild")) or not current.get("force_full_rebuild")
+
+
+def _waiting_for_text_hint(include_fulltext: bool) -> str:
+    """Say how the items waiting for full text get filled, in the mode this run is in.
+
+    ``update-db --fulltext`` reads the local database, so outside local mode it
+    only errors; there the items are filled from the text Zotero has extracted.
+    """
+    if is_local_mode():
+        return "run 'zotero-mcp update-db --fulltext' to add them."
+    if include_fulltext:
+        return (
+            "an update adds each one once Zotero has extracted its text "
+            "('zotero-mcp update-db --fulltext' does this in local mode)."
+        )
+    return (
+        "updates run without full text, so they stay out until "
+        "semantic_search.include_fulltext is turned on."
+    )
+
+
+def _report(message: str) -> None:
+    """Write a progress message to stderr, never failing the caller.
+
+    Progress output is a courtesy, so a closed or broken stderr must not take
+    down a multi-hour indexing run with it.
+    """
+    try:
+        sys.stderr.write(message)
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _term_width(default: int = 80) -> int:
+    """Terminal width in columns, or ``default`` when stderr isn't a tty."""
+    try:
+        return os.get_terminal_size().columns
+    except (OSError, ValueError):
+        return default
+
+
+def _display_cols(text: str) -> int:
+    """Rendered width of ``text``: East-Asian wide characters count as 2."""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def _clip_to_width(line: str, max_cols: int) -> str:
+    """Truncate a single-line progress string to ``max_cols`` display columns.
+
+    A len()-based slice lets a CJK title wrap the terminal (57 chars ≈ 114
+    columns), and once a ``\r`` line wraps, every later redraw repaints only
+    the last physical line — the residue above it is the garbled progress
+    output users see.
+    """
+    if max_cols <= 0:
+        return ""
+    cols = 0
+    for idx, ch in enumerate(line):
+        cols += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if cols > max_cols:
+            return line[:idx]
+    return line
+
+
+def _realtime_slice_size(max_parallel: int) -> int:
+    """How many items one preparation pass hands to the embedding workers.
+
+    Scales with parallelism so a single pass yields enough payloads to keep
+    every worker busy, and is capped so the classify step — which holds
+    ``_chroma_call_lock`` — stays short. The floor of 25 is the historical
+    sequential batch size, so an unparallelized run slices exactly as before.
+    """
+    return min(25 * max(1, max_parallel), 200)
+
+
+_WIN_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_WIN_STILL_ACTIVE = 259
+_WIN_ERROR_ACCESS_DENIED = 5
+
+
+@functools.lru_cache(maxsize=1)
+def _kernel32():
+    """kernel32 with the three entry points below given explicit signatures.
+
+    HANDLE must be declared: ctypes defaults a return type to C ``int``, which
+    truncates a 64-bit handle and leaks it.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    lib = ctypes.WinDLL("kernel32", use_last_error=True)
+    lib.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    lib.OpenProcess.restype = wintypes.HANDLE
+    lib.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    lib.GetExitCodeProcess.restype = wintypes.BOOL
+    lib.CloseHandle.argtypes = (wintypes.HANDLE,)
+    lib.CloseHandle.restype = wintypes.BOOL
+    return lib
+
+
+def _pid_is_alive_windows(pid: int) -> bool:
+    """Liveness check for Windows, where ``os.kill(pid, 0)`` is not a probe.
+
+    ``signal.CTRL_C_EVENT`` is 0, so ``os.kill(pid, 0)`` never asks whether
+    *pid* exists: it calls ``GenerateConsoleCtrlEvent`` and delivers a real
+    Ctrl+C to every process sharing this console — the test run itself, and
+    whatever shell launched it. ``OpenProcess`` answers the actual question
+    and sends nothing.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    lib = _kernel32()
+    handle = lib.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == _WIN_ERROR_ACCESS_DENIED
+    try:
+        code = wintypes.DWORD()
+        if not lib.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == _WIN_STILL_ACTIVE
+    finally:
+        lib.CloseHandle(handle)
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """Best-effort liveness check for a process id."""
+    if sys.platform == "win32":
+        try:
+            return _pid_is_alive_windows(pid)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
+    return True
+
+
+def read_lock_holder(lock_path: Path) -> tuple[int | None, bool]:
+    """Return ``(holder_pid, alive)`` for the update lock, for diagnostics.
+
+    ``holder_pid`` is None when the file is missing/unparseable. ``alive`` says
+    whether that pid still exists — a held lock whose holder is dead would be a
+    genuinely stale lock (flock releases those automatically on POSIX, so this
+    is purely to make the user-facing "skipped" message precise).
+    """
+    try:
+        raw = lock_path.read_text().strip()
+        pid = int(raw)
+    except Exception:
+        return None, False
+    return pid, _pid_is_alive(pid)
+
+
+def _force_update_requested() -> bool:
+    """Whether the user asked to bypass the cross-process update lock."""
+    return os.getenv("ZOTERO_MCP_FORCE_UPDATE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _update_lock_path() -> Path:
+    """Where the cross-process update lock lives.
+
+    One function so the test suite can point it at a temp dir: tests that
+    run update_database() used to take the user's real lock, so two test
+    runs at once, or a test run during a real update, made each other skip.
+    """
+    return Path.home() / ".config" / "zotero-mcp" / "update.lock"
+
+
+_WIN_LOCK_OFFSET = 4096
+
+
+def _try_lock(fd) -> bool:
+    """Take a non-blocking exclusive lock on the open file; False if held."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+
+        fd.seek(_WIN_LOCK_OFFSET)
+        try:
+            msvcrt.locking(fd.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+        finally:
+            fd.seek(0)
+    try:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+@contextlib.contextmanager
+def _acquire_update_lock(lock_path: Path):
+    """Non-blocking exclusive lock over an update-database run.
+
+    Yields True if the lock was acquired (caller should proceed), False if
+    another process already holds it (caller should skip). This prevents the
+    MCP server's auto-update in ``server_lifespan`` from racing a manual
+    ``zotero-mcp update-db`` invocation on the same ChromaDB collection.
+
+    Setting ``ZOTERO_MCP_FORCE_UPDATE=1`` bypasses the lock entirely — an
+    escape hatch for the rare case where a lock appears stuck (e.g. a crashed
+    holder on a filesystem with quirky flock semantics) and the user knowingly
+    accepts the small double-work risk.
+
+    ``fcntl.flock`` on POSIX, ``msvcrt.locking`` on Windows (#267).
+
+    While it is held, this process's ChromaDB worker does not exit when idle.
+    """
+    if _force_update_requested():
+        with chroma_worker.update_running():
+            yield True
+        return
+
+    ensure_private_dir(lock_path.parent)
+    fd = None
+    try:
+        fd = open(lock_path, "a")
+        if not _try_lock(fd):
+            yield False
+            return
+        try:
+            fd.seek(0)
+            fd.truncate()
+            fd.write(str(os.getpid()))
+            fd.flush()
+        except Exception:
+            pass
+        with chroma_worker.update_running():
+            yield True
+    finally:
+        if fd is not None:
+            fd.close()
+
+
+_INDEX_SCHEMA_VERSION = 3
+
+_MASS_DELETION_MIN_DOCS = 25
+_MASS_DELETION_MIN_FRACTION = 0.25
+
+_NON_INDEXED_ITEM_TYPES = frozenset({"attachment", "note", "annotation"})
+
+
+_STREAM_SENTINEL = object()
+
+_STREAM_COMMIT_THRESHOLD = 200
+
+
+class _HeldText:
+    """Items' full text kept on disk between the article pass and the passage pass.
+
+    A run writing both levels embeds every article record before any passage.
+    Holding each item's text in memory until its passages are written would
+    keep the whole library's text in memory for the run, so the article pass
+    moves it to a private temporary directory and the passage pass reads it
+    back, one slice at a time. No file is parsed twice either way. Text that
+    can't be written to disk stays in memory.
+    """
+
+    _KEY = "_held_fulltext"
+
+    def __init__(self) -> None:
+        self._dir: Any = None
+        self._count = 0
+        self._closed = False
+
+    def hold(self, item: dict[str, Any]) -> None:
+        data = item.get("data") or {}
+        text = data.get("fulltext") or ""
+        if not text or self._closed:
+            return
+        try:
+            if self._dir is None:
+                import tempfile
+
+                self._dir = tempfile.TemporaryDirectory(prefix="zotero-mcp-text-")
+            self._count += 1
+            path = Path(self._dir.name) / f"{self._count}.txt"
+            path.write_text(text, encoding="utf-8")
+        except OSError as e:
+            logger.debug(f"Keeping the text of {item.get('key')} in memory: {e}")
+            return
+        item[self._KEY] = str(path)
+        data["fulltext"] = ""
+
+    def restore(self, item: dict[str, Any]) -> None:
+        path = item.pop(self._KEY, None)
+        if path:
+            item.setdefault("data", {})["fulltext"] = Path(path).read_text(encoding="utf-8")
+            Path(path).unlink(missing_ok=True)
+
+    @staticmethod
+    def release(item: dict[str, Any]) -> None:
+        """Drop the text again once the item's passages are built."""
+        data = item.get("data") or {}
+        if data.get("fulltext"):
+            data["fulltext"] = ""
+
+    def close(self) -> None:
+        self._closed = True
+        if self._dir is not None:
+            self._dir.cleanup()
+            self._dir = None
+
+
+def _passage_digest(document: str) -> str:
+    """A short fingerprint of a passage's text."""
+    import hashlib
+
+    return hashlib.sha256(document.encode("utf-8")).hexdigest()[:16]
+
+
+def _split_prepared_into_requests(prepared: dict[str, Any], request_batch_size: int):
+    """Yield ``(documents, metadatas, ids, item_keys)`` request-sized payloads.
+
+    ``item_keys`` is a list of ``(item_key, already_existed)`` pairs, so the
+    committer can keep added-vs-updated accounting item-granular no matter how
+    many chunks an item produced.
+
+    Splits only on item boundaries. A payload may therefore exceed
+    ``request_batch_size`` when a single item contributed more chunks than
+    that, which is deliberate: an item whose chunks were spread across two
+    independently committed requests could end up half-indexed if one of them
+    failed, and stale passages are pruned per item after each successful write.
+    """
+    documents = prepared["documents"]
+    metadatas = prepared["metadatas"]
+    ids = prepared["ids"]
+    existing = prepared["existing_item_keys"]
+
+    buffer_docs: list[str] = []
+    buffer_metas: list[dict[str, Any]] = []
+    buffer_ids: list[str] = []
+    buffer_keys: list[tuple[str, bool]] = []
+    offset = 0
+
+    for item_key, doc_count in zip(
+        prepared["item_keys_order"], prepared["item_doc_counts"]
+    ):
+        if doc_count <= 0:
+            continue
+        end = offset + doc_count
+        buffer_docs.extend(documents[offset:end])
+        buffer_metas.extend(metadatas[offset:end])
+        buffer_ids.extend(ids[offset:end])
+        buffer_keys.append((item_key, item_key in existing))
+        offset = end
+
+        if len(buffer_docs) >= request_batch_size:
+            yield buffer_docs, buffer_metas, buffer_ids, buffer_keys
+            buffer_docs, buffer_metas, buffer_ids, buffer_keys = [], [], [], []
+
+    if buffer_docs:
+        yield buffer_docs, buffer_metas, buffer_ids, buffer_keys
+
+
+def warmup_reranker(config_path: str | None = None) -> bool:
+    """Preload the configured reranker into the process-wide cache.
+
+    Lets the server pay the cross-encoder load cost once at startup (off the
+    request path) so the first real ``zotero_semantic_search`` is fast too
+    (issue #283). Returns ``True`` if a model was warmed, ``False`` if the
+    reranker is disabled. Never raises — a failed warmup must not crash startup.
+    """
+    cfg = load_reranker_config(config_path)
+    if not cfg.get("enabled", False):
+        return False
+    model = cfg.get("model", _DEFAULT_RERANKER_CONFIG["model"])
+    try:
+        get_cached_reranker(model, cfg)
+        return True
+    except Exception as e:
+        logger.warning(f"Reranker warmup failed for '{model}': {e}")
+        return False
+
+
+
+_PAGE_SEPARATOR = PAGE_SEPARATOR
+
+
+def split_into_passages(
+    text: str,
+    chunk_size: int = 1500,
+    overlap: int = 200,
+    max_chunks: int = 20,
+) -> list[tuple[str, int, int]]:
+    """Split *text* into overlapping passages on natural boundaries.
+
+    Pure function (no I/O, no model load) so it is unit-testable in isolation.
+    Returns a list of ``(passage_text, char_start, char_end)`` tuples with
+    character offsets into the original string. Each window targets
+    ``chunk_size`` characters but is snapped back to the nearest paragraph or
+    sentence boundary in its second half so passages read as coherent quotes.
+    Consecutive windows overlap by ``overlap`` characters so a relevant span
+    straddling a boundary is still captured whole in one of them. At most
+    ``max_chunks`` passages are produced (a guard against pathologically long
+    documents inflating the index).
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    if overlap >= chunk_size:
+        overlap = chunk_size // 4
+
+    passages: list[tuple[str, int, int]] = []
+    start = 0
+    n = len(text)
+    while start < n and len(passages) < max_chunks:
+        end = min(n, start + chunk_size)
+        if end < n:
+            window = text[start:end]
+            for sep in ("\n\n", ". ", ".\n", "\n", " "):
+                idx = window.rfind(sep)
+                if idx != -1 and idx >= int(chunk_size * 0.5):
+                    end = start + idx + len(sep)
+                    break
+        chunk = text[start:end].strip()
+        if chunk:
+            passages.append((chunk, start, min(end, n)))
+        if end >= n:
+            break
+        new_start = end - overlap
+        start = new_start if new_start > start else end
+    return passages
+
+
+def _same_moment(first: Any, second: Any) -> bool:
+    """Whether two Zotero timestamps are the same time, whichever format each is in.
+
+    The local database gives ``2026-07-02 01:01:48`` and the API gives
+    ``2026-07-02T01:01:48Z``, both UTC, so comparing the text would make every
+    item indexed one way look changed to the other.
+    """
+    if first == second:
+        return True
+
+    def parse(value: Any) -> datetime | None:
+        try:
+            parsed = datetime.fromisoformat(str(value).strip().replace(" ", "T").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+    a, b = parse(first), parse(second)
+    return a is not None and a == b
+
+
+def _attachment_priority_changed(existing_metadata: dict, current_tag: str) -> bool:
+    """True when a document was extracted under a different attachment priority.
+
+    A document indexed before this field existed carries no tag. That is
+    treated as "unchanged", not as a mismatch: every pre-existing index would
+    otherwise re-extract in full on the first run after upgrading, which is a
+    lot of work to impose on someone who never touched the setting. Those
+    documents pick the tag up the next time they are re-indexed for any other
+    reason, and converge from there.
+    """
+    stored = existing_metadata.get("attachment_priority")
+    if stored is None:
+        return False
+    return stored != current_tag
+
+
+def _page_for_offset(text: str, offset: int) -> int | None:
+    """Return the 1-indexed page containing *offset*, or None if unknowable.
+
+    Only meaningful when *text* carries ``_PAGE_SEPARATOR`` form-feed page
+    breaks (page-aware extraction). Returns None otherwise so callers can omit
+    a page field rather than report a misleading one.
+    """
+    if _PAGE_SEPARATOR not in text:
+        return None
+    return text.count(_PAGE_SEPARATOR, 0, max(0, offset)) + 1
+
+
+_SECTION_ALIASES: tuple[tuple[str, str], ...] = (
+    (r"abstract", "Abstract"),
+    (r"introduction", "Introduction"),
+    (r"background", "Introduction"),
+    (r"related work", "Introduction"),
+    (r"literature review", "Introduction"),
+    (r"theoretical framework", "Introduction"),
+    (r"(?:the\s+)?present study", "Introduction"),
+    (r"materials?\s+and\s+methods?", "Methods"),
+    (r"methodology", "Methods"),
+    (r"methods?", "Methods"),
+    (r"participants?", "Methods"),
+    (r"measures?", "Methods"),
+    (r"procedure", "Methods"),
+    (r"data\s+analys[ei]s", "Methods"),
+    (r"statistical\s+analys[ei]s", "Methods"),
+    (r"results?\s+and\s+discussion", "Results"),
+    (r"results?", "Results"),
+    (r"findings?", "Results"),
+    (r"general\s+discussion", "Discussion"),
+    (r"discussion", "Discussion"),
+    (r"limitations?", "Discussion"),
+    (r"implications?", "Discussion"),
+    (r"conclusions?", "Conclusion"),
+    (r"acknowledge?ments?", "Back matter"),
+    (r"funding", "Back matter"),
+    (r"conflicts? of interest", "Back matter"),
+    (r"references?", "References"),
+    (r"bibliography", "References"),
+    (r"appendix[\w \t.:-]*", "Appendix"),
+    (r"supplementary[\w \t.:-]*", "Appendix"),
+)
+
+_SECTION_HEADING_RE = re.compile(
+    r"^[ \t]*(?:\d+(?:\.\d+)*[.)]?[ \t]+|[IVXivx]{1,5}[.)][ \t]+)?"
+    r"(" + "|".join(pattern for pattern, _ in _SECTION_ALIASES) + r")"
+    r"[ \t]*:?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+_SECTION_RESET_RE = re.compile(
+    r"""
+    ^[ \t]*(?:
+        # A chapter, part or book heading, numbered any of the usual ways.
+        (?:chapter|part|book)[ \t]+
+        (?:\d{1,3}|[ivxlc]{1,7}|one|two|three|four|five|six|seven|eight|nine|
+           ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|
+           eighteen|nineteen|twenty)
+        \b[^\n]{0,80}
+      |
+        # An all-capitals line short enough to be a heading rather than
+        # prose. Extracted PDFs lose styling, so case and length are what is
+        # left to go on; requiring two letters and no lowercase keeps ordinary
+        # sentences, wrapped fragments and bare numbers out. Case-sensitive
+        # even though the pattern as a whole is not, since case is the signal.
+        (?-i:
+            (?=[^\na-z]{5,70}[ \t]*$)
+            (?=[^\n]*[A-Z][^\n]*[A-Z])
+            [A-Z0-9][^\na-z]{4,69}
+        )
+    )
+    [ \t]*$
+    """,
+    re.IGNORECASE | re.MULTILINE | re.VERBOSE,
+)
+
+
+def _section_offsets(text: str) -> list[tuple[int, str | None]]:
+    """Offsets of recognised section headings in *text*, in document order.
+
+    A ``None`` label marks a chapter or part boundary, which ends the previous
+    section without starting a named one.
+
+    Computed once per document and shared by all of its passages: scanning the
+    whole text per chunk would be quadratic in a long paper.
+    """
+    text = text or ""
+    marks: list[tuple[int, str | None]] = []
+    for match in _SECTION_HEADING_RE.finditer(text):
+        heading = match.group(1).strip()
+        for pattern, label in _SECTION_ALIASES:
+            if re.fullmatch(pattern, heading, re.IGNORECASE):
+                marks.append((match.start(), label))
+                break
+    named = {offset for offset, _ in marks}
+    marks.extend(
+        (match.start(), None)
+        for match in _SECTION_RESET_RE.finditer(text)
+        if match.start() not in named
+    )
+    marks.sort(key=lambda mark: mark[0])
+    return marks
+
+
+def _section_at(marks: list[tuple[int, str | None]], offset: int) -> str | None:
+    """The section label in force at *offset*, or None when unknown.
+
+    None is returned before the first recognised heading (front matter, and
+    every document whose headings this parser did not recognise) and after a
+    chapter boundary that has not yet been followed by one.
+    """
+    label: str | None = None
+    for start, name in marks:
+        if start > offset:
+            break
+        label = name
+    return label
+
+
+def best_snippet(query: str, text: str, width: int = 320) -> tuple[str, int]:
+    """Return the ``width``-char window of *text* richest in query terms.
+
+    Used to surface a *grounded* quote — the part of a matched document that
+    actually overlaps the query — instead of a blind head-truncation. Returns
+    ``(snippet, char_start)``. Falls back to the head of the text when no query
+    term appears. Pure and dependency-free (lexical overlap only).
+    """
+    text = text or ""
+    if not text.strip():
+        return "", 0
+    if len(text) <= width:
+        return text.strip(), 0
+    terms = [t for t in re.findall(r"\w+", (query or "").lower()) if len(t) > 2]
+    if not terms:
+        return text[:width].strip(), 0
+    lowered = text.lower()
+    best_start = 0
+    best_score = -1
+    for m in re.finditer(r"\w+", lowered):
+        if m.group(0) not in terms:
+            continue
+        start = max(0, m.start() - width // 3)
+        window = lowered[start : start + width]
+        score = sum(window.count(t) for t in terms)
+        if score > best_score:
+            best_score = score
+            best_start = start
+    snippet = text[best_start : best_start + width].strip()
+    return snippet, best_start
+
+
+SLOW_PASSAGE_LOAD_SECONDS = 5.0
+
+
+def similarity_from_distance(distance: Any, space: str | None) -> float:
+    """A ChromaDB distance as a similarity, 1 for identical and 0 for unrelated.
+
+    ChromaDB's default space is squared L2, which between unit-length vectors
+    (what the embedding models here return) is ``2 - 2 * cosine``, so half of
+    it is the cosine distance: ``1 - distance`` showed a cosine of 0.69 as
+    0.37 and an unrelated passage as -1. Cosine and inner product distances
+    are already ``1 - similarity``. With no space given (a client that does
+    not report one) the distance is read that way too.
+    """
+    if distance is None:
+        return 0
+    if space == "l2":
+        return 1 - distance / 2
+    return 1 - distance
+
+
+def _passage_load_note(load: dict | None) -> str | None:
+    """Why a passage search was slow, from the worker's ``passage_load`` report, or None."""
+    if not load or load.get("seconds", 0) < SLOW_PASSAGE_LOAD_SECONDS:
+        return None
+    seconds = f"{load['seconds']:.0f}"
+    minutes = f"{load.get('idle_minutes', 0):g}"
+    setting = (
+        "set semantic_search.idle_unload_minutes in config.json "
+        "(0 keeps it loaded until the server exits)"
+    )
+    if load.get("reloaded"):
+        return (
+            f"This search took {seconds} s because the passage ChromaDB collection had to be "
+            f"loaded into memory again: it is freed after {minutes} minutes without a passage "
+            f"search or index update. Passage searches are fast while it stays loaded. To keep "
+            f"it loaded longer, {setting}."
+        )
+    return (
+        f"This search took {seconds} s because the passage ChromaDB collection had to be "
+        f"loaded into memory first. Passage searches are fast while it stays loaded; it is "
+        f"freed after {minutes} minutes without one. To change that, {setting}."
+    )
+
+
+def _drop_missing_documents(results: dict) -> int:
+    """Remove hits whose document text is gone, keeping the parallel lists aligned.
+
+    A server that stays up while documents are deleted from the collection by
+    another process (a CLI update, or the deletion pass) can get ids back from
+    its open handle whose documents are ``None``. The cross-encoder accepts
+    only strings, so one such hit failed every search until restart (#545).
+    A search should come back with fewer results instead. Returns how many
+    hits were dropped.
+    """
+    documents = (results.get("documents") or [[]])[0]
+    if not documents:
+        return 0
+    keep = [i for i, doc in enumerate(documents) if isinstance(doc, str)]
+    dropped = len(documents) - len(keep)
+    if dropped:
+        for key in ("ids", "distances", "documents", "metadatas"):
+            column = results.get(key)
+            if column and column[0]:
+                column[0] = [column[0][i] for i in keep]
+        logger.warning(
+            "Dropped %d semantic search hit(s) whose documents were removed from "
+            "the index while this server was running.", dropped,
+        )
+    return dropped
+
+
+class CrossEncoderReranker:
+    """Optional cross-encoder re-ranker for semantic search results."""
+
+    def __init__(self, model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"):
+        from sentence_transformers import CrossEncoder
+
+        self.model = CrossEncoder(model_name)
+        self.label = f"local/{model_name}"
+
+    def rerank(self, query: str, documents: list[str], top_k: int) -> list[int]:
+        """Re-rank documents by relevance to query.
+
+        Returns indices of top_k documents in descending relevance order.
+        """
+        return [idx for idx, _ in self.rerank_with_scores(query, documents, top_k)]
+
+    def rerank_with_scores(self, query: str, documents: list[str], top_k: int) -> list[tuple[int, float]]:
+        """Re-rank documents, returning ``(index, score)`` pairs.
+
+        Scores are the raw cross-encoder relevance logits, surfaced so search
+        results can report *why* an item ranked where it did, not just an
+        opaque order.
+        """
+        pairs = [[query, doc] for doc in documents]
+        scores = self.model.predict(pairs)
+        ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+        return [(i, float(scores[i])) for i in ranked[:top_k]]
+
+    def rerank_detailed(
+        self, query: str, documents: list[str], top_k: int
+    ) -> tuple[list[tuple[int, float]], str | None]:
+        """``(pairs, error)``, matching :class:`APIReranker`; a local model has no soft failure."""
+        return self.rerank_with_scores(query, documents, top_k), None
+
+
+_RERANK_PROVIDERS: dict[str, dict[str, str]] = {
+    "voyage": {
+        "url": "https://api.voyageai.com/v1/rerank",
+        "key_env": "VOYAGE_API_KEY",
+        "top_field": "top_k",
+        "instruction": "query",
+    },
+    "openrouter": {
+        "url": "https://openrouter.ai/api/v1/rerank",
+        "key_env": "OPENROUTER_API_KEY",
+        "top_field": "top_n",
+        "instruction": "query",
+    },
+    "cohere": {
+        "url": "https://api.cohere.com/v2/rerank",
+        "key_env": "COHERE_API_KEY",
+        "top_field": "top_n",
+        "instruction": "query",
+    },
+    "contextual": {
+        "url": "https://api.contextual.ai/v1/rerank",
+        "key_env": "CONTEXTUAL_API_KEY",
+        "top_field": "top_n",
+        "instruction": "field",
+    },
+}
+
+_RERANK_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RERANK_MAX_RETRY_WAIT = 5.0
+
+
+class APIReranker:
+    """Re-rank through a hosted cross-encoder instead of a local model.
+
+    Interface-compatible with :class:`CrossEncoderReranker`, so the search path
+    does not care which one it holds. Exists because the strong local
+    cross-encoders need a GPU to be interactive — on CPU they add seconds to
+    every query, while these endpoints answer in 200-600ms.
+
+    A failed call degrades to the retriever's own order rather than raising:
+    losing the re-ranking is a worse search, but losing the search entirely
+    because a network call timed out is a broken tool. The failure is not
+    silent, though: :meth:`rerank_detailed` returns the reason, and the search
+    result carries it, so a misconfigured model or key shows up in the very
+    next search instead of only in a log nobody reads.
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        provider: str,
+        base_url: str | None = None,
+        api_key_env: str | None = None,
+        instruction: str | None = None,
+        timeout: float = 30.0,
+    ):
+        preset = _RERANK_PROVIDERS.get(provider, {})
+        if not preset and not (base_url and api_key_env):
+            raise ValueError(
+                f"Unknown rerank provider '{provider}'. Use one of "
+                f"{', '.join(sorted(_RERANK_PROVIDERS))}, or set both "
+                "reranker.base_url and reranker.api_key_env."
+            )
+        self.provider = provider
+        self.model_name = model_name
+        self.url = base_url or preset["url"]
+        self.top_field = preset.get("top_field", "top_n")
+        self.instruction_mode = preset.get("instruction", "query")
+        self.key_env = api_key_env or preset.get("key_env", "")
+        self.instruction = instruction
+        self.timeout = timeout
+
+        self.api_key = os.getenv(self.key_env) if self.key_env else None
+        if not self.api_key:
+            raise ValueError(
+                f"Rerank provider '{provider}' needs {self.key_env} in the "
+                "environment; it is unset."
+            )
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}/{self.model_name}"
+
+    def rerank(self, query: str, documents: list[str], top_k: int) -> list[int]:
+        """Indices of the top_k documents, most relevant first."""
+        return [idx for idx, _ in self.rerank_with_scores(query, documents, top_k)]
+
+    def rerank_with_scores(
+        self, query: str, documents: list[str], top_k: int
+    ) -> list[tuple[int, float]]:
+        """``(index, relevance_score)`` pairs from the hosted reranker."""
+        return self.rerank_detailed(query, documents, top_k)[0]
+
+    def _payload(self, query: str, documents: list[str], cutoff: int) -> dict[str, Any]:
+        if self.instruction and self.instruction_mode == "query":
+            query = f"{self.instruction.strip()}\n\nQuery: {query}"
+        payload: dict[str, Any] = {
+            "model": self.model_name,
+            "query": query,
+            "documents": documents,
+            self.top_field: cutoff,
+        }
+        if self.instruction and self.instruction_mode == "field":
+            payload["instruction"] = self.instruction
+        return payload
+
+    @staticmethod
+    def _parse(body: Any, n_documents: int) -> list[tuple[int, float]]:
+        """Read ``{index, relevance_score}`` records from either envelope."""
+        if not isinstance(body, dict):
+            return []
+        records = body.get("results")
+        if not isinstance(records, list):
+            records = body.get("data")
+        if not isinstance(records, list):
+            return []
+        ranked: list[tuple[int, float]] = []
+        seen: set[int] = set()
+        for r in records:
+            if not isinstance(r, dict) or "index" not in r:
+                continue
+            try:
+                idx = int(r["index"])
+                score = float(r.get("relevance_score", r.get("score", 0.0)))
+            except (TypeError, ValueError):
+                continue
+            if 0 <= idx < n_documents and idx not in seen:
+                seen.add(idx)
+                ranked.append((idx, score))
+        ranked.sort(key=lambda pair: pair[1], reverse=True)
+        return ranked
+
+    def rerank_detailed(
+        self, query: str, documents: list[str], top_k: int
+    ) -> tuple[list[tuple[int, float]], str | None]:
+        """``(pairs, error)``: the ranking, and why it fell back if it did.
+
+        On failure the pairs are the first ``top_k`` documents in their
+        original (retrieval) order with score 0.0, and ``error`` says why.
+        """
+        import requests
+
+        if not documents:
+            return [], None
+        cutoff = max(1, min(top_k, len(documents)))
+        fallback = [(i, 0.0) for i in range(cutoff)]
+        payload = self._payload(query, documents, cutoff)
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+
+        error: str | None = None
+        for attempt in range(2):
+            try:
+                response = requests.post(
+                    self.url, json=payload, headers=headers, timeout=self.timeout
+                )
+            except Exception as e:
+                error = f"request failed: {e}"
+                if attempt == 0:
+                    time.sleep(1.0)
+                    continue
+                break
+
+            if response.status_code in _RERANK_RETRY_STATUSES and attempt == 0:
+                wait = 1.0
+                try:
+                    wait = float(response.headers.get("Retry-After", wait))
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(max(0.0, min(wait, _RERANK_MAX_RETRY_WAIT)))
+                continue
+            if response.status_code >= 400:
+                detail = (response.text or "").strip().replace("\n", " ")[:200]
+                error = f"HTTP {response.status_code}: {detail}" if detail else f"HTTP {response.status_code}"
+                break
+            try:
+                ranked = self._parse(response.json(), len(documents))
+            except ValueError as e:
+                error = f"unreadable response: {e}"
+                break
+            if ranked:
+                return ranked[:top_k], None
+            error = "response listed no ranked documents"
+            break
+
+        logger.warning(f"Rerank via {self.label} failed ({error}); keeping retrieval order.")
+        return fallback, error
+
+
+_RERANKER_CACHE: dict[str, CrossEncoderReranker] = {}
+_RERANKER_CACHE_LOCK = threading.Lock()
+
+
+def get_cached_reranker(
+    model_name: str, config: dict[str, Any] | None = None
+) -> "CrossEncoderReranker | APIReranker":
+    """Return a process-wide cached reranker, built once per configuration.
+
+    ``config`` is the ``reranker`` block. When it names a ``provider`` the
+    reranker is a hosted :class:`APIReranker`; otherwise it is the local
+    cross-encoder, as before. The cache key includes the provider so switching
+    vendors mid-process cannot hand back the previous one.
+    """
+    provider = (config or {}).get("provider") or ""
+    cache_key = f"{provider}:{model_name}" if provider else model_name
+    cached = _RERANKER_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    with _RERANKER_CACHE_LOCK:
+        cached = _RERANKER_CACHE.get(cache_key)
+        if cached is None:
+            if provider:
+                cfg = config or {}
+                cached = APIReranker(
+                    model_name=model_name,
+                    provider=provider,
+                    base_url=cfg.get("base_url"),
+                    api_key_env=cfg.get("api_key_env"),
+                    instruction=cfg.get("instruction"),
+                    timeout=float(cfg.get("timeout", 30.0)),
+                )
+            else:
+                cached = CrossEncoderReranker(model_name=model_name)
+            _RERANKER_CACHE[cache_key] = cached
+        return cached
+
+
+def _new_scoped_client(library_id: str, library_type: str, api_key: str | None, local: bool):
+    """Construct a pyzotero client scoped to one library — seam for tests."""
+    from pyzotero import zotero
+
+    from zotero_mcp.client import _with_api_url
+
+    zot = zotero.Zotero(
+        library_id=library_id,
+        library_type=library_type,
+        api_key=api_key,
+        local=local,
+    )
+    return zot if local else _with_api_url(zot)
+
+
+def _extract_fulltext_batch(reader, items):
+    """Batch extraction, with the attachment key when the reader knows it.
+
+    Prefers the reader's batch API, which parallelises across a process pool
+    when configured. Falls back to one call per item for readers that do not
+    provide it — the minimal doubles used in tests implement only
+    ``extract_fulltext_for_item(item_id)``, and they should not have to grow
+    a new method just because the real reader gained a faster path.
+
+    Every result is a ``(text, source, attachment_key)`` triple, so the
+    caller reads one shape whether the reader knows the key or not.
+    """
+    batch = getattr(reader, "extract_fulltext_for_items_with_provenance", None)
+    if batch is not None:
+        yield from batch(items)
+        return
+    batch = getattr(reader, "extract_fulltext_for_items", None)
+    if batch is not None:
+        for item_id, result in batch(items):
+            yield item_id, (*result, None) if result else None
+        return
+    for item_id, _item_key in items:
+        result = reader.extract_fulltext_for_item(item_id)
+        yield item_id, (*result, None) if result else None
+
+
+class ZoteroSemanticSearch:
+    """Semantic search interface for Zotero libraries using ChromaDB."""
+
+    extraction_workers: int | None = None
+
+    _chroma_call_lock = threading.Lock()
+
+    def __init__(
+        self,
+        chroma_client: ChromaClient | None = None,
+        config_path: str | None = None,
+        db_path: str | None = None,
+        extraction_workers: int | None = None,
+    ):
+        """
+        Initialize semantic search.
+
+        Args:
+            chroma_client: Optional ChromaClient instance
+            config_path: Path to configuration file
+            db_path: Optional path to Zotero database (overrides config file)
+            extraction_workers: Optional parallel-extraction worker count
+                (overrides ``semantic_search.extraction.workers`` in config)
+        """
+        self.chroma_client = chroma_client or create_chroma_client(config_path)
+        self.zotero_client = get_zotero_client()
+        self._chroma_call_lock = threading.Lock()
+        self.config_path = config_path
+        self.db_path = db_path
+        self.extraction_workers = extraction_workers
+        self._last_scan_snapshot_keys: set[str] | None = None
+        self._scoped_clients: dict[int, Any] = {}
+
+        self.update_config = self._load_update_config()
+
+        self._reranker: CrossEncoderReranker | None = None
+        self._reranker_config = self._load_reranker_config()
+
+        self._chunking_config = self._load_chunking_config()
+
+    def _load_chunking_config(self) -> dict[str, Any]:
+        """Load passage-chunking configuration from file or use defaults.
+
+        When ``enabled`` is true, each item is indexed as several overlapping
+        passages (id ``<item_key>#<n>``) instead of one item-level vector, so
+        semantic search returns grounded passage quotes and long PDFs are
+        searchable past the single-vector truncation limit. Off by default.
+        """
+        config: dict[str, Any] = {
+            "enabled": False,
+            "chunk_size": 1500,
+            "overlap": 200,
+            "max_chunks_per_item": 20,
+        }
+        if self.config_path and os.path.exists(self.config_path):
+            try:
+                with open(self.config_path) as f:
+                    file_config = json.load(f)
+                    config.update(file_config.get("semantic_search", {}).get("chunking", {}))
+            except Exception as e:
+                logger.warning(f"Error loading chunking config: {e}")
+        return config
+
+    @property
+    def _chunking_enabled(self) -> bool:
+        return bool(self._chunking_config.get("enabled", False))
+
+    _drop_passages_on_write = False
+    _scan_gaps: dict[str, set[str]] = {}
+    _level_fill_keys: set[str] = frozenset()
+    _held_text: _HeldText | None = None
+    _undropped_passages: set[str] = frozenset()
+    GAP_TEXT_RECHECK_FIRST_DAYS = 1
+    GAP_TEXT_RECHECK_MAX_DAYS = 30
+
+    CHUNK_FIT_MARGIN = 0.85
+
+    SMALL_CONTEXT_TOKENS = 2000
+
+    def _effective_chunk_size(self) -> int:
+        """``chunk_size`` capped so a passage fits the embedding model's limit.
+
+        The default chunk_size (1500 chars, ~350 tokens) is longer than
+        all-MiniLM-L6-v2 reads (256 tokens), which would silently cut the tail
+        off every passage. Models whose limit already fits are unchanged.
+        """
+        configured = int(self._chunking_config.get("chunk_size", 1500))
+        max_tokens = getattr(self.chroma_client, "embedding_max_tokens", None)
+        if not isinstance(max_tokens, (int, float)) or max_tokens <= 0:
+            return configured
+        ef = getattr(self.chroma_client, "embedding_function", None)
+        chars_per_token = getattr(ef, "chars_per_token", 4)
+        fit = max(1, int(max_tokens * chars_per_token * self.CHUNK_FIT_MARGIN))
+        if fit >= configured:
+            return configured
+        if not getattr(self, "_chunk_fit_logged", False):
+            self._chunk_fit_logged = True
+            logger.info(
+                f"Passage chunk_size reduced from {configured} to {fit} characters to fit "
+                f"the embedding model's {int(max_tokens)}-token input limit."
+            )
+        return fit
+
+    FULLTEXT_CAP_CHARS_PER_TOKEN = 16
+
+    def _fulltext_char_cap(self) -> int | None:
+        """How much of an item's full text any of its records can use, in characters.
+
+        An article record is cut to the model's token limit, and passages
+        cover ``max_chunks_per_item`` chunks from the start. A scan holds the
+        text of every item it will index until the item is written, which for
+        a first build is the whole library, so the rest is dropped as soon as
+        it is read. None when the model's limit is not known.
+        """
+        max_tokens = getattr(self.chroma_client, "embedding_max_tokens", None)
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, (int, float)) or max_tokens <= 0:
+            return None
+        cap = int(max_tokens) * self.FULLTEXT_CAP_CHARS_PER_TOKEN
+        if self._chunking_enabled:
+            try:
+                chunks = int(self._chunking_config.get("max_chunks_per_item", 20))
+            except (TypeError, ValueError):
+                return None
+            cap = max(cap, self._effective_chunk_size() * chunks)
+        return cap
+
+    def _fulltext_fit_warning(self) -> str | None:
+        """Warning for item-level fulltext indexing on a small-context model.
+
+        Without chunking, an item's text is one vector truncated at the model's
+        input limit, so a PDF's body is dropped and only the start (usually
+        the abstract) stays searchable.
+        """
+        max_tokens = getattr(self.chroma_client, "embedding_max_tokens", None)
+        if not isinstance(max_tokens, (int, float)) or max_tokens >= self.SMALL_CONTEXT_TOKENS:
+            return None
+        if self._chunking_enabled:
+            return None
+        model = getattr(self.chroma_client, "embedding_model", None) or "The embedding model"
+        return (
+            f"Full text is being indexed as one vector per item, and {model} takes only "
+            f"{int(max_tokens)} tokens, so only the first ~{int(max_tokens)} tokens of each "
+            "item (usually the abstract) are searchable. Enable semantic_search.chunking in "
+            "config.json and run update-db again to index whole papers."
+        )
+
+    def _load_reranker_config(self) -> dict[str, Any]:
+        """Load reranker configuration from file or use defaults."""
+        return load_reranker_config(self.config_path)
+
+    def _get_reranker(self) -> CrossEncoderReranker | None:
+        """Get the reranker, reusing the process-wide cache if enabled.
+
+        Each MCP request builds a new ``ZoteroSemanticSearch``, so the model is
+        fetched from :func:`get_cached_reranker` (loaded once per process) rather
+        than reloaded per instance (issue #283).
+        """
+        if not self._reranker_config.get("enabled", False):
+            return None
+        if self._reranker is None:
+            model = self._reranker_config.get("model", _DEFAULT_RERANKER_CONFIG["model"])
+            try:
+                self._reranker = get_cached_reranker(model, self._reranker_config)
+            except Exception as e:
+                logger.warning(f"Reranker unavailable ({e}); searching without it.")
+                return None
+        return self._reranker
+
+    def _load_update_config(self) -> dict[str, Any]:
+        """Load update configuration from file or use defaults."""
+        return load_update_config(self.config_path)
+
+    def _load_include_fulltext_setting(self) -> bool:
+        """Whether to fetch fulltext via the Zotero web API during indexing.
+
+        Defaults to True so existing users auto-upgrade to fulltext indexing on
+        their next sync. Users can opt out by setting
+        `semantic_search.include_fulltext: false` in the config file.
+        It governs the API-based path, which runs in web and local mode
+        alike; `extract_fulltext` (`update-db --fulltext`) replaces it with
+        extraction from the local sqlite DB.
+        """
+        if not self.config_path or not os.path.exists(self.config_path):
+            return True
+        try:
+            with open(self.config_path) as f:
+                file_config = json.load(f)
+                value = file_config.get("semantic_search", {}).get("include_fulltext", True)
+                return bool(value)
+        except Exception as e:
+            logger.warning(f"Error loading include_fulltext setting: {e}")
+            return True
+
+    def _load_batch_enabled(self, provider: str) -> bool:
+        """Whether Batch API indexing is enabled by config for ``provider``.
+
+        Reads ``semantic_search.<provider>_batch.enabled`` — sibling keys
+        (``openai_batch``, ``gemini_batch``), so an existing config keeps
+        working and no migration is needed.
+        """
+        if not self.config_path or not os.path.exists(self.config_path):
+            return False
+        try:
+            with open(self.config_path) as f:
+                file_config = json.load(f)
+                value = (
+                    file_config
+                    .get("semantic_search", {})
+                    .get(f"{provider}_batch", {})
+                    .get("enabled", False)
+                )
+                return bool(value)
+        except Exception as e:
+            logger.warning(f"Error loading {provider} batch setting: {e}")
+            return False
+
+    def _load_openai_batch_enabled(self) -> bool:
+        """Whether OpenAI Batch API indexing is enabled by semantic config."""
+        return self._load_batch_enabled("openai")
+
+    def _load_batch_throttle_config(self, provider: str) -> dict[str, Any]:
+        """Throttling limits for ``provider``'s Batch API submissions.
+
+        ``semantic_search.<provider>_batch.batch_max_enqueued_tokens`` caps how
+        many estimated tokens may sit queued with the provider at once — the
+        quota whose violation surfaces as a 429 on a large library.
+        ``batch_max_requests`` caps requests per uploaded JSONL file. Defaults
+        are the providers' Tier 1 limits; raise them in config on higher tiers.
+        """
+        config: dict[str, Any] = {
+            "batch_max_enqueued_tokens": _batch_adapter(provider).default_max_enqueued_tokens,
+            "batch_max_requests": _batch_adapter(provider).max_requests,
+        }
+        if self.config_path and os.path.exists(self.config_path):
+            try:
+                with open(self.config_path) as f:
+                    file_config = json.load(f)
+                block = file_config.get("semantic_search", {}).get(f"{provider}_batch", {})
+                for key in config:
+                    if block.get(key) is not None:
+                        config[key] = int(block[key])
+            except Exception as e:
+                logger.warning(f"Error loading {provider} batch throttle config: {e}")
+        return config
+
+    def _resolve_batch_enabled(self, provider: str, override: bool | None) -> bool:
+        """Resolve CLI override + config default for ``provider``'s batch indexing.
+
+        Batch mode is only active when the configured embedding model matches
+        ``provider``: submission builds requests from
+        ``self.chroma_client.embedding_config``, so running a provider whose
+        embedding space is not the configured one would write vectors that no
+        query could ever match.
+        """
+        requested = self._load_batch_enabled(provider) if override is None else override
+        return bool(requested and self.chroma_client.embedding_model == provider)
+
+    def _resolve_openai_batch_enabled(self, use_openai_batch: bool | None) -> bool:
+        """Resolve CLI override + config default for OpenAI batch indexing."""
+        return self._resolve_batch_enabled("openai", use_openai_batch)
+
+    def _resolve_batch_mode(
+        self,
+        use_batch: bool | None = None,
+        batch_provider: str | None = None,
+        use_openai_batch: bool | None = None,
+        use_gemini_batch: bool | None = None,
+    ) -> tuple[bool, str]:
+        """Resolve which provider (if any) runs the Batch API this run.
+
+        Returns ``(enabled, provider)``. Priority: explicit ``batch_provider``
+        > explicit ``use_batch`` > the deprecated per-provider flags > config.
+
+        An explicit ``batch_provider`` that disagrees with the configured
+        embedding model raises rather than silently falling back to realtime:
+        the caller asked for something that cannot be honored, and quietly
+        doing something else is how a multi-hour run ends up in the wrong
+        embedding space. ``use_batch=False`` still forces realtime without
+        discarding an explicit provider choice.
+        """
+        providers_with_batch = batch_capable_providers()
+        if batch_provider is not None and batch_provider not in providers_with_batch:
+            raise ValueError(
+                f"Unknown batch_provider {batch_provider!r}; must be one of "
+                f"{providers_with_batch} (providers with Batch API support)."
+            )
+        if batch_provider is not None:
+            if use_batch is False:
+                return False, batch_provider
+            if self.chroma_client.embedding_model != batch_provider:
+                raise ValueError(
+                    f"batch_provider={batch_provider!r} requires embedding_model "
+                    f"{batch_provider!r}, but '{self.chroma_client.embedding_model}' "
+                    "is configured."
+                )
+            return True, batch_provider
+        if use_batch is not None:
+            model = self.chroma_client.embedding_model
+            if use_batch and model not in providers_with_batch:
+                raise ValueError(
+                    f"use_batch=True requires a batch-capable embedding_model; "
+                    f"'{model}' has no Batch API support (supported: {providers_with_batch})."
+                )
+            provider = model if model in providers_with_batch else providers_with_batch[0]
+            return self._resolve_batch_enabled(provider, use_batch), provider
+        resolved_openai = self._resolve_batch_enabled("openai", use_openai_batch)
+        resolved_gemini = self._resolve_batch_enabled("gemini", use_gemini_batch)
+        provider = "openai" if resolved_openai else "gemini"
+        return resolved_openai or resolved_gemini, provider
+
+    def _client_group_id(self) -> int:
+        """group_id of the library ``self.zotero_client`` is actually scoped to.
+
+        Read off the client object itself (pyzotero stores its scope as
+        ``library_type``/``library_id``, with ``library_type`` normalized to
+        the plural URL form), NOT from the module-level active-library
+        override: the override is mutable shared state that a
+        ``zotero_switch_library`` tool call can change while a background
+        update run is in flight, and an identity read at call time would
+        attach the wrong library to this run's tagging, watermark and
+        deletion scope. (``get_zotero_client()`` constructs a fresh pyzotero
+        instance per call and switching mutates only the override, so a
+        bound client's scope attributes cannot change under us.)
+
+        A client that CLAIMS group scope but has an unparseable library_id
+        raises: identity is deletion authority under the scoped deletion
+        pass, and importing it from the mutable override instead would
+        attach another library's identity to this client's data. Client
+        doubles that carry no scope attributes at all fall back to
+        ``get_active_group_id()``.
+        """
+        library_type = getattr(self.zotero_client, "library_type", None)
+        if library_type in ("group", "groups"):
+            try:
+                return int(getattr(self.zotero_client, "library_id", None))
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "Cannot determine the Zotero client's group id "
+                    f"(library_type={library_type!r}, library_id="
+                    f"{getattr(self.zotero_client, 'library_id', None)!r}); "
+                    "refusing to run a scope-sensitive update with unprovable "
+                    "library identity."
+                ) from None
+        if library_type in ("user", "users"):
+            return PERSONAL_LIBRARY_GROUP_ID
+        return get_active_group_id()
+
+    def _pinned_group_id(self) -> int:
+        """The run's pinned library identity, or the live active-library
+        lookup outside an update run. Every scope-sensitive read inside a
+        run must go through this (or ``_active_library_key``), never through
+        ``get_active_group_id()`` directly — the module-level override can
+        change mid-run."""
+        run_group_id = getattr(self, "_run_group_id", None)
+        if run_group_id is not None:
+            return run_group_id
+        return get_active_group_id()
+
+    def _active_library_key(self) -> str:
+        """Config key for the library ``self.zotero_client`` is scoped to.
+
+        Same identity as the ``group_id`` stamped on indexed documents:
+        ``"0"`` is the personal library, anything else a Zotero groupID.
+        Inside an update run this is the run's pinned library identity
+        (see ``_client_group_id``).
+        """
+        return str(self._pinned_group_id())
+
+    def _migrate_legacy_sync_version(self, legacy: Any, library_key: str) -> int:
+        """Interpret a pre-#393 scalar ``last_sync_version`` for one library.
+
+        The scalar carries no record of which library produced it, so it can
+        only be reused where provenance is unambiguous: when no runtime
+        library override is active, the client is scoped to the
+        env-configured default library, which is the only library a config
+        could have been tracking across restarts (``zotero_switch_library``
+        overrides live in memory and are never persisted). That covers every
+        existing single-library user, who keeps their watermark and avoids a
+        needless full re-scan on upgrade.
+
+        When the library at hand is any other, the scalar is discarded: a
+        redundant full scan is cheap next to trusting a foreign library's
+        counter, which makes ``item_versions(since=...)`` return nothing and
+        silently skips the entire library. Provenance is judged against
+        ``library_key`` — the run's pinned identity — rather than a live
+        read of the mutable override, which can be cleared or changed
+        mid-run by a concurrent ``zotero_switch_library``.
+        """
+        if legacy is None:
+            return 0
+        env_default_group_id = PERSONAL_LIBRARY_GROUP_ID
+        if os.getenv("ZOTERO_LIBRARY_TYPE", "user") == "group":
+            try:
+                env_default_group_id = int(os.getenv("ZOTERO_LIBRARY_ID") or 0)
+            except (TypeError, ValueError):
+                env_default_group_id = PERSONAL_LIBRARY_GROUP_ID
+        if library_key != str(env_default_group_id):
+            logger.info(
+                f"Ignoring legacy last_sync_version for library {library_key}: "
+                "the scalar's provenance is the env-configured default library; "
+                "bootstrapping this library's own sync watermark instead."
+            )
+            return 0
+        try:
+            return int(legacy)
+        except (TypeError, ValueError):
+            return 0
+
+    def _load_last_sync_version(self) -> int:
+        """Last Zotero library version fully indexed into ChromaDB for the
+        library the Zotero client is currently scoped to.
+
+        Zero means "no prior successful sync for this library; bootstrap
+        required". Used to drive since-based incremental ingest via
+        pyzotero's `item_versions(since=V)` and `new_fulltext(since=V)`.
+
+        Watermarks are stored per library under `last_sync_versions`, keyed
+        by group_id ("0" = personal). Every Zotero library has its own
+        independent, monotonically increasing version counter, so the single
+        shared scalar this replaces corrupted sync state for both libraries
+        after `zotero_switch_library` (#393).
+        """
+        if not self.config_path or not os.path.exists(self.config_path):
+            return 0
+        try:
+            with open(self.config_path) as f:
+                section = json.load(f).get("semantic_search", {}) or {}
+        except Exception as e:
+            logger.warning(f"Error loading last_sync_version: {e}")
+            return 0
+
+        library_key = self._active_library_key()
+        versions = section.get("last_sync_versions")
+        if isinstance(versions, dict):
+            try:
+                return int(versions.get(library_key) or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        return self._migrate_legacy_sync_version(
+            section.get("last_sync_version"), library_key
+        )
+
+    def _config_for_update(self) -> dict | None:
+        """The config file for a read-modify-write, or None to skip the write.
+
+        A file that exists but cannot be parsed (a typo from hand-editing, or
+        another process caught mid-write) also holds the API key, the local
+        write key and the embedding settings; rewriting it from ``{}`` would
+        drop all of them, so the save is skipped and logged instead.
+        """
+        try:
+            return _read_config_for_update(self.config_path)
+        except OSError as e:
+            logger.error(f"Not saving index state: {e}")
+            return None
+
+    def _save_update_config(
+        self,
+        last_sync_version: int | None = None,
+        library_key: str | None = None,
+    ) -> None:
+        """Save update configuration and optionally update the sync watermark
+        of ``library_key`` (defaults to the currently active library)."""
+        if not self.config_path:
+            return
+
+        full_config = self._config_for_update()
+        if full_config is None:
+            return
+
+        if "semantic_search" not in full_config:
+            full_config["semantic_search"] = {}
+
+        full_config["semantic_search"]["update_config"] = self.update_config
+        if last_sync_version is not None:
+            key = str(library_key) if library_key is not None else self._active_library_key()
+            versions = full_config["semantic_search"].get("last_sync_versions")
+            if not isinstance(versions, dict):
+                versions = {}
+            versions[key] = int(last_sync_version)
+            full_config["semantic_search"]["last_sync_versions"] = versions
+            if key == str(PERSONAL_LIBRARY_GROUP_ID):
+                full_config["semantic_search"]["last_sync_version"] = int(last_sync_version)
+
+        try:
+            write_json_atomic(self.config_path, full_config)
+        except Exception as e:
+            logger.error(f"Error saving update config: {e}")
+
+    def _load_index_schema_version(self) -> int:
+        """Schema version of the persisted ChromaDB collection's metadata shape."""
+        if not self.config_path or not os.path.exists(self.config_path):
+            return 0
+        try:
+            with open(self.config_path) as f:
+                value = json.load(f).get("semantic_search", {}).get("index_schema_version", 0)
+                return int(value) if value is not None else 0
+        except Exception as e:
+            logger.warning(f"Error loading index_schema_version: {e}")
+            return 0
+
+    def _save_index_schema_version(self, version: int) -> None:
+        """Record that the collection's metadata now matches ``version``."""
+        if not self.config_path:
+            return
+        full_config = self._config_for_update()
+        if full_config is None:
+            return
+        full_config.setdefault("semantic_search", {})["index_schema_version"] = int(version)
+        try:
+            write_json_atomic(self.config_path, full_config)
+        except Exception as e:
+            logger.error(f"Error saving index_schema_version: {e}")
+
+    def _load_backfill_unattributed(self) -> int:
+        """Count of docs the last backfill could not attribute to a library."""
+        if not self.config_path or not os.path.exists(self.config_path):
+            return 0
+        try:
+            with open(self.config_path) as f:
+                value = json.load(f).get("semantic_search", {}).get("backfill_unattributed", 0)
+                return int(value) if value else 0
+        except Exception:
+            return 0
+
+    def _save_backfill_unattributed(self, count: int) -> None:
+        """Persist the unattributed-doc count so later updates keep warning."""
+        if not self.config_path:
+            return
+        full_config = self._config_for_update()
+        if full_config is None:
+            return
+        section = full_config.setdefault("semantic_search", {})
+        if count:
+            section["backfill_unattributed"] = int(count)
+        else:
+            section.pop("backfill_unattributed", None)
+        try:
+            write_json_atomic(self.config_path, full_config)
+        except Exception as e:
+            logger.error(f"Error saving backfill_unattributed: {e}")
+
+    def _backfill_group_ids(self) -> dict[str, int]:
+        """One-time metadata-only migration: tag pre-#163 docs with ``group_id``.
+
+        Docs indexed before #163 carry no ``group_id`` metadata key. This
+        pages through the collection and attaches one via
+        ``ChromaClient.update_metadatas()`` — metadata-only, so no
+        re-embedding and no doc-id change.
+
+        Attribution is strictly evidence-based, because the deletion pass is
+        scoped by ``group_id`` and a guessed tag is a future deletion
+        warrant. Evidence, in order:
+
+        1. ``LocalZoteroReader.get_key_group_map()`` (local mode): ground
+           truth from the live database, trashed items included so trash is
+           attributed to its true library.
+        2. Membership in the active library's ``item_versions()`` — fetched
+           lazily, at most once per run. In local mode this also covers
+           WAL-fresh items the immutable sqlite read cannot see (#292); a
+           fetch failure propagates so the caller retries next update rather
+           than tagging by guesswork.
+        3. No evidence → left untagged and counted. Untagged docs are
+           excluded from library-filtered search and can never match the
+           deletion pass's ``group_id`` filter.
+
+        Idempotent: docs that already carry ``group_id`` are left untouched,
+        so a partial/interrupted run just resumes on the next call.
+
+        Returns ``{"scanned": N, "migrated": N, "unattributed": N}``.
+        """
+        stats = {"scanned": 0, "migrated": 0, "unattributed": 0}
+
+        key_group_map: dict[str, int] | None = None
+        if is_local_mode():
+            try:
+                zotero_db_path = self.db_path
+                if not zotero_db_path and self.config_path and os.path.exists(self.config_path):
+                    with open(self.config_path) as f:
+                        zotero_db_path = (
+                            json.load(f).get("semantic_search", {}).get("zotero_db_path")
+                        )
+                with LocalZoteroReader(db_path=zotero_db_path) as reader:
+                    key_group_map, _ = reader.get_key_group_map()
+            except Exception as e:
+                logger.warning(
+                    f"group_id backfill: could not read local database, "
+                    f"falling back to active-library-membership attribution: {e}"
+                )
+                key_group_map = None
+
+        active_group_id = self._pinned_group_id()
+        active_library_keys: set[str] | None = None
+
+        for ids, metadatas in self.chroma_client.iter_metadatas():
+            stats["scanned"] += len(ids)
+            update_ids: list[str] = []
+            update_metas: list[dict[str, Any]] = []
+            for doc_id, meta in zip(ids, metadatas):
+                meta = dict(meta or {})
+                if "group_id" in meta:
+                    continue
+                item_key = meta.get("item_key") or doc_id.split("#", 1)[0]
+                if key_group_map is not None and item_key in key_group_map:
+                    group_id = key_group_map[item_key]
+                else:
+                    if active_library_keys is None:
+                        active_library_keys = set(
+                            (self.zotero_client.item_versions() or {}).keys()
+                        )
+                        if not active_library_keys:
+                            raise Exception(
+                                "item_versions() returned no items while indexed "
+                                "documents need library-membership evidence; "
+                                "treating this as an API fault. The backfill "
+                                "will retry on the next update."
+                            )
+                    if item_key in active_library_keys:
+                        group_id = active_group_id
+                    else:
+                        stats["unattributed"] += 1
+                        continue
+                meta["group_id"] = int(group_id)
+                update_ids.append(doc_id)
+                update_metas.append(meta)
+            if update_ids:
+                self.chroma_client.update_metadatas(update_ids, update_metas)
+                stats["migrated"] += len(update_ids)
+
+        return stats
+
+    def _create_document_text(self, item: dict[str, Any]) -> str:
+        """
+        Create searchable text from a Zotero item.
+
+        Args:
+            item: Zotero item dictionary
+
+        Returns:
+            Combined text for embedding
+        """
+        data = item.get("data", {})
+        item_type = data.get("itemType", "")
+
+        if item_type == "annotation":
+            return self._create_annotation_document_text(data)
+
+        title = data.get("title", "")
+        abstract = data.get("abstractNote", "")
+
+        creators = data.get("creators", [])
+        creators_text = format_creators(creators)
+
+        extra_fields = []
+
+        if publication := data.get("publicationTitle"):
+            extra_fields.append(publication)
+
+        if tags := data.get("tags"):
+            tag_text = " ".join([tag.get("tag", "") for tag in tags])
+            extra_fields.append(tag_text)
+
+        if note := data.get("note"):
+            import re
+
+            note_text = re.sub(r"<[^>]+>", "", note)
+            extra_fields.append(note_text)
+
+        text_parts = [title, creators_text, abstract] + extra_fields
+        return " ".join(filter(None, text_parts))
+
+    def _create_annotation_document_text(self, data: dict[str, Any]) -> str:
+        """Build the embedding text for an annotation item.
+
+        Combines ``annotationText`` (highlighted passage) and
+        ``annotationComment`` (user's commentary), plus any tags. Returns
+        the empty string when nothing meaningful is present so the caller
+        can decide to skip the item rather than embedding noise.
+        """
+        parts: list[str] = []
+        if highlighted := (data.get("annotationText") or "").strip():
+            parts.append(highlighted)
+        if comment := (data.get("annotationComment") or "").strip():
+            parts.append(comment)
+        if tags := data.get("tags"):
+            tag_text = " ".join(t.get("tag", "") for t in tags if t.get("tag"))
+            if tag_text:
+                parts.append(tag_text)
+        return " ".join(parts)
+
+    def _create_metadata(self, item: dict[str, Any]) -> dict[str, Any]:
+        """
+        Create metadata for a Zotero item.
+
+        Args:
+            item: Zotero item dictionary
+
+        Returns:
+            Metadata dictionary for ChromaDB
+        """
+        data = item.get("data", {})
+
+        metadata = {
+            "item_key": item.get("key", ""),
+            "item_type": data.get("itemType", ""),
+            "title": data.get("title", ""),
+            "date": data.get("date", ""),
+            "date_added": data.get("dateAdded", ""),
+            "date_modified": data.get("dateModified", ""),
+            "creators": format_creators(data.get("creators", [])),
+            "publication": data.get("publicationTitle", ""),
+            "url": data.get("url", ""),
+            "doi": data.get("DOI", ""),
+        }
+        if (group_id := data.get("group_id")) is not None:
+            metadata["group_id"] = int(group_id)
+        if data.get("fulltext"):
+            metadata["has_fulltext"] = True
+            if data.get("fulltextSource"):
+                metadata["fulltext_source"] = data.get("fulltextSource")
+        elif data.get("fulltext_attempted"):
+            metadata["has_fulltext"] = "failed"
+
+        if (att_keys := data.get("attachmentKeys")) is not None:
+            metadata["attachment_keys"] = att_keys
+
+        if (att_priority := data.get("attachmentPriority")) is not None:
+            metadata["attachment_priority"] = att_priority
+
+        if tags := data.get("tags"):
+            metadata["tags"] = " ".join([tag.get("tag", "") for tag in tags])
+        else:
+            metadata["tags"] = ""
+
+        extra = data.get("extra", "")
+        citation_key = ""
+        for line in extra.split("\n"):
+            if line.lower().startswith(("citation key:", "citationkey:")):
+                citation_key = line.split(":", 1)[1].strip()
+                break
+        metadata["citation_key"] = citation_key
+
+        return metadata
+
+    def should_update_database(self) -> bool:
+        """Check if the database should be updated based on configuration."""
+        return should_update(self.update_config)
+
+    def _get_items_from_source(
+        self,
+        limit: int | None = None,
+        extract_fulltext: bool = False,
+        chroma_client: ChromaClient | None = None,
+        force_rebuild: bool = False,
+        include_fulltext_via_api: bool = False,
+    ) -> list[dict[str, Any]]:
+        """
+        Get items from either local database or API.
+
+        When extract_fulltext=True, requires local mode (ZOTERO_LOCAL=true);
+        raises RuntimeError if local mode is not enabled. This path reads the
+        local Zotero sqlite database and extracts PDF text on-disk.
+
+        When include_fulltext_via_api=True (web or local API), fetches the
+        server-side extracted fulltext that Zotero cloud has already built
+        for each PDF — no local files required.
+
+        Otherwise uses API metadata only (fastest, title/abstract/tags).
+
+        Args:
+            limit: Optional limit on number of items
+            extract_fulltext: Whether to extract fulltext from the local sqlite DB
+            chroma_client: ChromaDB client to check for existing documents (None to skip checks)
+            force_rebuild: Whether to force extraction even if item exists
+            include_fulltext_via_api: Fetch fulltext via the Zotero web API
+
+        Returns:
+            List of items in API-compatible format
+        """
+        if extract_fulltext:
+            if not is_local_mode():
+                raise RuntimeError(
+                    "Fulltext extraction requires local mode but ZOTERO_LOCAL is not enabled. "
+                    "Set ZOTERO_LOCAL=true or run 'zotero-mcp setup' to enable local mode."
+                )
+            return self._get_items_from_local_db(
+                limit, extract_fulltext=extract_fulltext, chroma_client=chroma_client, force_rebuild=force_rebuild
+            )
+        else:
+            return self._get_items_from_api(limit, include_fulltext=include_fulltext_via_api)
+
+    def _get_items_from_local_db(
+        self,
+        limit: int | None = None,
+        extract_fulltext: bool = False,
+        chroma_client: ChromaClient | None = None,
+        force_rebuild: bool = False,
+    ) -> list[dict[str, Any]]:
+        """
+        Get items from local Zotero database.
+
+        Args:
+            limit: Optional limit on number of items
+            extract_fulltext: Whether to extract fulltext content
+            chroma_client: ChromaDB client to check for existing documents (None to skip checks)
+            force_rebuild: Whether to force extraction even if item exists
+
+        Returns:
+            List of items in API-compatible format
+        """
+        logger.info("Fetching items from local Zotero database...")
+
+        try:
+            pdf_max_pages = None
+            attachment_priority = None
+            zotero_db_path = self.db_path
+            collection_keys = None
+            config_workers = None
+            try:
+                if self.config_path and os.path.exists(self.config_path):
+                    with open(self.config_path) as _f:
+                        _cfg = json.load(_f)
+                        semantic_cfg = _cfg.get("semantic_search", {})
+                        extraction_cfg = semantic_cfg.get("extraction", {})
+                        pdf_max_pages = extraction_cfg.get("pdf_max_pages")
+                        attachment_priority = extraction_cfg.get("attachment_priority")
+                        config_workers = extraction_cfg.get("workers")
+                        collection_keys = semantic_cfg.get("collection_keys")
+                        if not zotero_db_path:
+                            zotero_db_path = semantic_cfg.get("zotero_db_path")
+            except Exception:
+                pass
+
+            workers = self.extraction_workers or config_workers or 1
+            workers = max(1, min(int(workers), os.cpu_count() or 1))
+
+            with (
+                suppress_stdout(),
+                LocalZoteroReader(
+                    db_path=zotero_db_path,
+                    pdf_max_pages=pdf_max_pages,
+                    attachment_priority=attachment_priority,
+                    extraction_workers=workers,
+                    fulltext_cache_enabled=True,
+                    config_path=self.config_path,
+                ) as reader,
+            ):
+                priority_tag = ",".join(reader.attachment_priority)
+                self._last_scan_snapshot_keys = reader.get_all_item_keys()
+                key_group_map, excluded_keys = reader.get_key_group_map()
+                sys.stderr.write("Scanning local Zotero database for items...\n")
+                if collection_keys:
+                    sys.stderr.write(f"Filtering to collections: {collection_keys}\n")
+                local_items = reader.get_items_with_text(limit=limit, include_fulltext=False, collection_keys=collection_keys)
+                if excluded_keys:
+                    local_items = [it for it in local_items if it.key not in excluded_keys]
+                candidate_count = len(local_items)
+                sys.stderr.write(f"Found {candidate_count} candidate items.\n")
+
+                def _work_keys(it):
+                    return metadata_match_keys(it, kinds=("doi", "title"))
+
+                key_to_best = {}
+                for it in local_items:
+
+                    def consider(k):
+                        cur = key_to_best.get(k)
+                        if cur is None:
+                            key_to_best[k] = it
+                        else:
+                            prefer_types = {"journalArticle": 2, "preprint": 1}
+                            cur_score = prefer_types.get(getattr(cur, "item_type", ""), 0)
+                            new_score = prefer_types.get(getattr(it, "item_type", ""), 0)
+                            if new_score > cur_score:
+                                key_to_best[k] = it
+
+                    for k in _work_keys(it):
+                        consider(k)
+
+                filtered_items = []
+                for it in local_items:
+                    if getattr(it, "item_type", None) == "preprint":
+                        drop = False
+                        for k in _work_keys(it):
+                            best = key_to_best.get(k)
+                            if (
+                                best is not None
+                                and best is not it
+                                and getattr(best, "item_type", None) == "journalArticle"
+                            ):
+                                drop = True
+                                break
+                        if drop:
+                            continue
+                    filtered_items.append(it)
+
+                local_items = filtered_items
+                total_to_extract = len(local_items)
+                if total_to_extract != candidate_count:
+                    try:
+                        sys.stderr.write(
+                            f"After filtering/dedup: {total_to_extract} items to process. Extracting content...\n"
+                        )
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        sys.stderr.write("Extracting content...\n")
+                    except Exception:
+                        pass
+
+                if extract_fulltext:
+                    extracted = 0
+                    skipped_existing = 0
+                    updated_existing = 0
+                    items_to_process = []
+                    pending_extraction = []
+
+                    total_local = len(local_items)
+                    _skipped_failed = []
+                    _skipped_no_source = 0
+
+                    _extract_logger = logging.getLogger("zotero_mcp.extract")
+                    _prev_level = _extract_logger.level
+                    _extract_logger.setLevel(logging.CRITICAL)
+
+                    existing_metadata_of = (
+                        self._existing_metadata_of([it.key for it in local_items], chroma_client)
+                        if chroma_client and not force_rebuild
+                        else None
+                    )
+                    for item_idx, it in enumerate(local_items, 1):
+                        title = getattr(it, "title", "") or ""
+                        creators = getattr(it, "creators", "") or ""
+                        date = getattr(it, "date_added", "") or ""
+                        first_author = ""
+                        if creators:
+                            first_author = creators.split(";")[0].split(",")[0].strip()
+                            if first_author:
+                                first_author += " et al." if ";" in creators else ""
+                        year = ""
+                        if date and len(date) >= 4:
+                            year = date[:4]
+                        citation = ""
+                        if first_author and year:
+                            citation = f"{first_author} ({year}) — "
+                        elif first_author:
+                            citation = f"{first_author} — "
+                        display = f"{citation}{title}"
+                        if len(display) > 60:
+                            display = display[:57] + "..."
+
+                        try:
+                            try:
+                                term_width = os.get_terminal_size().columns
+                            except (OSError, ValueError):
+                                term_width = 80
+                            max_len = term_width - 1
+                            status_parts = []
+                            if skipped_existing > 0:
+                                status_parts.append(f"{skipped_existing} up to date")
+                            if extracted > 0:
+                                status_parts.append(f"{extracted} extracted")
+                            status = f" ({', '.join(status_parts)})" if status_parts else ""
+                            prefix = f"  Processing {item_idx}/{total_local}{status} — "
+                            remaining = max_len - len(prefix) - 3
+                            if remaining > 0 and display and len(display) > remaining:
+                                display = display[:remaining] + "..."
+                            line = f"{prefix}{display or 'working...'}"
+                            line = _clip_to_width(line, max_len)
+                            sys.stderr.write(f"\r{line}{' ' * max(0, max_len - _display_cols(line))}")
+                            sys.stderr.flush()
+                        except Exception:
+                            pass
+
+                        should_extract = True
+
+                        att_keys = ",".join(
+                            sorted(k for k, _p, _c in reader.get_fulltext_meta_for_item(it.item_id))
+                        )
+                        it._attachment_keys = att_keys
+                        it._attachment_priority = priority_tag
+
+                        if chroma_client and not force_rebuild:
+                            existing_metadata = existing_metadata_of(it.key)
+                            if existing_metadata and "group_id" not in existing_metadata:
+                                updated_existing += 1
+                            elif existing_metadata:
+                                chroma_has_fulltext = existing_metadata.get("has_fulltext", False)
+                                local_has_fulltext = bool(att_keys)
+
+                                if chroma_has_fulltext == "failed":
+                                    chroma_date = existing_metadata.get("date_modified", "")
+                                    item_date = getattr(it, "date_modified", "") or ""
+                                    stored_att_keys = existing_metadata.get("attachment_keys")
+                                    if chroma_date == item_date and stored_att_keys == att_keys:
+                                        should_extract = False
+                                        skipped_existing += 1
+                                        if att_keys:
+                                            _skipped_failed.append(display or f"item {it.key}")
+                                        else:
+                                            _skipped_no_source += 1
+                                    else:
+                                        updated_existing += 1
+                                elif chroma_has_fulltext and not local_has_fulltext:
+                                    updated_existing += 1
+                                elif (
+                                    chroma_has_fulltext
+                                    and existing_metadata.get("attachment_keys") is not None
+                                    and existing_metadata.get("attachment_keys") != att_keys
+                                ):
+                                    updated_existing += 1
+                                elif not chroma_has_fulltext and local_has_fulltext:
+                                    updated_existing += 1
+                                elif _attachment_priority_changed(
+                                    existing_metadata, priority_tag
+                                ):
+                                    updated_existing += 1
+                                else:
+                                    should_extract = False
+                                    skipped_existing += 1
+
+                        if not should_extract and it.key in self._scan_gaps:
+                            action = self._scan_gap_action(
+                                existing_metadata or {}, self._scan_gaps[it.key]
+                            )
+                            it._index_levels = self._scan_gaps[it.key]
+                            skipped_existing -= 1
+                            if action == "extract":
+                                should_extract = True
+                            else:
+                                it._fulltext_attempted = True
+                                extracted += 1
+                                items_to_process.append(it)
+
+                        if should_extract:
+                            if not getattr(it, "fulltext", None):
+                                pending_extraction.append(it)
+                            extracted += 1
+                            items_to_process.append(it)
+
+
+                    if pending_extraction:
+                        by_id = {it.item_id: it for it in pending_extraction}
+                        text_cap = self._fulltext_char_cap()
+                        done = 0
+                        for item_id, result in _extract_fulltext_batch(
+                            reader, [(it.item_id, it.key) for it in pending_extraction]
+                        ):
+                            target = by_id.get(item_id)
+                            if target is None:
+                                continue
+                            if result:
+                                target.fulltext, target.fulltext_source, target._matched_attachment_key = result
+                                if text_cap and len(target.fulltext or "") > text_cap:
+                                    target.fulltext = target.fulltext[:text_cap]
+                            elif getattr(target, "_attachment_keys", ""):
+                                target._fulltext_attempted = True
+                            done += 1
+                            if done % 10 == 0 or done == len(pending_extraction):
+                                try:
+                                    line = f"  Extracting text: {done}/{len(pending_extraction)}"
+                                    sys.stderr.write(f"\r{line}{' ' * 40}")
+                                    sys.stderr.flush()
+                                except Exception:
+                                    pass
+
+                    _extract_logger.setLevel(_prev_level)
+
+                    try:
+                        sys.stderr.write(f"\r{' ' * _term_width(120)}\r")
+                        parts = [f"  Extraction complete: {extracted} items to index"]
+                        if skipped_existing > 0:
+                            parts.append(f"{skipped_existing} already up to date")
+                        sys.stderr.write(", ".join(parts) + "\n")
+                        if updated_existing > 0:
+                            sys.stderr.write(f"  ({updated_existing} items updated with new fulltext)\n")
+                        _attempt_failed = sum(
+                            1 for _it in pending_extraction
+                            if getattr(_it, "_fulltext_attempted", False)
+                        )
+                        _no_source = sum(
+                            1 for _it in pending_extraction
+                            if not getattr(_it, "fulltext", None)
+                            and not getattr(_it, "_fulltext_attempted", False)
+                        )
+                        if _attempt_failed:
+                            sys.stderr.write(
+                                f"  {_attempt_failed} item(s) had attachments that produced no text "
+                                "(indexed metadata-only; not retried until the item or its attachments change)\n"
+                            )
+                        if _no_source:
+                            sys.stderr.write(
+                                f"  {_no_source} item(s) have no text-bearing attachments (indexed metadata-only)\n"
+                            )
+                        if _skipped_no_source:
+                            sys.stderr.write(
+                                f"  {_skipped_no_source} item(s) remain metadata-only (no text-bearing attachments)\n"
+                            )
+                        if _skipped_failed:
+                            sys.stderr.write(
+                                f"  {len(_skipped_failed)} item(s) skipped (PDF extraction previously failed):\n"
+                            )
+                            for name in _skipped_failed[:5]:
+                                sys.stderr.write(f"    - {name}\n")
+                            if len(_skipped_failed) > 5:
+                                sys.stderr.write(f"    ... and {len(_skipped_failed) - 5} more\n")
+                            sys.stderr.write(
+                                "  (To retry these, attach or replace the PDF, or run with --force-rebuild)\n"
+                            )
+                    except Exception:
+                        pass
+
+                    local_items = items_to_process
+                else:
+                    for it in local_items:
+                        it.fulltext = None
+                        it.fulltext_source = None
+
+                api_items = []
+                for item in local_items:
+                    api_item = {
+                        "key": item.key,
+                        "version": 0,
+                        "data": {
+                            "key": item.key,
+                            "itemType": getattr(item, "item_type", None) or "journalArticle",
+                            "title": item.title or "",
+                            "abstractNote": item.abstract or "",
+                            "extra": item.extra or "",
+                            "fulltext": getattr(item, "fulltext", None) or "" if extract_fulltext else "",
+                            "fulltextSource": getattr(item, "fulltext_source", None) or "" if extract_fulltext else "",
+                            "fulltextAttachmentKey": getattr(item, "_matched_attachment_key", None) if extract_fulltext else None,
+                            "fulltext_attempted": getattr(item, "_fulltext_attempted", False),
+                            "dateAdded": item.date_added,
+                            "dateModified": item.date_modified,
+                            "creators": self._parse_creators_string(item.creators) if item.creators else [],
+                            "group_id": key_group_map.get(item.key),
+                        },
+                    }
+                    if (att := getattr(item, "_attachment_keys", None)) is not None:
+                        api_item["data"]["attachmentKeys"] = att
+                    if (prio := getattr(item, "_attachment_priority", None)) is not None:
+                        api_item["data"]["attachmentPriority"] = prio
+                    if (levels := getattr(item, "_index_levels", None)) is not None:
+                        api_item["_index_levels"] = levels
+
+                    if item.notes:
+                        api_item["data"]["notes"] = item.notes
+
+                    api_items.append(api_item)
+
+                logger.info(f"Retrieved {len(api_items)} items from local database")
+                return api_items
+
+        except Exception as e:
+            logger.error(f"Error reading from local database: {e}")
+            logger.info("Falling back to API...")
+            return self._get_items_from_api(limit)
+
+    def _existing_metadata_of(self, item_keys: list[str], chroma_client: Any = None):
+        """A lookup ``key -> indexed metadata or None`` for a pass over many items.
+
+        One read for all of them where the client can do that; a request per
+        item, as before, where it can't (the minimal doubles used in tests).
+        """
+        client = chroma_client or self.chroma_client
+        batch = getattr(client, "get_documents_metadata", None)
+        known = batch(item_keys) if batch is not None and item_keys else None
+        if isinstance(known, dict):
+            return known.get
+        return client.get_document_metadata
+
+    @staticmethod
+    def _scan_gap_action(existing_metadata: dict[str, Any], gap: set[str] | None) -> str | None:
+        """What a scan does with an up-to-date item that lacks a level, or None."""
+        if not gap:
+            return None
+        return "metadata_only" if existing_metadata.get("has_fulltext") == "failed" else "extract"
+
+    def _find_index_gaps(
+        self, *, limit: int | None, force_rebuild: bool, fill_passages: bool = True
+    ) -> dict[str, set[str]]:
+        """Items that lack a level this index should have: ``{key: {levels}}``.
+
+        Enabling chunking leaves every item without passages, and a migration
+        leaves every item without an article record. Neither shows up as a
+        library change, so the sync watermark cannot find them.
+        """
+        self._passage_gaps_held = 0
+        if limit is not None or force_rebuild or not self._separate_passages():
+            return {}
+        articles, passages = self.chroma_client.item_keys_by_level()
+        gaps: dict[str, set[str]] = {key: {SEARCH_ARTICLES} for key in passages - articles}
+        missing = articles - passages if self._chunking_enabled else set()
+        self._passage_gaps_held = 0 if fill_passages else len(missing)
+        if fill_passages:
+            for key in missing:
+                gaps[key] = {SEARCH_PASSAGES}
+        return gaps
+
+    def _get_gap_items_from_api(
+        self,
+        gaps: dict[str, set[str]],
+        *,
+        already_fetched: set[str],
+        library_keys: set[str] | None,
+        include_fulltext: bool,
+    ) -> list[dict[str, Any]]:
+        """Fetch the items in ``gaps`` that belong to this library, marked with what they lack.
+
+        Items of other libraries wait for a run against their own library, and
+        with the library's keys unknown there is nothing to go on this run.
+        """
+        if library_keys is None:
+            return []
+        waiting = set(self.update_config.get("gaps_waiting_for_text") or [])
+        skipped = self._still_waiting_for_text(include_fulltext)
+        items: list[dict[str, Any]] = []
+        wanted: list[str] = []
+        existing_metadata_of = (
+            self._existing_metadata_of(sorted(gaps)) if not include_fulltext else None
+        )
+        for key in sorted(gaps):
+            if key in already_fetched or key in skipped:
+                continue
+            if key not in library_keys:
+                continue
+            if not include_fulltext:
+                existing = existing_metadata_of(key) or {}
+                if existing.get("has_fulltext") and existing.get("has_fulltext") != "failed":
+                    waiting.add(key)
+                    continue
+            wanted.append(key)
+        fetched, _failed = self._fetch_items_by_keys(wanted)
+        for key in wanted:
+            item = fetched.get(key)
+            if not item or item.get("data", {}).get("itemType") in _NON_INDEXED_ITEM_TYPES:
+                self._note_unanswered_recheck(key, waiting)
+                continue
+            item["_index_levels"] = gaps[key]
+            items.append(item)
+        if include_fulltext and items:
+            self._attach_web_fulltext(items)
+        self._tag_group_id(items)
+        self.update_config["gaps_waiting_for_text"] = sorted(waiting)
+        return self._without_fills_lacking_text(items)
+
+    @staticmethod
+    def _local_time(value: Any) -> datetime | None:
+        """A stored ISO time as naive local time, or None when it can't be read."""
+        try:
+            moment = datetime.fromisoformat(str(value))
+            if moment.tzinfo is not None:
+                moment = moment.astimezone().replace(tzinfo=None)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+        return moment
+
+    @staticmethod
+    def _check_count(check: Any) -> int:
+        """How many times Zotero answered a waiting item without text; 0 if unreadable."""
+        try:
+            return max(int(check.get("checks") or 0), 0) if isinstance(check, dict) else 0
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    def _text_checks(self) -> dict[str, Any]:
+        checks = self.update_config.get("gaps_text_checked")
+        return dict(checks) if isinstance(checks, dict) else {}
+
+    @classmethod
+    def _text_recheck_due(cls, check: Any, now: datetime) -> bool:
+        """Whether a waiting item with the stored ``check`` may be asked for its text again.
+
+        ``at`` and ``checks`` record Zotero's answers without text, and set the
+        backoff. ``tried_at`` records a try that got no answer (a failed
+        request): it doesn't lengthen the backoff, but the item isn't tried
+        again for a day. A record that can't be read is due, and so is one
+        stamped in the future, which no run could have written.
+        """
+        if not isinstance(check, dict):
+            return True
+        tried = cls._local_time(check.get("tried_at"))
+        if tried is not None and timedelta(0) <= now - tried < timedelta(days=cls.GAP_TEXT_RECHECK_FIRST_DAYS):
+            return False
+        at = cls._local_time(check.get("at"))
+        if at is None or at > now:
+            return True
+        checks = max(cls._check_count(check), 1)
+        wait = min(cls.GAP_TEXT_RECHECK_FIRST_DAYS * 2 ** min(checks - 1, 16), cls.GAP_TEXT_RECHECK_MAX_DAYS)
+        return now - at >= timedelta(days=wait)
+
+    def _note_unanswered_recheck(self, key: str, waiting: set[str]) -> None:
+        """Record that a waiting item was due but this run got no answer about its text."""
+        if key not in waiting:
+            return
+        checks = self._text_checks()
+        previous = checks.get(key) if isinstance(checks.get(key), dict) else {}
+        checks[key] = {**previous, "tried_at": datetime.now().isoformat()}
+        self.update_config["gaps_text_checked"] = checks
+
+    def _still_waiting_for_text(self, include_fulltext: bool) -> set[str]:
+        """Waiting items this run leaves alone.
+
+        A run without full text can't fill any of them. A run with it asks
+        Zotero again for each item whose backoff has run out.
+        """
+        waiting = set(self.update_config.get("gaps_waiting_for_text") or [])
+        if not include_fulltext:
+            return waiting
+        checks = self._text_checks()
+        now = datetime.now()
+        not_due = {key for key in waiting if not self._text_recheck_due(checks.get(key), now)}
+        return not_due | self._other_library_keys(waiting - not_due)
+
+    def _other_library_keys(self, keys: set[str]) -> set[str]:
+        """Those of ``keys`` the index records as another library's items.
+
+        The waiting list is shared by every library in the index. This run
+        can't ask Zotero about another library's item, so it neither counts
+        it as work nor touches its record: that library's own run does.
+        """
+        if not keys:
+            return set()
+        lookup = getattr(self.chroma_client, "item_group_ids", None)
+        groups = lookup(sorted(keys)) if lookup else {}
+        if not isinstance(groups, dict):
+            return set()
+        own = self._pinned_group_id()
+        return {key for key, group_id in groups.items() if group_id != own}
+
+    def _without_fills_lacking_text(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop fills that would write metadata-only records for an item with full text.
+
+        The item's other level was built from its full text, which this run
+        does not have, say because the text came from a local ``--fulltext``
+        run. Filling from metadata would close the gap for good with a record
+        that cannot match the body of the paper. The gap stays, and the item
+        goes on the waiting list: runs without full text leave it alone, and
+        runs with full text ask Zotero again once its backoff runs out
+        (``_text_recheck_due``). A failed request parks nothing.
+        """
+        kept: list[dict[str, Any]] = []
+        waiting = set(self.update_config.get("gaps_waiting_for_text") or [])
+        for item in items:
+            data = item.get("data", {})
+            key = item.get("key")
+            if item.get("_index_levels") and not (data.get("fulltext") or "").strip():
+                existing = self.chroma_client.get_document_metadata(key) or {}
+                if existing.get("has_fulltext") and existing.get("has_fulltext") != "failed":
+                    if data.get("fulltext_fetch_failed"):
+                        self._note_unanswered_recheck(key, waiting)
+                        continue
+                    waiting.add(key)
+                    if data.get("fulltext_attempted"):
+                        checks = self._text_checks()
+                        checks[key] = {
+                            "at": datetime.now().isoformat(),
+                            "checks": self._check_count(checks.get(key)) + 1,
+                        }
+                        self.update_config["gaps_text_checked"] = checks
+                    continue
+            if key in waiting and (data.get("fulltext") or "").strip():
+                waiting.discard(key)
+                checks = self._text_checks()
+                checks.pop(key, None)
+                self.update_config["gaps_text_checked"] = checks
+            kept.append(item)
+        self.update_config["gaps_waiting_for_text"] = sorted(waiting)
+        if not self._text_checks():
+            self.update_config.pop("gaps_text_checked", None)
+        return kept
+
+    def _narrow_full_scan_to_changes(
+        self, items: list[dict[str, Any]], gaps: dict[str, set[str]]
+    ) -> list[dict[str, Any]]:
+        """Keep only what a full scan of a split index actually has to embed.
+
+        With no sync watermark, the API scan fetches everything and would embed
+        every level of every item, though most are indexed and unchanged. An
+        unchanged item keeps just its gap, if it has one.
+        """
+        kept: list[dict[str, Any]] = []
+        existing_metadata_of = self._existing_metadata_of([item.get("key", "") for item in items])
+        for item in items:
+            data = item.get("data", {})
+            existing = existing_metadata_of(item.get("key", ""))
+            if not existing or not _same_moment(existing.get("date_modified"), data.get("dateModified")):
+                kept.append(item)
+                continue
+            if (data.get("fulltext") or "").strip() and existing.get("has_fulltext") is not True:
+                kept.append(item)
+                continue
+            if item.get("key") in gaps:
+                item["_index_levels"] = gaps[item["key"]]
+                kept.append(item)
+        return self._without_fills_lacking_text(kept)
+
+    def _keep_current_articles(
+        self, items: list[dict[str, Any]], gaps: dict[str, set[str]]
+    ) -> None:
+        """Changed items whose article record is already current get only their passages.
+
+        A run stopped between the article and passage passes leaves the sync
+        version where it was, so the next run fetches the same changes again.
+        Its article records were written; an item that has one for its
+        current version, written from the same text, and no passages needs
+        only those. Anything else is rewritten in full, as before.
+        """
+        for item in items:
+            key = item.get("key", "")
+            if gaps.get(key) != {SEARCH_PASSAGES} or item.get("_index_levels"):
+                continue
+            data = item.get("data", {})
+            existing = self.chroma_client.get_document_metadata(key)
+            if not existing or "parent_item_key" in existing:
+                continue
+            if not _same_moment(existing.get("date_modified"), data.get("dateModified")):
+                continue
+            if bool((data.get("fulltext") or "").strip()) != (existing.get("has_fulltext") is True):
+                continue
+            item["_index_levels"] = gaps[key]
+
+    def _unfinished_batch_run(self) -> str | None:
+        """Run id of a batch run for this library that has not finished landing.
+
+        Its results include records a gap check would see as missing, and
+        paying for them again would also supersede the run. The same rule
+        that holds back new submissions (:func:`batch_common.unfinished_run`).
+        """
+        group_id = self._pinned_group_id()
+        for name in _BATCH_MODULES:
+            run = batch_common.unfinished_run(
+                batch_common.get_batch_root(name, self.config_path), group_id, _batch_adapter(name)
+            )
+            if run:
+                return str(run.get("run_id"))
+        return None
+
+    def _parse_creators_string(self, creators_str: str) -> list[dict[str, str]]:
+        """
+        Parse creators string from local DB into API format.
+
+        Args:
+            creators_str: String like "Smith, John; Doe, Jane"
+
+        Returns:
+            List of creator objects
+        """
+        if not creators_str:
+            return []
+
+        creators = []
+        for creator in creators_str.split(";"):
+            creator = creator.strip()
+            if not creator:
+                continue
+
+            if "," in creator:
+                last, first = creator.split(",", 1)
+                creators.append({"creatorType": "author", "firstName": first.strip(), "lastName": last.strip()})
+            else:
+                creators.append({"creatorType": "author", "name": creator})
+
+        return creators
+
+    def _fetch_fulltext_via_web_api(self, item_key: str) -> tuple[str, str]:
+        """Fetch the fulltext Zotero already extracted for a top-level item.
+
+        Zotero keeps extracted text per PDF attachment, never under the parent
+        item's own key, so this walks the item's PDF attachment children and
+        returns the first that has any. It works against the web API and the
+        local API alike, without needing the PDF file.
+
+        Returns:
+            (text, source) where source is ``web-api:attachment:<key>``. Empty
+            strings mean no fulltext is available for this item.
+        """
+        text, source, _failed = self._fetch_fulltext_checked(item_key)
+        return text, source
+
+    def _fetch_fulltext_checked(self, item_key: str) -> tuple[str, str, bool]:
+        """``_fetch_fulltext_via_web_api``, plus whether a request failed on the way.
+
+        No text after a failed request says nothing about the item: the text
+        may well be there. Zotero's 404 for an attachment without text is an
+        answer, not a failure.
+        """
+        try:
+            children = _paginate(self.zotero_client.children, item_key) or []
+        except ResourceNotFoundError:
+            children = []
+        except Exception as e:
+            logger.debug(f"children({item_key}) failed: {e}")
+            return "", "", True
+        return self._fulltext_from_attachments_checked(
+            [self._pdf_attachment_key(child) for child in children]
+        )
+
+    @staticmethod
+    def _pdf_attachment_key(child: Any) -> str | None:
+        """The key of ``child`` when it is a PDF attachment, else None."""
+        data = child.get("data", {}) if isinstance(child, dict) else {}
+        if data.get("itemType") != "attachment":
+            return None
+        if data.get("contentType") != "application/pdf":
+            return None
+        return child.get("key") or data.get("key") or None
+
+    def _fulltext_from_attachments_checked(
+        self, attachment_keys: list[str | None]
+    ) -> tuple[str, str, bool]:
+        """Zotero's extracted text for the first of ``attachment_keys`` that has any,
+        its source, and whether a request failed on the way."""
+        failed = False
+        for child_key in attachment_keys:
+            if not child_key:
+                continue
+            try:
+                resp = self.zotero_client.fulltext_item(child_key)
+            except ResourceNotFoundError:
+                continue
+            except Exception as e:
+                logger.debug(f"fulltext_item({child_key}) failed: {e}")
+                failed = True
+                continue
+            text = str(resp.get("content", "") or "") if isinstance(resp, dict) else (
+                resp if isinstance(resp, str) else ""
+            )
+            if text.strip():
+                return text, f"web-api:attachment:{child_key}", False
+        return "", "", failed
+
+    _BULK_ATTACHMENT_WALK_MIN_ITEMS = 25
+
+    def _pdf_attachment_keys_by_parent(self) -> dict[str, list[str]] | None:
+        """PDF attachment keys grouped by parent key, from one paged listing.
+
+        None when the listing fails, so the caller can fall back to asking
+        per item.
+        """
+        try:
+            rows = _paginate(self.zotero_client.items, itemType="attachment") or []
+        except Exception as e:
+            logger.debug(f"attachment listing failed, asking per item: {e}")
+            return None
+        by_parent: dict[str, list[str]] = {}
+        for row in rows:
+            key = self._pdf_attachment_key(row)
+            parent = (row.get("data") or {}).get("parentItem") if isinstance(row, dict) else None
+            if key and parent:
+                by_parent.setdefault(parent, []).append(key)
+        return by_parent
+
+    def _attach_web_fulltext(
+        self, items: list[dict[str, Any]], *, whole_library: bool = False
+    ) -> None:
+        """Populate `data.fulltext` on each item in place using Zotero's API.
+
+        Works against the web API and the local API alike: both serve the text
+        Zotero has already extracted for each PDF attachment.
+
+        ``whole_library`` says ``items`` is the entire library, which is when
+        listing every attachment once beats asking per item. For a handful of
+        changed items in a large library it would page through attachments
+        nobody needs, so the incremental path leaves it off.
+        """
+        total = len(items)
+        if not total:
+            return
+        try:
+            sys.stderr.write(f"\nFetching fulltext for {total} items via web API...\n")
+            sys.stderr.flush()
+        except Exception:
+            pass
+        fetched = 0
+        text_cap = self._fulltext_char_cap()
+        pdf_keys = (
+            self._pdf_attachment_keys_by_parent()
+            if whole_library and total >= self._BULK_ATTACHMENT_WALK_MIN_ITEMS
+            else None
+        )
+        for idx, item in enumerate(items, 1):
+            key = item.get("key", "")
+            data = item.setdefault("data", {})
+            if data.get("itemType") in {"note", "annotation"}:
+                data["fulltext_attempted"] = True
+                continue
+            if not key:
+                continue
+            if pdf_keys is not None:
+                text, source, failed = self._fulltext_from_attachments_checked(pdf_keys.get(key, []))
+            else:
+                text, source, failed = self._fetch_fulltext_checked(key)
+            if text:
+                data["fulltext"] = text[:text_cap] if text_cap else text
+                data["fulltextSource"] = source
+                fetched += 1
+            else:
+                data["fulltext_attempted"] = True
+                if failed:
+                    data["fulltext_fetch_failed"] = True
+            if idx % 25 == 0 or idx == total:
+                try:
+                    sys.stderr.write(f"\r  Fulltext: {idx}/{total} items checked, {fetched} with text")
+                    sys.stderr.flush()
+                except Exception:
+                    pass
+        try:
+            sys.stderr.write("\n")
+        except Exception:
+            pass
+
+    def _tag_group_id(self, items: list[dict[str, Any]]) -> None:
+        """Stamp every item's ``data.group_id`` with the active library, in place.
+
+        Web-API item/version fetches always cover exactly one library — the
+        one ``self.zotero_client`` is scoped to — so every item an API-mode
+        scan or incremental fetch returns can be tagged with that library.
+        Inside an update run the identity is pinned once per run; outside
+        one it falls back to the active-library lookup.
+        """
+        group_id = self._pinned_group_id()
+        for item in items:
+            item.setdefault("data", {})["group_id"] = group_id
+
+    def _get_items_from_api(self, limit: int | None = None, include_fulltext: bool = False) -> list[dict[str, Any]]:
+        """
+        Get items from Zotero API (original implementation).
+
+        Args:
+            limit: Optional limit on number of items
+            include_fulltext: If True, fetch server-side extracted PDF text
+                via pyzotero's fulltext_item endpoint for each returned
+                top-level item. Enables full-text semantic indexing without
+                requiring local Zotero mode.
+
+        Returns:
+            List of items from API
+        """
+        logger.info("Fetching items from Zotero API...")
+
+        batch_size = 100
+        start = 0
+        all_items = []
+        list_page = getattr(self.zotero_client, "top", None)
+        if not callable(list_page):
+            list_page = self.zotero_client.items
+
+        while True:
+            batch_params = {"start": start, "limit": batch_size}
+            if limit and len(all_items) >= limit:
+                break
+
+            try:
+                items = list_page(**batch_params)
+                if not isinstance(items, list) and list_page is not self.zotero_client.items:
+                    list_page = self.zotero_client.items
+                    items = list_page(**batch_params)
+            except Exception as e:
+                if "Connection refused" in str(e):
+                    error_msg = (
+                        "Cannot connect to Zotero local API. Please ensure:\n"
+                        "1. Zotero is running\n"
+                        "2. Local API is enabled in Zotero Preferences > Advanced > Enable HTTP server\n"
+                        "3. The local API port (default 23119) is not blocked"
+                    )
+                    raise Exception(error_msg) from e
+                else:
+                    raise Exception(f"Zotero API connection error: {e}") from e
+            if not items:
+                break
+
+            filtered_items = [
+                item for item in items if item.get("data", {}).get("itemType") not in _NON_INDEXED_ITEM_TYPES
+            ]
+
+            all_items.extend(filtered_items)
+            start += batch_size
+
+            if len(items) < batch_size:
+                break
+
+        if limit:
+            all_items = all_items[:limit]
+
+        if include_fulltext:
+            self._attach_web_fulltext(all_items, whole_library=not limit)
+
+        self._tag_group_id(all_items)
+
+        logger.info(f"Retrieved {len(all_items)} items from API")
+        return all_items
+
+    def _get_changed_items_from_api(
+        self, since_version: int, include_fulltext: bool = False
+    ) -> tuple[list[dict[str, Any]], set[str] | None]:
+        """Fetch only items changed in the Zotero library since a given version.
+
+        Uses pyzotero's `item_versions(since=V)` to discover changed top-level
+        item keys, then fetches their full payloads one at a time. When
+        `include_fulltext` is True, also fetches server-side extracted text
+        for each changed item.
+
+        Returns:
+            (changed_items, current_library_keys). The second element powers
+            deletion detection: any doc attributed to this library but absent
+            from it has been removed from the library. It is ``None`` — NOT
+            an empty set — when the fetch fails: "unknown" must make the
+            deletion pass skip, never look like "the library is empty" (which
+            once turned a transient API failure into a full index wipe).
+        """
+        logger.info(f"Fetching changed items since library version {since_version}...")
+        try:
+            changed_versions = self.zotero_client.item_versions(since=since_version) or {}
+        except Exception as e:
+            raise Exception(f"Failed to fetch item_versions(since={since_version}): {e}") from e
+
+        current_keys: set[str] | None
+        try:
+            current_keys = set((self.zotero_client.item_versions() or {}).keys())
+        except Exception as e:
+            logger.warning(
+                f"Failed to fetch current item_versions for deletion check: {e}; "
+                "this run will skip deletion detection."
+            )
+            current_keys = None
+
+        self._fetch_failed_keys = set()
+        if not changed_versions and not include_fulltext:
+            return [], current_keys
+
+        fetched, failed = self._fetch_items_by_keys(list(changed_versions))
+        order = list(changed_versions)
+        if include_fulltext:
+            attachment_keys = [k for k in self._new_fulltext_keys(since_version) if k not in fetched]
+            if attachment_keys:
+                more, more_failed = self._fetch_items_by_keys(attachment_keys)
+                fetched.update(more)
+                failed |= more_failed
+            parents: list[str] = []
+            for child in list(fetched.values()):
+                parent = (child.get("data") or {}).get("parentItem") if self._pdf_attachment_key(child) else None
+                if parent and parent not in fetched and parent not in parents:
+                    parents.append(parent)
+            if parents:
+                more, more_failed = self._fetch_items_by_keys(parents)
+                fetched.update(more)
+                failed |= more_failed
+                order.extend(parents)
+        self._fetch_failed_keys = failed
+
+        changed_items: list[dict[str, Any]] = []
+        for key in order:
+            item = fetched.get(key)
+            if not item:
+                continue
+            item_type = item.get("data", {}).get("itemType")
+            if item_type in _NON_INDEXED_ITEM_TYPES:
+                continue
+            changed_items.append(item)
+
+        if include_fulltext and changed_items:
+            self._attach_web_fulltext(changed_items)
+
+        self._tag_group_id(changed_items)
+
+        return changed_items, current_keys
+
+    _ITEM_KEY_BATCH = 50
+
+    def _fetch_items_by_keys(self, keys: list[str]) -> tuple[dict[str, dict[str, Any]], set[str]]:
+        """Fetch items by key, 50 to a request: ``(items by key, keys whose fetch failed)``.
+
+        A key the batch does not return (a failed request, or a server that
+        ignores ``itemKey``) is asked for on its own. An item Zotero says is
+        gone (404) is left out of both results; any other error puts its key
+        in the failed set, so the caller knows this run did not see it.
+        """
+        found: dict[str, dict[str, Any]] = {}
+        failed: set[str] = set()
+        keys = [key for key in dict.fromkeys(keys) if key]
+        for start in range(0, len(keys), self._ITEM_KEY_BATCH):
+            chunk = keys[start:start + self._ITEM_KEY_BATCH]
+            found.update(self._items_in_one_request(chunk))
+            for key in chunk:
+                if key in found:
+                    continue
+                try:
+                    item = self.zotero_client.item(key)
+                except ResourceNotFoundError:
+                    continue
+                except Exception as e:
+                    logger.warning(f"Could not fetch item {key} from Zotero: {e}")
+                    failed.add(key)
+                    continue
+                if item:
+                    found[key] = item
+        return found, failed
+
+    def _items_in_one_request(self, keys: list[str]) -> dict[str, dict[str, Any]]:
+        """Up to 50 items by key from one ``items(itemKey=...)`` request.
+
+        Whatever the request does not return (it failed, or the server does
+        not filter by key) is simply not in the answer.
+        """
+        if len(keys) < 2:
+            return {}
+        wanted = set(keys)
+        try:
+            rows = self.zotero_client.items(itemKey=",".join(keys), limit=self._ITEM_KEY_BATCH)
+        except Exception as e:
+            logger.debug(f"items(itemKey=...) failed, asking per item: {e}")
+            return {}
+        if not isinstance(rows, list):
+            return {}
+        return {
+            row["key"]: row
+            for row in rows
+            if isinstance(row, dict) and row.get("key") in wanted
+        }
+
+    def _new_fulltext_keys(self, since_version: int) -> list[str]:
+        """Attachments whose extracted text changed since ``since_version``; [] if unknown."""
+        lookup = getattr(self.zotero_client, "new_fulltext", None)
+        if lookup is None:
+            return []
+        try:
+            changed = lookup(since_version)
+        except Exception as e:
+            logger.debug(f"new_fulltext(since={since_version}) failed: {e}")
+            return []
+        return [str(key) for key in changed] if isinstance(changed, dict) else []
+
+    _library_keys_seen: set[str] | None = None
+
+    def _verify_local_snapshot_version(self, target_sync_version: int) -> int | None:
+        """Decide whether the local sqlite snapshot supports promoting the
+        API-derived sync watermark.
+
+        The local-extraction scan reads zotero.sqlite with `immutable=1`,
+        which cannot see rows still sitting in an un-checkpointed WAL file.
+        The API (served by the running Zotero) *does* see them, so its
+        library version may cover items the scan never returned. Promoting
+        `last_sync_version` in that state makes every later incremental
+        update skip those items forever (issue #292).
+
+        Returns:
+            `target_sync_version` if every item key known to the API is
+            present in the sqlite snapshot, otherwise None (keep the
+            previous watermark so the next update re-covers the gap).
+        """
+        try:
+            api_keys = set((self.zotero_client.item_versions() or {}).keys())
+            self._library_keys_seen = api_keys
+
+            snapshot_keys = getattr(self, "_last_scan_snapshot_keys", None)
+            if snapshot_keys is None:
+                zotero_db_path = self.db_path
+                if not zotero_db_path and self.config_path and os.path.exists(self.config_path):
+                    try:
+                        with open(self.config_path) as f:
+                            zotero_db_path = (
+                                json.load(f).get("semantic_search", {}).get("zotero_db_path")
+                            )
+                    except Exception:
+                        pass
+                with LocalZoteroReader(db_path=zotero_db_path) as reader:
+                    snapshot_keys = reader.get_all_item_keys()
+        except Exception as e:
+            logger.warning(
+                f"Could not verify local snapshot completeness ({e}); "
+                "keeping previous sync watermark."
+            )
+            return None
+
+        missing = api_keys - snapshot_keys
+        if missing:
+            logger.warning(
+                f"{len(missing)} item(s) are visible via the Zotero API but "
+                "missing from the local sqlite snapshot (immutable reads "
+                "cannot see un-checkpointed WAL data); keeping previous sync "
+                "watermark so the next update can pick them up."
+            )
+            return None
+        return target_sync_version
+
+    def _separate_passages(self) -> bool:
+        """Whether this index keeps passages in their own collection."""
+        check = getattr(self.chroma_client, "separate_passages", None)
+        return bool(check) and check() is True
+
+    def _levels_to_write(self, item: dict[str, Any]) -> tuple[bool, bool]:
+        """``(article record, passage records)`` an item should get in this run.
+
+        An item in the index's gap list needs only what it lacks; anything else
+        gets every level the settings call for. An unmigrated index has one
+        level, chosen by the setting, as it always did.
+        """
+        chunking = self._chunking_enabled
+        if not self._separate_passages():
+            return not chunking, chunking
+        levels = item.get("_index_levels")
+        if levels:
+            return SEARCH_ARTICLES in levels, SEARCH_PASSAGES in levels
+        return True, chunking
+
+    def _build_item_records(
+        self, item: dict[str, Any], *, chunking: bool, article: bool | None = None
+    ) -> list[dict[str, Any]]:
+        """Build the index records of one item, without embedding or writing them.
+
+        The one place an item becomes ``{"id", "document", "metadata"}`` records,
+        for the realtime and the Batch API paths alike. With ``chunking``, one
+        record per overlapping passage (``<item_key>#<n>``), so search can return
+        a grounded quote and long PDFs stay searchable past the single-vector
+        truncation limit. With ``article``, which defaults to the opposite of
+        ``chunking``, one record under the item key, first.
+
+        Returns ``[]`` for an item with no key or no text. A failure raises with
+        nothing returned, so an item contributes all of its records or none.
+        """
+        if article is None:
+            article = not chunking
+        item_key = item.get("key", "")
+        if not item_key:
+            return []
+
+        fulltext = item.get("data", {}).get("fulltext", "")
+        structured_text = self._create_document_text(item)
+        if chunking:
+            structured_text = structured_text.strip()
+            fulltext = fulltext.strip(" \t\r\n")
+        if fulltext.strip():
+            doc_text = (structured_text + "\n\n" + fulltext) if structured_text.strip() else fulltext
+        else:
+            doc_text = structured_text
+        metadata = self._create_metadata(item)
+
+        fulltext_start = len(structured_text) + 2 if fulltext.strip() and structured_text.strip() else (
+            len(structured_text) if fulltext.strip() else None
+        )
+        fulltext_source = item.get("data", {}).get("fulltextSource", "")
+        attachment_match = re.fullmatch(r"(?:web-api:)?attachment:([A-Z0-9]{8})", fulltext_source)
+        attachment_key = item.get("data", {}).get("fulltextAttachmentKey") or (
+            attachment_match.group(1) if attachment_match else None
+        )
+        fulltext_kind = (
+            "pdf" if attachment_match else
+            fulltext_source.lower() if fulltext_source.lower() in {"pdf", "html", "file"}
+            else "fulltext"
+        )
+
+        if not doc_text.strip():
+            return []
+
+        records: list[dict[str, Any]] = []
+        if article:
+            article_meta = dict(metadata)
+            article_meta["source_kind"] = self._item_source_kind(item, fulltext_kind, fulltext_start is not None)
+            if attachment_key and fulltext_start is not None:
+                article_meta["matched_attachment_key"] = attachment_key
+            records.append({
+                "id": item_key,
+                "document": self.chroma_client.truncate_text(doc_text),
+                "metadata": article_meta,
+            })
+        if not chunking:
+            return records
+
+        max_chunks = int(self._chunking_config.get("max_chunks_per_item", 20))
+        note_text = _plain_note_text(item.get("data", {}).get("notes"))
+        note_slot = int(bool(note_text) and max_chunks > 1)
+        passages = split_into_passages(
+            doc_text,
+            self._effective_chunk_size(),
+            int(self._chunking_config.get("overlap", 200)),
+            max_chunks - note_slot,
+        )
+        note_passages = split_into_passages(
+            note_text,
+            self._effective_chunk_size(),
+            int(self._chunking_config.get("overlap", 200)),
+            max_chunks - len(passages),
+        ) if (note_slot and len(passages) < max_chunks and note_text) else []
+        n_chunks = len(passages) + len(note_passages)
+        section_marks = _section_offsets(doc_text) if passages else []
+        for ci, (chunk_text, c0, c1) in enumerate(passages):
+            cmeta = dict(metadata)
+            cmeta["parent_item_key"] = item_key
+            cmeta["chunk_index"] = ci
+            cmeta["n_chunks"] = n_chunks
+            cmeta["char_start"] = c0
+            cmeta["char_end"] = c1
+            passage_has_fulltext = fulltext_start is not None and c1 > fulltext_start
+            passage_has_metadata = fulltext_start is not None and c0 < fulltext_start
+            if passage_has_fulltext:
+                cmeta["source_kind"] = "mixed" if passage_has_metadata else fulltext_kind
+                if attachment_key:
+                    cmeta["matched_attachment_key"] = attachment_key
+            elif item.get("data", {}).get("itemType") in {"note", "annotation"}:
+                cmeta["source_kind"] = item["data"]["itemType"]
+            else:
+                cmeta["source_kind"] = "metadata"
+            page = _page_for_offset(fulltext, c0 - fulltext_start) if (
+                passage_has_fulltext and not passage_has_metadata
+            ) else None
+            if page is not None:
+                cmeta["page"] = page
+            section = _section_at(section_marks, c0)
+            if section is not None:
+                cmeta["section"] = section
+            records.append({
+                "id": f"{item_key}#{ci}",
+                "document": self.chroma_client.truncate_text(chunk_text),
+                "metadata": cmeta,
+            })
+        for ci, (chunk_text, c0, c1) in enumerate(note_passages, start=len(passages)):
+            records.append({
+                "id": f"{item_key}#{ci}",
+                "document": self.chroma_client.truncate_text(chunk_text),
+                "metadata": {
+                    **metadata,
+                    "parent_item_key": item_key,
+                    "chunk_index": ci,
+                    "n_chunks": n_chunks,
+                    "char_start": c0,
+                    "char_end": c1,
+                    "source_kind": "note",
+                },
+            })
+        return records
+
+    def _item_source_kind(
+        self, item: dict[str, Any], fulltext_kind: str, has_fulltext: bool
+    ) -> str:
+        """The provenance of a whole-item record, when it is one document.
+
+        A note or an annotation is its own text; anything else is metadata
+        unless its fulltext was extracted, in which case the extraction's
+        own kind says where the words came from.
+        """
+        item_type = item.get("data", {}).get("itemType")
+        if item_type in {"note", "annotation"}:
+            return item_type
+        return fulltext_kind if has_fulltext else "metadata"
+
+    def _prepare_index_records(self, items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        """Prepare ChromaDB records without embedding or writing them."""
+        stats = {"processed": 0, "skipped": 0, "errors": 0}
+        records: list[dict[str, Any]] = []
+
+        for item in items:
+            try:
+                article, passages = self._levels_to_write(item)
+                item_records = self._build_item_records(item, chunking=passages, article=article)
+                if not item_records:
+                    stats["skipped"] += 1
+                    continue
+
+                if item.get("_index_levels"):
+                    for record in item_records:
+                        record["level_fill"] = True
+                records.extend(item_records)
+                stats["processed"] += 1
+
+            except Exception as e:
+                logger.error(f"Error processing item {item.get('key', 'unknown')}: {e}")
+                stats["errors"] += 1
+
+        return records, stats
+
+    def _existing_item_keys(self, item_keys: list[str]) -> set[str]:
+        """Which of these items have a record at either level."""
+        found = self.chroma_client.get_existing_ids(
+            [*item_keys, *(f"{key}#0" for key in item_keys)]
+        )
+        return {doc_id.split("#", 1)[0] for doc_id in found}
+
+    def _submit_batch_index(
+        self,
+        provider: str,
+        items: list[dict[str, Any]],
+        force_full_rebuild: bool,
+        target_sync_version: int | None,
+        stats: dict[str, Any],
+        max_enqueued_tokens: int | None = None,
+        max_requests: int | None = None,
+    ) -> dict[str, Any]:
+        """Prepare records and submit asynchronous embedding batches."""
+        module = _batch_module(provider)
+        adapter = _batch_adapter(provider)
+        label = adapter.label
+        records, prepare_stats = self._prepare_index_records(items)
+        stats["processed_items"] += prepare_stats["processed"]
+        stats["skipped_items"] += prepare_stats["skipped"]
+        stats["errors"] += prepare_stats["errors"]
+
+        if not records:
+            stats["batch_submitted"] = False
+            if prepare_stats["errors"]:
+                stats["batch_error"] = f"No documents were prepared for {label} Batch API submission"
+            else:
+                stats["batch_nothing_to_embed"] = True
+            return stats
+
+        records.sort(key=lambda record: "#" in record["id"])
+        with_article = {record["id"] for record in records if "#" not in record["id"]}
+        follow: dict[str, dict[str, str]] = {}
+        for record in records:
+            key = record["id"].split("#", 1)[0]
+            if "#" in record["id"] and key in with_article:
+                follow.setdefault(key, {})[record["id"]] = _passage_digest(record["document"])
+                if record["id"].endswith("#0"):
+                    record["counted_with_article"] = True
+        for record in records:
+            if record["id"] in follow:
+                record["passages_follow"] = follow[record["id"]]
+        item_keys = sorted({record["id"].split("#", 1)[0] for record in records})
+        existing_items = (
+            self._existing_item_keys(item_keys) if not force_full_rebuild else set()
+        )
+        model_name = self.chroma_client.embedding_config.get("model_name", adapter.default_model)
+        submit_kwargs: dict[str, Any] = {}
+        if max_enqueued_tokens is not None:
+            submit_kwargs["max_enqueued_tokens"] = max_enqueued_tokens
+        if max_requests is not None:
+            submit_kwargs["max_requests"] = max_requests
+        manifest = module.submit_embedding_batches(
+            records=records,
+            model_name=model_name,
+            embedding_config=self.chroma_client.embedding_config,
+            config_path=self.config_path,
+            force_full_rebuild=force_full_rebuild,
+            target_sync_version=target_sync_version,
+            group_id=self._pinned_group_id(),
+            run_info={"chunking": self._chunking_enabled, "item_keys": item_keys},
+            **submit_kwargs,
+        )
+        stats["batch_provider"] = provider
+        stats["batch_submitted"] = True
+        stats["batch_run_id"] = manifest["run_id"]
+        stats["batch_manifest"] = manifest["manifest_path"]
+        stats["batch_ids"] = [b["batch_id"] for b in manifest.get("batches", []) if b.get("batch_id")]
+        stats["batch_pending"] = sum(
+            1 for b in manifest.get("batches", []) if b.get("status") == batch_common.STATE_PENDING
+        )
+        stats["submitted_items"] = len(item_keys)
+        stats["submitted_records"] = len(records)
+        stats["estimated_updated_items"] = len(existing_items)
+        stats["estimated_added_items"] = len(item_keys) - len(existing_items)
+        return stats
+
+    def _run_deletion_pass(self, stats, current_library_keys, allow_mass_deletion):
+        """Delete indexed docs of the syncing library that Zotero no longer has.
+
+        Shared by the incremental and full-scan paths. It used to run only on
+        the incremental one, so a full scan (every local-mode update from the
+        MCP tool, which extracts fulltext) never removed deleted items, and
+        still promoted the watermark, which then gave the incremental path
+        nothing left to reconcile (#457). ``current_library_keys`` of None
+        means the key set could not be fetched; that records a skip reason,
+        and a skipped pass keeps the watermark where it was.
+        """
+        try:
+            in_group = getattr(self.chroma_client, "ids_in_group", None)
+            narrowed = in_group is not None and bool(current_library_keys)
+            if current_library_keys is None:
+                stored_ids = set()
+            elif narrowed:
+                stored_ids = in_group(
+                    sorted(
+                        i for i in self.chroma_client.get_all_ids()
+                        if i.split("#", 1)[0] not in current_library_keys
+                    ),
+                    int(self._run_group_id),
+                )
+            else:
+                stored_ids = self.chroma_client.get_all_ids(
+                    where={"group_id": int(self._run_group_id)}
+                )
+            stored_item_keys = {i.split("#", 1)[0] for i in stored_ids}
+            keys_with_passages = {i.split("#", 1)[0] for i in stored_ids if "#" in i}
+            if current_library_keys is None:
+                stats["deletion_skipped_reason"] = "item_versions_unavailable"
+            elif (
+                not current_library_keys
+                and stored_item_keys
+                and not allow_mass_deletion
+            ):
+                logger.warning(
+                    f"item_versions() returned no items while {len(stored_item_keys)} "
+                    f"document(s) are indexed for library {self._active_library_key()}; "
+                    "treating this as an API fault and skipping deletion "
+                    "detection. If the library really is empty, rerun with "
+                    "--allow-mass-deletion."
+                )
+                stats["deletion_skipped_reason"] = "empty_item_versions"
+            else:
+                to_delete_keys = sorted(
+                    k for k in (stored_item_keys - current_library_keys) if k
+                )
+                indexed_items = len(stored_item_keys)
+                if (
+                    narrowed
+                    and not allow_mass_deletion
+                    and len(to_delete_keys) >= _MASS_DELETION_MIN_DOCS
+                ):
+                    indexed_items = len({
+                        i.split("#", 1)[0]
+                        for i in self.chroma_client.get_all_ids(
+                            where={"group_id": int(self._run_group_id)}
+                        )
+                    })
+                if (
+                    to_delete_keys
+                    and not allow_mass_deletion
+                    and len(to_delete_keys) >= _MASS_DELETION_MIN_DOCS
+                    and len(to_delete_keys)
+                    >= _MASS_DELETION_MIN_FRACTION * indexed_items
+                ):
+                    sample = ", ".join(to_delete_keys[:5])
+                    logger.warning(
+                        f"Deletion pass wants to remove {len(to_delete_keys)} of "
+                        f"{indexed_items} indexed document(s) for library "
+                        f"{self._active_library_key()} ({sample}, ...). That volume "
+                        "usually means a truncated item_versions() response or a "
+                        "sync-scoping bug, not a real purge — skipping. If the "
+                        "deletions are intentional, rerun once with "
+                        "--allow-mass-deletion."
+                    )
+                    stats["deletion_skipped_reason"] = "mass_deletion_guard"
+                elif to_delete_keys:
+                    for k in to_delete_keys:
+                        if k in keys_with_passages:
+                            self.chroma_client.delete_item_chunks(
+                                k, group_id=int(self._run_group_id)
+                            )
+                    bare_keys = [k for k in to_delete_keys if k in stored_ids]
+                    if bare_keys:
+                        self.chroma_client.delete_documents(bare_keys)
+                    stats["deleted_items"] = len(to_delete_keys)
+                    try:
+                        sys.stderr.write(f"\nDeleted {len(to_delete_keys)} items no longer present in Zotero.\n")
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.warning(f"Deletion pass failed: {e}")
+
+    def update_database(
+        self,
+        force_full_rebuild: bool = False,
+        limit: int | None = None,
+        extract_fulltext: bool = False,
+        include_fulltext: bool | None = None,
+        use_openai_batch: bool | None = None,
+        use_gemini_batch: bool | None = None,
+        use_batch: bool | None = None,
+        batch_provider: str | None = None,
+        batch_max_tokens: int | None = None,
+        batch_max_requests: int | None = None,
+        auto_loop: bool = False,
+        batch_poll_interval: int = 60,
+        allow_mass_deletion: bool = False,
+        automatic: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Update the semantic search database with Zotero items.
+
+        ``automatic`` marks a run nobody asked for (the startup update, the
+        pre-search sync): it does not fill passages missing for items that
+        have not changed, which after chunking is switched on is the whole
+        library; ``update-db`` does.
+
+        Args:
+            force_full_rebuild: Whether to rebuild the entire database
+            limit: Limit number of items to process (for testing)
+            extract_fulltext: Whether to extract fulltext content from the
+                local Zotero sqlite database (requires ZOTERO_LOCAL=true)
+            include_fulltext: Whether to fetch the fulltext Zotero has
+                already extracted for each PDF, through the API (web or
+                local; no PDF files are read). Defaults to the
+                `semantic_search.include_fulltext` config setting (True
+                unless explicitly disabled). Ignored only when
+                `extract_fulltext` is set, which extracts richer text from
+                the local database instead.
+            use_openai_batch: Deprecated in favour of `use_batch` /
+                `batch_provider`. Override for OpenAI Batch API indexing.
+                None uses `semantic_search.openai_batch.enabled`. Ignored
+                whenever `use_batch` or `batch_provider` is given.
+            use_gemini_batch: Deprecated in favour of `use_batch` /
+                `batch_provider`. Override for Gemini Batch API indexing.
+                None uses `semantic_search.gemini_batch.enabled`.
+            use_batch: Provider-neutral on/off for Batch API indexing; the
+                provider is inferred from the configured embedding model
+                unless `batch_provider` names one.
+            batch_provider: Which batch provider to use. Must match the
+                configured embedding model.
+            batch_max_tokens: Override for the enqueued-token throttle
+                (`semantic_search.<provider>_batch.batch_max_enqueued_tokens`).
+            batch_max_requests: Override for the per-file request cap
+                (`semantic_search.<provider>_batch.batch_max_requests`).
+            auto_loop: After submitting, keep polling, importing completed
+                batches and submitting parked ones until the run finishes.
+            batch_poll_interval: Seconds between auto-loop polls.
+            allow_mass_deletion: One-run opt-in for a deletion pass that
+                would remove a large share of the library's indexed docs
+                (or all of them, when item_versions() reports the library
+                empty). Deliberately a parameter, not an env var: nothing
+                persistent can disable the guard, and the server's
+                unattended background sync can never mass-delete.
+
+        Returns:
+            Update statistics
+        """
+        logger.info("Starting database update...")
+        start_time = datetime.now()
+
+        stats = {
+            "total_items": 0,
+            "processed_items": 0,
+            "added_items": 0,
+            "updated_items": 0,
+            "recovered_items": 0,
+            "skipped_items": 0,
+            "deleted_items": 0,
+            "errors": 0,
+            "start_time": start_time.isoformat(),
+            "duration": None,
+        }
+
+        lock_path = _update_lock_path()
+        lock_cm = _acquire_update_lock(lock_path)
+        acquired = lock_cm.__enter__()
+        if not acquired:
+            lock_cm.__exit__(None, None, None)
+            holder_pid, holder_alive = read_lock_holder(lock_path)
+            if holder_pid and not holder_alive:
+                logger.warning(
+                    "Update lock at %s is held by dead pid %s (stale). "
+                    "flock should have released it; set ZOTERO_MCP_FORCE_UPDATE=1 "
+                    "to bypass if this persists.",
+                    lock_path,
+                    holder_pid,
+                )
+            else:
+                logger.warning(
+                    "Another semantic-search update is already running "
+                    "(lock held at %s by pid %s); skipping this invocation. "
+                    "This is expected when the MCP server's background sync is "
+                    "active. Set ZOTERO_MCP_FORCE_UPDATE=1 to override.",
+                    lock_path,
+                    holder_pid if holder_pid else "unknown",
+                )
+            stats["duration"] = "0:00:00"
+            stats["skipped_reason"] = "another_update_in_progress"
+            return stats
+
+        try:
+            self._run_group_id = self._client_group_id()
+            self._library_keys_seen = None
+
+            if read_error := self.chroma_client.read_error():
+                info = {
+                    "error": read_error,
+                    "persist_directory": self.chroma_client.persist_directory,
+                    **unreadable_index_facts(self.chroma_client.persist_directory),
+                }
+                if not force_full_rebuild:
+                    stats["error"] = (
+                        unreadable_index_message(info, self.update_config.get("last_update"))
+                        if info.get("unreadable") else f"Cannot read the semantic index: {read_error}"
+                    )
+                    return stats
+                moved = self.chroma_client.move_aside()
+                logger.warning("Moved the unreadable index to %s for --force-rebuild", moved)
+                _report(f"The index could not be read; moved it to {moved} and building a new one.\n")
+
+            if force_full_rebuild and not allow_mass_deletion:
+                error = None
+                if limit is not None:
+                    error = (
+                        f"--force-rebuild with --limit would reset the whole "
+                        f"collection and repopulate only {limit} item(s); rerun "
+                        "with --allow-mass-deletion to confirm."
+                    )
+                else:
+                    foreign = self.chroma_client.get_all_ids(
+                        where={"group_id": {"$ne": int(self._run_group_id)}}
+                    )
+                    if foreign:
+                        error = (
+                            f"--force-rebuild would reset the whole collection, but "
+                            f"{len(foreign)} document(s) are not attributed to the "
+                            f"active library (library {self._active_library_key()}) — "
+                            "other libraries' documents and unattributed documents "
+                            "would be dropped permanently, since a rebuild "
+                            "repopulates only the active library. Rerun with "
+                            "--allow-mass-deletion to confirm."
+                        )
+                if error:
+                    logger.error(error)
+                    stats["error"] = error
+                    end_time = datetime.now()
+                    stats["duration"] = str(end_time - start_time)
+                    stats["end_time"] = end_time.isoformat()
+                    return stats
+
+            if not force_full_rebuild and self._load_index_schema_version() < _INDEX_SCHEMA_VERSION:
+                try:
+                    backfill_stats = self._backfill_group_ids()
+                    if backfill_stats["migrated"]:
+                        try:
+                            sys.stderr.write(
+                                f"Migrated {backfill_stats['migrated']} existing document(s) "
+                                "to the multi-library index format.\n"
+                            )
+                        except Exception:
+                            pass
+                    self._save_backfill_unattributed(backfill_stats.get("unattributed", 0))
+                    self._save_index_schema_version(_INDEX_SCHEMA_VERSION)
+                except Exception as e:
+                    logger.error(
+                        f"group_id metadata backfill failed ({e}); existing documents "
+                        "may be missing library attribution, so library-filtered "
+                        "search will not cover them and deletion cleanup will skip "
+                        "them. The backfill retries on the next update."
+                    )
+
+            unattributed = self._load_backfill_unattributed()
+            if unattributed:
+                logger.warning(
+                    f"Up to {unattributed} indexed document(s) have no library "
+                    "attribution (count from the last group_id backfill; documents "
+                    "re-indexed since then may have gained attribution). Unattributed "
+                    "documents are excluded from library-filtered search and from "
+                    "deletion cleanup."
+                )
+
+            if include_fulltext is None:
+                include_fulltext = self._load_include_fulltext_setting()
+
+            include_fulltext_via_api = include_fulltext and not extract_fulltext
+            batch_enabled, active_batch_provider = self._resolve_batch_mode(
+                use_batch=use_batch,
+                batch_provider=batch_provider,
+                use_openai_batch=use_openai_batch,
+                use_gemini_batch=use_gemini_batch,
+            )
+            throttle = self._load_batch_throttle_config(active_batch_provider)
+            if batch_max_tokens is not None:
+                throttle["batch_max_enqueued_tokens"] = batch_max_tokens
+            if batch_max_requests is not None:
+                throttle["batch_max_requests"] = batch_max_requests
+
+            if batch_enabled and not force_full_rebuild:
+                waiting = batch_common.unfinished_run(
+                    batch_common.get_batch_root(active_batch_provider, self.config_path),
+                    self._pinned_group_id(),
+                    _batch_adapter(active_batch_provider),
+                )
+                if waiting:
+                    stats["skipped_reason"] = "batch_run_unfinished"
+                    stats["skipped_message"] = (
+                        f"Batch run {waiting.get('run_id')} for this library is unfinished, "
+                        "so no new batch was submitted. Run 'zotero-mcp batch-import' to "
+                        "collect it; the changes since then go out on the next update."
+                    )
+                    _report(f"\n{stats['skipped_message']}\n")
+                    stats["duration"] = str(datetime.now() - start_time)
+                    return stats
+
+            fit_warning = self._fulltext_fit_warning() if extract_fulltext else None
+            if fit_warning:
+                stats["fulltext_truncated"] = True
+                logger.warning(fit_warning)
+                _report(f"\nWarning: {fit_warning}\n")
+
+            api_checked = False
+            if force_full_rebuild and not batch_enabled:
+                self._check_embedding_api()
+                api_checked = True
+                logger.info("Force rebuilding database...")
+                self.chroma_client.reset_collection()
+
+            last_sync_version = self._load_last_sync_version() if not force_full_rebuild else 0
+            use_incremental = (
+                not force_full_rebuild and not extract_fulltext and limit is None and last_sync_version > 0
+            )
+
+            configured_collection_keys = None
+            try:
+                if self.config_path and os.path.exists(self.config_path):
+                    with open(self.config_path) as _f:
+                        configured_collection_keys = (
+                            json.load(_f).get("semantic_search", {}).get("collection_keys")
+                        )
+            except Exception:
+                pass
+            if configured_collection_keys and use_incremental:
+                use_incremental = False
+                try:
+                    sys.stderr.write(
+                        f"Collection filter active ({configured_collection_keys}); "
+                        "using local full scan instead of API incremental update.\n"
+                    )
+                except Exception:
+                    pass
+
+            layout_of = getattr(self.chroma_client, "index_layout", None)
+            layout = layout_of() if layout_of else None
+            if not isinstance(layout, dict):
+                layout = {}
+            self._drop_passages_on_write = (
+                self._separate_passages()
+                and not self._chunking_enabled
+                and bool(layout.get("passage_records"))
+            )
+            index_gaps = self._find_index_gaps(
+                limit=limit, force_rebuild=force_full_rebuild,
+                fill_passages=not automatic,
+            )
+            if getattr(self, "_passage_gaps_held", 0):
+                stats["passage_gaps_held"] = self._passage_gaps_held
+                logger.info(
+                    "%d item(s) have no passages yet; run `zotero-mcp update-db` to "
+                    "embed them (automatic updates leave this to you)",
+                    self._passage_gaps_held,
+                )
+            if limit is None and not force_full_rebuild and self._separate_passages():
+                waiting_for_text = [
+                    key for key in self.update_config.get("gaps_waiting_for_text") or [] if key in index_gaps
+                ]
+                if "gaps_waiting_for_text" in self.update_config:
+                    self.update_config["gaps_waiting_for_text"] = waiting_for_text
+                if "gaps_text_checked" in self.update_config:
+                    self.update_config["gaps_text_checked"] = {
+                        key: check for key, check in self._text_checks().items() if key in waiting_for_text
+                    }
+            if index_gaps and (unfinished_run := self._unfinished_batch_run()):
+                _report(
+                    f"Batch run {unfinished_run} has not finished, so missing records are left "
+                    "for now. Run 'zotero-mcp batch-import' to carry it forward.\n"
+                )
+                index_gaps = {}
+            self._scan_gaps = index_gaps
+            left_alone = self._still_waiting_for_text(include_fulltext_via_api)
+            has_fillable_gaps = len(index_gaps) > len(left_alone & set(index_gaps))
+
+            target_sync_version: int | None = None
+            all_items: list[dict[str, Any]] = []
+            if use_incremental:
+                try:
+                    target_sync_version = self.zotero_client.last_modified_version()
+                except Exception as e:
+                    logger.warning(f"last_modified_version() failed, falling back to full scan: {e}")
+                    use_incremental = False
+
+            if use_incremental and last_sync_version > (target_sync_version or 0):
+                logger.warning(
+                    f"Stored sync watermark ({last_sync_version}) is ahead of "
+                    f"library {self._active_library_key()}'s current version "
+                    f"({target_sync_version}); falling back to a full scan."
+                )
+                use_incremental = False
+                last_sync_version = 0
+
+            if use_incremental and target_sync_version == last_sync_version and not has_fillable_gaps:
+                try:
+                    sys.stderr.write(
+                        f"\nLibrary unchanged since last sync (version {last_sync_version}); no items to reindex.\n"
+                    )
+                except Exception:
+                    pass
+                self.update_config["last_update"] = datetime.now().isoformat()
+                self._save_update_config(
+                    last_sync_version=target_sync_version,
+                    library_key=str(self._run_group_id),
+                )
+                end_time = datetime.now()
+                stats["duration"] = str(end_time - start_time)
+                stats["end_time"] = end_time.isoformat()
+                return stats
+
+            if use_incremental:
+                all_items, current_library_keys = self._get_changed_items_from_api(
+                    since_version=last_sync_version,
+                    include_fulltext=include_fulltext_via_api,
+                )
+                fetch_failed = len(getattr(self, "_fetch_failed_keys", None) or ())
+                if fetch_failed:
+                    stats["fetch_failed_items"] = fetch_failed
+                    _report(
+                        f"Could not fetch {fetch_failed} changed item(s) from Zotero; "
+                        "the next update tries them again.\n"
+                    )
+                self._run_deletion_pass(stats, current_library_keys, allow_mass_deletion)
+                self._keep_current_articles(all_items, index_gaps)
+                gap_items = self._get_gap_items_from_api(
+                    index_gaps,
+                    already_fetched={item.get("key") for item in all_items},
+                    library_keys=current_library_keys,
+                    include_fulltext=include_fulltext_via_api,
+                )
+                if gap_items:
+                    _report(f"Adding the records missing from {len(gap_items)} indexed items.\n")
+                    all_items.extend(gap_items)
+            else:
+                try:
+                    target_sync_version = self.zotero_client.last_modified_version()
+                except Exception as e:
+                    logger.warning(f"last_modified_version() failed: {e}")
+                    target_sync_version = None
+                all_items = self._get_items_from_source(
+                    limit=limit,
+                    extract_fulltext=extract_fulltext,
+                    chroma_client=self.chroma_client if not force_full_rebuild else None,
+                    force_rebuild=force_full_rebuild,
+                    include_fulltext_via_api=include_fulltext_via_api,
+                )
+                if (
+                    not extract_fulltext
+                    and not force_full_rebuild
+                    and limit is None
+                    and self._separate_passages()
+                    and (layout.get("article_records", 0) or layout.get("passage_records", 0))
+                ):
+                    all_items = self._narrow_full_scan_to_changes(all_items, index_gaps)
+                if extract_fulltext and target_sync_version is not None:
+                    target_sync_version = self._verify_local_snapshot_version(
+                        target_sync_version
+                    )
+                if not force_full_rebuild and limit is None:
+                    try:
+                        current_library_keys = self._library_keys_seen
+                        if current_library_keys is None:
+                            current_library_keys = set(
+                                (self.zotero_client.item_versions() or {}).keys()
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to fetch current item_versions for deletion check: {e}; "
+                            "skipping deletion detection this run."
+                        )
+                        current_library_keys = None
+                    self._run_deletion_pass(stats, current_library_keys, allow_mass_deletion)
+
+            if limit is not None:
+                target_sync_version = 0 if force_full_rebuild else None
+
+            stats["total_items"] = len(all_items)
+            logger.info(f"Found {stats['total_items']} items to process")
+            if waiting := self.update_config.get("gaps_waiting_for_text"):
+                _report(
+                    f"{len(waiting)} indexed items need their full text to add the missing records; "
+                    f"{_waiting_for_text_hint(include_fulltext)}\n"
+                )
+            self._level_fill_keys = {item["key"] for item in all_items if item.get("_index_levels")}
+
+            if batch_enabled:
+                stats["batch_mode"] = True
+                stats["batch_provider"] = active_batch_provider
+                batch_label = _batch_adapter(active_batch_provider).label
+                if stats.get("deletion_skipped_reason") or stats.get("fetch_failed_items"):
+                    target_sync_version = None
+                _report(f"\nSubmitting {len(all_items)} items to {batch_label} Batch API...\n")
+                stats = self._submit_batch_index(
+                    active_batch_provider,
+                    all_items,
+                    force_full_rebuild=force_full_rebuild,
+                    target_sync_version=target_sync_version,
+                    stats=stats,
+                    max_enqueued_tokens=throttle["batch_max_enqueued_tokens"],
+                    max_requests=throttle["batch_max_requests"],
+                )
+                self.update_config["last_update"] = datetime.now().isoformat()
+                if (
+                    stats.get("batch_nothing_to_embed")
+                    and target_sync_version is not None
+                    and not force_full_rebuild
+                ):
+                    self._save_update_config(
+                        last_sync_version=target_sync_version,
+                        library_key=str(self._run_group_id),
+                    )
+                else:
+                    self._save_update_config()
+                if stats.get("batch_nothing_to_embed"):
+                    _report("  Nothing needs embedding; no batch was submitted.\n")
+                    end_time = datetime.now()
+                    stats["duration"] = str(end_time - start_time)
+                    stats["end_time"] = end_time.isoformat()
+                    return stats
+                batch_ids = ", ".join(stats.get("batch_ids", []))
+                _report(
+                    f"  Submitted {batch_label} embedding batch"
+                    f"{'es' if len(stats.get('batch_ids', [])) != 1 else ''}: {batch_ids}\n"
+                )
+                if stats.get("batch_pending"):
+                    _report(
+                        f"  {stats['batch_pending']} chunk(s) held back by the enqueued-token "
+                        "budget; the next 'zotero-mcp batch-import' (or --auto-loop) submits them "
+                        "as running batches finish.\n"
+                    )
+                if auto_loop and stats.get("batch_submitted"):
+                    self.auto_loop_batch_pipeline(
+                        active_batch_provider,
+                        poll_interval=batch_poll_interval,
+                        max_enqueued_tokens=throttle["batch_max_enqueued_tokens"],
+                        stats=stats,
+                    )
+                else:
+                    _report("  Run 'zotero-mcp batch-status' to check progress.\n")
+                    _report("  Run 'zotero-mcp batch-import' after the batch completes.\n")
+                end_time = datetime.now()
+                stats["duration"] = str(end_time - start_time)
+                stats["end_time"] = end_time.isoformat()
+                return stats
+
+            if all_items and not api_checked:
+                self._check_embedding_api()
+
+            total = stats["total_items"] = len(all_items)
+            try:
+                sys.stderr.write(f"\nIndexing {total} items...\n\n")
+                sys.stderr.flush()
+            except Exception:
+                pass
+
+            batch_size = 25
+            seen_items = 0
+            _failed_docs = []
+
+            def _report_item_progress(item: dict[str, Any]) -> None:
+                """Advance the single-line progress display by one item.
+
+                Called from exactly one thread on both paths — the loop below,
+                or the streaming producer — so the `\\r` line never interleaves
+                and items are still announced in input order.
+                """
+                nonlocal seen_items
+                seen_items += 1
+                title = item.get("data", {}).get("title", "")
+                if title and len(title) > 60:
+                    title = title[:57] + "..."
+                pct = int(seen_items / total * 100) if total else 0
+                max_cols = _term_width() - 1
+                line = f"  [{pct:3d}%] {seen_items}/{total} — {title or 'processing...'}"
+                line = _clip_to_width(line, max_cols)
+                _report(f"\r{line}{' ' * max(0, max_cols - _display_cols(line))}")
+
+            embedding_function = getattr(self.chroma_client, "embedding_function", None)
+            max_parallel = getattr(embedding_function, "max_parallel_requests", 1) or 1
+            use_streaming = (
+                embedding_function is not None
+                and max_parallel > 1
+                and hasattr(self.chroma_client, "upsert_embeddings")
+            )
+
+            passage_items = (
+                [item for item in all_items if self._levels_to_write(item)[1]]
+                if self._separate_passages()
+                else []
+            )
+            if passage_items:
+                passes = [
+                    (SEARCH_ARTICLES, all_items, frozenset(item["key"] for item in passage_items)),
+                    (SEARCH_PASSAGES, passage_items, frozenset()),
+                ]
+                self._held_text = _HeldText()
+                self._undropped_passages = set()
+            else:
+                passes = [(None, all_items, frozenset())]
+            accounted: set[str] = set()
+
+            for level, pass_items, keep_cached in passes:
+                if level == SEARCH_PASSAGES:
+                    seen_items = 0
+                    total = len(pass_items)
+                    _report(
+                        f"\r{' ' * _term_width(120)}\r"
+                        f"  Article records written. Writing passages for {total} items...\n"
+                    )
+                if use_streaming:
+                    logger.info(
+                        f"Streaming index: {max_parallel} parallel embedding requests"
+                    )
+                    self._stream_index_items(
+                        pass_items,
+                        force_full_rebuild,
+                        stats,
+                        _failed_docs,
+                        embedding_function,
+                        max_parallel,
+                        _report_item_progress,
+                        level=level,
+                        keep_cached=keep_cached,
+                        accounted_keys=accounted,
+                    )
+                    continue
+                for i in range(0, len(pass_items), batch_size):
+                    batch = pass_items[i : i + batch_size]
+
+                    for item in batch:
+                        _report_item_progress(item)
+
+                    if level is None:
+                        batch_stats = self._process_item_batch(batch, force_full_rebuild, _failed_docs)
+                    else:
+                        batch_stats = self._process_item_batch(
+                            batch, force_full_rebuild, _failed_docs,
+                            level=level, keep_cached=keep_cached, accounted=accounted,
+                        )
+
+                    stats["processed_items"] += batch_stats["processed"]
+                    stats["added_items"] += batch_stats["added"]
+                    stats["updated_items"] += batch_stats["updated"]
+                    stats["skipped_items"] += batch_stats["skipped"]
+                    stats["errors"] += batch_stats["errors"]
+
+                    logger.info(
+                        f"Processed {seen_items}/{total} items (added: {stats['added_items']}, skipped: {stats['skipped_items']})"
+                    )
+
+            retry_fail = 0
+            if _failed_docs:
+                try:
+                    sys.stderr.write(f"\r{' ' * _term_width(120)}\r")
+                    sys.stderr.write(f"\n  Retrying {len(_failed_docs)} failed items...\n")
+                except Exception:
+                    pass
+
+                import time as _retry_time
+
+                _retry_time.sleep(1)
+                _failed_docs.sort(key=lambda failed: "parent_item_key" in failed[1])
+
+                retry_ok = 0
+                retried_metas: dict[str, dict[str, Any]] = {}
+                still_failing: set[str] = set()
+                retry_batch = 50
+                retried: set[int] = set()
+                for start in range(0, len(_failed_docs), retry_batch):
+                    part = _failed_docs[start:start + retry_batch]
+                    if len(part) < 2:
+                        continue
+                    try:
+                        self.chroma_client.upsert_documents(
+                            [doc for doc, _meta, _id in part],
+                            [meta for _doc, meta, _id in part],
+                            [doc_id for _doc, _meta, doc_id in part],
+                        )
+                    except Exception as e2:
+                        logger.debug(f"Retry of {len(part)} documents failed, retrying each: {e2}")
+                        continue
+                    retried.update(range(start, start + len(part)))
+                for position, (doc, meta, doc_id) in enumerate(_failed_docs):
+                    parent = meta.get("parent_item_key")
+                    try:
+                        if position not in retried:
+                            self.chroma_client.upsert_documents([doc], [meta], [doc_id])
+                        if parent is not None:
+                            retried_metas[parent] = meta
+                        retry_ok += 1
+                        stats["errors"] -= 1
+                        stats["recovered_items"] += 1
+                    except Exception as e2:
+                        retry_fail += 1
+                        if parent is not None:
+                            still_failing.add(parent)
+                        logger.error(f"Retry failed for {doc_id}: {e2}")
+
+                self._prune_stale_chunks(
+                    [m for k, m in retried_metas.items() if k not in still_failing]
+                )
+
+                try:
+                    sys.stderr.write(f"  Retry: {retry_ok} recovered, {retry_fail} still failed\n")
+                except Exception:
+                    pass
+
+            try:
+                sys.stderr.write(f"\r{' ' * _term_width(120)}\r")
+                summary = (
+                    f"  Done: {stats['processed_items']} indexed, "
+                    f"{stats['skipped_items']} skipped, "
+                    f"{stats['errors']} errors"
+                )
+                if stats["recovered_items"]:
+                    summary += f", {stats['recovered_items']} recovered"
+                sys.stderr.write(summary + "\n")
+            except Exception:
+                pass
+
+            self.update_config["last_update"] = datetime.now().isoformat()
+            if stats.get("deletion_skipped_reason") or retry_fail or stats.get("fetch_failed_items"):
+                self._save_update_config()
+            else:
+                self._save_update_config(
+                    last_sync_version=target_sync_version,
+                    library_key=str(self._run_group_id),
+                )
+
+            end_time = datetime.now()
+            stats["duration"] = str(end_time - start_time)
+            stats["end_time"] = end_time.isoformat()
+
+            logger.info(f"Database update completed in {stats['duration']}")
+            return stats
+
+        except EmbeddingAPIUnreachable as e:
+            logger.error(f"Stopping the update: {e}")
+            stats["error"] = f"{e} Run the update again once the API can be reached."
+            stats["duration"] = str(datetime.now() - start_time)
+            return stats
+        except Exception as e:
+            logger.error(f"Error updating database: {e}")
+            stats["error"] = str(e)
+            end_time = datetime.now()
+            stats["duration"] = str(end_time - start_time)
+            return stats
+        finally:
+            self._run_group_id = None
+            self._library_keys_seen = None
+            self._drop_passages_on_write = False
+            self._scan_gaps = {}
+            self._level_fill_keys = frozenset()
+            self._undropped_passages = frozenset()
+            if self._held_text is not None:
+                self._held_text.close()
+                self._held_text = None
+            lock_cm.__exit__(None, None, None)
+
+    def _check_embedding_api(self) -> None:
+        """Send one short request to a remote embedding API; raises
+        :class:`EmbeddingAPIUnreachable` if it cannot be reached. Local
+        models have nothing to check."""
+        check = getattr(type(getattr(self.chroma_client, "embedding_function", None)), "check_reachable", None)
+        if check is not None:
+            check(self.chroma_client.embedding_function)
+
+    def _prepare_and_classify_slice(
+        self,
+        items: list[dict[str, Any]],
+        force_rebuild: bool = False,
+        level: str | None = None,
+    ) -> dict[str, Any]:
+        """Build the documents for ``items`` and classify them existing-vs-new.
+
+        Everything :meth:`_process_item_batch` does up to, but not including,
+        handing documents to ChromaDB: assembling each item's text and
+        metadata, splitting it into passages when chunking is on, truncating to
+        the embedding model's limit, probing which items are already indexed,
+        and clearing an item's stale passages before its new ones are written.
+
+        Safe to call from a worker thread. The assembly loop touches no shared
+        state; the two ChromaDB calls at the end are guarded by
+        ``_chroma_call_lock`` so they can never interleave with a commit
+        running on another thread.
+
+        Returns the prepared parallel lists plus ``item_doc_counts`` — how many
+        documents each entry in ``item_keys_order`` contributed — so a caller
+        can split the batch on item boundaries without re-deriving them from
+        the ids.
+
+        ``level`` limits the slice to one level, for a run that writes every
+        article record before any passage: ``SEARCH_ARTICLES`` skips items that
+        get no article record (the passage pass counts them) and moves the text
+        of items still to get passages to disk; ``SEARCH_PASSAGES`` reads it
+        back and counts only items the article pass did not.
+        """
+        stats = {"processed": 0, "skipped": 0, "errors": 0}
+
+        chunking = self._chunking_enabled
+        separate = self._separate_passages()
+
+        documents: list[str] = []
+        metadatas: list[dict[str, Any]] = []
+        ids: list[str] = []
+        item_keys_order: list[str] = []
+        item_doc_counts: list[int] = []
+
+        held = self._held_text
+        for item in items:
+            try:
+                article, passages = self._levels_to_write(item)
+                counts = True
+                if level == SEARCH_ARTICLES:
+                    if not article:
+                        continue
+                    hold = passages
+                    passages = False
+                    records = self._build_item_records(item, chunking=False, article=True)
+                    if hold and held is not None:
+                        held.hold(item)
+                elif level == SEARCH_PASSAGES:
+                    counts = not article
+                    if held is not None:
+                        held.restore(item)
+                    try:
+                        records = self._build_item_records(item, chunking=passages, article=False)
+                    finally:
+                        _HeldText.release(item)
+                else:
+                    records = self._build_item_records(item, chunking=passages, article=article)
+                if not records:
+                    if counts:
+                        stats["skipped"] += 1
+                    continue
+
+                documents.extend(record["document"] for record in records)
+                metadatas.extend(record["metadata"] for record in records)
+                ids.extend(record["id"] for record in records)
+                item_keys_order.append(item["key"])
+                item_doc_counts.append(len(records))
+                if counts:
+                    stats["processed"] += 1
+
+            except Exception as e:
+                logger.error(f"Error processing item {item.get('key', 'unknown')}: {e}")
+                stats["errors"] += 1
+
+        existing_item_keys: set[str] = set()
+        if documents and not force_rebuild:
+            with self._chroma_call_lock:
+                if separate:
+                    probe_ids = item_keys_order + [f"{k}#0" for k in item_keys_order]
+                    found = self.chroma_client.get_existing_ids(probe_ids)
+                    existing_item_keys = {doc_id.split("#", 1)[0] for doc_id in found}
+                elif chunking:
+                    probe_ids = [f"{k}#0" for k in item_keys_order]
+                    existing_chunk0 = self.chroma_client.get_existing_ids(probe_ids)
+                    existing_item_keys = {cid.split("#", 1)[0] for cid in existing_chunk0}
+                else:
+                    existing_item_keys = self.chroma_client.get_existing_ids(ids)
+
+        return {
+            "documents": documents,
+            "metadatas": metadatas,
+            "ids": ids,
+            "item_keys_order": item_keys_order,
+            "item_doc_counts": item_doc_counts,
+            "existing_item_keys": existing_item_keys,
+            "prep_stats": stats,
+        }
+
+    def _stream_index_items(
+        self,
+        all_items: list[dict[str, Any]],
+        force_rebuild: bool,
+        stats: dict[str, Any],
+        failed_docs: list,
+        embedding_function: Any,
+        max_parallel: int,
+        report_progress: Any,
+        level: str | None = None,
+        keep_cached: frozenset[str] = frozenset(),
+        accounted_keys: set[str] | None = None,
+    ) -> None:
+        """Index ``all_items`` with preparation, embedding and commits overlapped.
+
+        One producer thread prepares slices and splits them into request-sized
+        payloads; ``max_parallel`` worker threads embed those payloads; the
+        calling thread is the sole committer, buffering vectors and writing
+        them with ``upsert_embeddings``. Only the workers block on the network,
+        so several embedding requests are in flight while the next slice is
+        being prepared and the previous one committed.
+
+        Mutates ``stats`` and ``failed_docs`` in place, exactly as the
+        synchronous path does, so the caller's end-of-run retry pass is shared
+        between both paths. ``level``, ``keep_cached`` and ``accounted_keys``
+        are as in :meth:`_process_item_batch`.
+        """
+        slice_size = _realtime_slice_size(max_parallel)
+        request_batch_size = (
+            getattr(embedding_function, "request_batch_size", None) or 64
+        )
+
+        queue_size = max(2 * max_parallel, 4)
+        chunk_queue: queue.Queue = queue.Queue(maxsize=queue_size)
+        vector_queue: queue.Queue = queue.Queue(maxsize=queue_size)
+
+        stop_event = threading.Event()
+        stats_lock = threading.Lock()
+        failed_lock = threading.Lock()
+        errors_lock = threading.Lock()
+        thread_errors: list[BaseException] = []
+
+        def bump(key: str, amount: int = 1) -> None:
+            if not amount:
+                return
+            with stats_lock:
+                stats[key] += amount
+
+        def record_failures(documents, metadatas, ids) -> None:
+            with failed_lock:
+                failed_docs.extend(zip(documents, metadatas, ids))
+
+        def record_thread_error(exc: BaseException) -> None:
+            with errors_lock:
+                thread_errors.append(exc)
+
+        def producer() -> None:
+            try:
+                for start in range(0, len(all_items), slice_size):
+                    if stop_event.is_set():
+                        break
+                    slice_items = all_items[start : start + slice_size]
+                    for item in slice_items:
+                        report_progress(item)
+
+                    if level is None:
+                        prepared = self._prepare_and_classify_slice(
+                            slice_items, force_rebuild
+                        )
+                    else:
+                        prepared = self._prepare_and_classify_slice(
+                            slice_items, force_rebuild, level=level
+                        )
+                    prep = prepared["prep_stats"]
+                    bump("processed_items", prep["processed"])
+                    bump("skipped_items", prep["skipped"])
+                    bump("errors", prep["errors"])
+
+                    for payload in _split_prepared_into_requests(
+                        prepared, request_batch_size
+                    ):
+                        if stop_event.is_set():
+                            break
+                        chunk_queue.put(payload)
+            except BaseException as exc:  # noqa: BLE001 - re-raised by the caller
+                record_thread_error(exc)
+            finally:
+                for _ in range(max_parallel):
+                    chunk_queue.put(_STREAM_SENTINEL)
+
+        def worker() -> None:
+            try:
+                while True:
+                    payload = chunk_queue.get()
+                    if payload is _STREAM_SENTINEL:
+                        break
+                    documents, metadatas, ids, item_keys = payload
+                    try:
+                        vectors = embedding_function(documents)
+                    except Exception as exc:
+                        logger.warning(
+                            f"Embedding request failed ({exc}), saving for retry"
+                        )
+                        record_failures(documents, metadatas, ids)
+                        bump("errors", len(documents))
+                        continue
+                    vector_queue.put((documents, metadatas, ids, item_keys, vectors))
+            except BaseException as exc:  # noqa: BLE001 - re-raised by the caller
+                record_thread_error(exc)
+            finally:
+                vector_queue.put(_STREAM_SENTINEL)
+
+        write_docs: list[str] = []
+        write_metas: list[dict[str, Any]] = []
+        write_ids: list[str] = []
+        write_vectors: list[Any] = []
+        write_keys: dict[str, bool] = {}
+        if accounted_keys is None:
+            accounted_keys = set()
+
+        def flush() -> None:
+            nonlocal write_docs, write_metas, write_ids, write_vectors, write_keys
+            if not write_vectors:
+                return
+            try:
+                with self._chroma_call_lock:
+                    self.chroma_client.upsert_embeddings(
+                        write_docs, write_metas, write_ids, write_vectors
+                    )
+                    self._prune_stale_chunks(write_metas)
+                    if level == SEARCH_ARTICLES:
+                        self._drop_replaced_passages(
+                            [k for k, existed in write_keys.items() if existed and k in keep_cached]
+                        )
+            except Exception as exc:
+                logger.warning(f"Batch upsert failed ({exc}), saving for retry")
+                record_failures(write_docs, write_metas, write_ids)
+                bump("errors", len(write_docs))
+            else:
+                for item_key, already_existed in write_keys.items():
+                    if item_key in accounted_keys:
+                        continue
+                    accounted_keys.add(item_key)
+                    bump("updated_items" if already_existed else "added_items")
+                try:
+                    if done := [k for k in write_keys if k not in keep_cached]:
+                        fulltext_cache.evict_many(done, config_path=self.config_path)
+                except Exception as exc:
+                    logger.debug(f"Fulltext cache eviction failed: {exc}")
+            finally:
+                write_docs, write_metas, write_ids, write_vectors = [], [], [], []
+                write_keys = {}
+
+        producer_thread = threading.Thread(
+            target=producer, name="zmcp-index-producer", daemon=True
+        )
+        worker_threads = [
+            threading.Thread(target=worker, name=f"zmcp-index-worker-{i}", daemon=True)
+            for i in range(max_parallel)
+        ]
+        producer_thread.start()
+        for thread in worker_threads:
+            thread.start()
+
+        active_workers = max_parallel
+        try:
+            while active_workers > 0:
+                try:
+                    payload = vector_queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if payload is _STREAM_SENTINEL:
+                    active_workers -= 1
+                    continue
+                documents, metadatas, ids, item_keys, vectors = payload
+                write_docs.extend(documents)
+                write_metas.extend(metadatas)
+                write_ids.extend(ids)
+                write_vectors.extend(vectors)
+                for item_key, already_existed in item_keys:
+                    write_keys[item_key] = already_existed
+                if len(write_vectors) >= _STREAM_COMMIT_THRESHOLD:
+                    flush()
+            flush()
+        except BaseException:
+            stop_event.set()
+            try:
+                flush()
+            except Exception:
+                pass
+            self._drain_stream_queues(
+                (chunk_queue, vector_queue), [producer_thread, *worker_threads]
+            )
+            raise
+        finally:
+            producer_thread.join(timeout=5)
+            for thread in worker_threads:
+                thread.join(timeout=5)
+
+        if thread_errors:
+            raise thread_errors[0]
+
+    @staticmethod
+    def _drain_stream_queues(queues, threads, timeout: float = 5.0) -> None:
+        """Discard queued work until every thread has exited, or ``timeout``.
+
+        A thread blocked in ``put()`` on a full queue cannot reach its
+        ``finally`` block, so on the abort path the queues have to be emptied
+        for the pipeline to unwind. Whatever is discarded is safe to lose:
+        indexing is idempotent per item key and Zotero remains the source of
+        truth, so the next run picks those items up again.
+
+        Thread cancellation is cooperative — a worker inside an HTTP request
+        cannot be interrupted — so this bounds how long the caller waits, not
+        how long the thread runs.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and any(t.is_alive() for t in threads):
+            for q in queues:
+                try:
+                    while True:
+                        q.get_nowait()
+                except queue.Empty:
+                    pass
+            time.sleep(0.05)
+
+    def _drop_replaced_passages(self, item_keys: list[str]) -> None:
+        """Delete the old passages of items whose new article record was just written.
+
+        Their new passages follow in the passage pass. A run stopped before
+        then leaves each item with an article and no passages, which the gap
+        fill finds; old passages left in place would describe the item before
+        its change, and hide it from the gap fill for good.
+        """
+        if not hasattr(self.chroma_client, "prune_item_chunks") or not item_keys:
+            return
+        prune_many = getattr(self.chroma_client, "prune_items_chunks", None)
+        if prune_many is not None:
+            prune_many(dict.fromkeys(item_keys, 0))
+        else:
+            for item_key in item_keys:
+                self.chroma_client.prune_item_chunks(item_key, 0)
+        try:
+            left = {doc_id.split("#", 1)[0] for doc_id in self.chroma_client.get_existing_ids(
+                [f"{item_key}#0" for item_key in item_keys]
+            )}
+        except Exception as e:
+            logger.debug(f"Could not check the deleted passages: {e}")
+            left = set(item_keys)
+        for item_key in sorted(left):
+            logger.warning(
+                f"Could not delete the old passages of {item_key} from the ChromaDB collection; "
+                "they stay until its new passages are written."
+            )
+            self._note_undropped_passages(item_key)
+
+    def _note_undropped_passages(self, item_key: str) -> None:
+        """Remember an item whose old passages are still stored after its new article."""
+        if isinstance(self._undropped_passages, set):
+            self._undropped_passages.add(item_key)
+
+    def _drop_unlike_passages(self, item_key: str, digests: dict[str, str]) -> None:
+        """Delete an item's stored passages that are not the ones its new article came with.
+
+        A batch run sends article records before passages, so an item's new
+        article can land with its passages still to come. Its old passages
+        would describe the item before its change and hide it from the gap
+        fill. Passages of this run that landed first match their digest, and
+        stay.
+        """
+        passages = getattr(self.chroma_client, "passage_documents", None)
+        if passages is None:
+            return
+        try:
+            stale = [
+                doc_id
+                for doc_id, document in passages(item_key)
+                if digests.get(doc_id) != _passage_digest(document or "")
+            ]
+            if stale:
+                self.chroma_client.delete_documents(stale)
+                left = self.chroma_client.get_existing_ids(stale)
+            else:
+                left = set()
+        except Exception as e:
+            logger.debug(f"Could not read or delete the passages of {item_key}: {e}")
+            left = {item_key}
+        if left:
+            logger.warning(
+                f"Could not delete the old passages of {item_key} from the ChromaDB collection; "
+                "they stay until its new passages are written."
+            )
+            self._note_undropped_passages(item_key)
+
+    def _prune_stale_chunks(self, metadatas: list[dict[str, Any]]) -> None:
+        """Drop each just-written item's passages past its new ``n_chunks``.
+
+        Runs after a successful upsert, never before: write first, then
+        prune, so a failed embed leaves the old passages in place (#610).
+        Worker paths call this under ``_chroma_call_lock``. The end-of-run
+        retry calls it without the lock, which is safe because no workers
+        are running by then. It prunes once per item in ``metadatas``.
+        """
+        if not hasattr(self.chroma_client, "prune_item_chunks"):
+            return
+        if self._drop_passages_on_write:
+            scopes = {
+                m["item_key"]: m.get("group_id")
+                for m in metadatas
+                if m.get("item_key")
+                and "parent_item_key" not in m
+                and m["item_key"] not in self._level_fill_keys
+            }
+            for item_key, group_id in scopes.items():
+                self.chroma_client.delete_item_chunks(item_key, group_id=group_id)
+        counts = {
+            m["parent_item_key"]: m["n_chunks"]
+            for m in metadatas
+            if "parent_item_key" in m and "n_chunks" in m
+        }
+        prune_many = getattr(self.chroma_client, "prune_items_chunks", None)
+        if prune_many is not None:
+            prune_many(counts)
+            return
+        for item_key, n_chunks in counts.items():
+            self.chroma_client.prune_item_chunks(item_key, n_chunks)
+
+    def _process_item_batch(
+        self,
+        items: list[dict[str, Any]],
+        force_rebuild: bool = False,
+        _failed_docs: list | None = None,
+        level: str | None = None,
+        keep_cached: frozenset[str] = frozenset(),
+        accounted: set[str] | None = None,
+    ) -> dict[str, int]:
+        """Prepare a batch of items and hand it to ChromaDB for embedding.
+
+        The synchronous index path: preparation and classification happen in
+        :meth:`_prepare_and_classify_slice`, then ``upsert_documents`` blocks
+        while ChromaDB embeds the batch. The streaming path in
+        ``update_database`` replaces only this second half.
+
+        _failed_docs: optional list (passed by reference from update_database)
+        that collects (doc_text, metadata, doc_id) tuples for batches that fail
+        mid-run. Without this, the retry path at update_database:839-865 is
+        dead code — a NameError raised here would crash the whole reindex,
+        making every transient ChromaDB error fatal instead of recoverable.
+
+        ``level``, ``keep_cached`` and ``accounted`` serve a run written in two
+        passes: the level this pass writes, the items whose cached text the
+        passage pass still needs, and the items already counted as added or
+        updated.
+        """
+        if level is None:
+            prepared = self._prepare_and_classify_slice(items, force_rebuild)
+        else:
+            prepared = self._prepare_and_classify_slice(items, force_rebuild, level=level)
+        prep_stats = prepared["prep_stats"]
+        stats = {
+            "processed": prep_stats["processed"],
+            "added": 0,
+            "updated": 0,
+            "skipped": prep_stats["skipped"],
+            "errors": prep_stats["errors"],
+        }
+
+        documents = prepared["documents"]
+        metadatas = prepared["metadatas"]
+        ids = prepared["ids"]
+        item_keys_order = prepared["item_keys_order"]
+        existing_item_keys = prepared["existing_item_keys"]
+
+        if documents:
+            try:
+                with self._chroma_call_lock:
+                    self.chroma_client.upsert_documents(documents, metadatas, ids)
+                    self._prune_stale_chunks(metadatas)
+                    if level == SEARCH_ARTICLES:
+                        self._drop_replaced_passages(
+                            [k for k in item_keys_order if k in existing_item_keys and k in keep_cached]
+                        )
+                for k in item_keys_order:
+                    if accounted is not None:
+                        if k in accounted:
+                            continue
+                        accounted.add(k)
+                    if k in existing_item_keys:
+                        stats["updated"] += 1
+                    else:
+                        stats["added"] += 1
+                try:
+                    if done := [k for k in item_keys_order if k not in keep_cached]:
+                        fulltext_cache.evict_many(done, config_path=self.config_path)
+                except Exception as e:
+                    logger.debug(f"Fulltext cache eviction failed: {e}")
+            except Exception as e:
+                logger.warning(f"Batch upsert failed ({e}), saving for retry")
+                if _failed_docs is not None:
+                    for j in range(len(documents)):
+                        _failed_docs.append((documents[j], metadatas[j], ids[j]))
+                    stats["errors"] += len(documents)
+                else:
+                    raise
+
+        return stats
+
+    def _get_batch_status(self, provider: str, batch_ids: list[str] | None = None) -> dict[str, Any]:
+        """Refresh and return Batch API status for the latest run or selected batches."""
+        module = _batch_module(provider)
+        label = _batch_adapter(provider).label
+        selected_ids = set(batch_ids or [])
+        manifest = module.find_manifest(
+            config_path=self.config_path,
+            batch_id=next(iter(selected_ids), None),
+        )
+        manifest = module.refresh_manifest_status(
+            manifest,
+            embedding_config=self.chroma_client.embedding_config,
+            batch_ids=selected_ids or None,
+        )
+        batches = [
+            batch for batch in manifest.get("batches", [])
+            if not selected_ids or batch.get("batch_id") in selected_ids
+        ]
+        missing_ids = selected_ids - {batch.get("batch_id") for batch in batches}
+        if missing_ids:
+            raise FileNotFoundError(f"No {label} batch manifest entries found for: {', '.join(sorted(missing_ids))}")
+        return {
+            "provider": provider,
+            "run_id": manifest.get("run_id"),
+            "manifest_path": manifest.get("manifest_path"),
+            "model": manifest.get("model"),
+            "force_full_rebuild": manifest.get("force_full_rebuild", False),
+            "batches": batches,
+        }
+
+    def _superseded_by(self, provider: str, manifest: dict[str, Any]) -> str | None:
+        """Run id of the newer run that has taken over this run's items, if any.
+
+        "Newer" is the newest run *for the same library*, ranked by the
+        immutable ``created_at``/``run_id`` order rather than by manifest mtime
+        (which a status refresh or an import would bump, letting a superseded
+        run pass itself off as current).
+        """
+        module = _batch_module(provider)
+        newest = module.newest_manifest_for_group(
+            config_path=self.config_path, group_id=manifest.get("group_id")
+        )
+        return str(newest.get("run_id")) if _is_superseded(manifest, newest) else None
+
+    def _items_newer_run_covers(self, provider: str, manifest: dict[str, Any]) -> set[str] | None:
+        """Item keys of the run that supersedes ``manifest``; ``None`` means every item.
+
+        A newer incremental run re-sends the items changed since the shared
+        sync watermark, but not an older run's gap fill, which only a run the
+        user starts makes. A force rebuild, or a run from before the manifest
+        listed its items, is taken to cover everything.
+        """
+        newest = _batch_module(provider).newest_manifest_for_group(
+            config_path=self.config_path, group_id=manifest.get("group_id")
+        )
+        if not newest or newest.get("force_full_rebuild") or not isinstance(newest.get("item_keys"), list):
+            return None
+        return set(newest["item_keys"])
+
+    def _submit_pending_chunks(
+        self,
+        provider: str,
+        manifest: dict[str, Any],
+        client: Any,
+        superseded_by: str | None,
+        max_enqueued_tokens: int | None = None,
+    ) -> int:
+        """Submit this run's throttle-parked chunks; returns how many went out.
+
+        The enqueued-token throttle parks overflow chunks as ``pending`` with no
+        batch id. Only the auto-loop used to submit them, so a plain
+        ``batch-import`` left them parked forever. Every submission of a parked
+        chunk goes through here, so the one rule that must not be broken holds
+        everywhere: a run that a newer one has superseded (``superseded_by``,
+        from :meth:`_superseded_by`) submits nothing, because the newer run has
+        already re-submitted those items and paying twice is real money.
+
+        ``max_enqueued_tokens`` defaults to the budget recorded in the manifest,
+        so a resumed run keeps the budget it was submitted with; a manifest
+        predating that field submits nothing, which is safe. Submitted entries
+        are updated in place, so every list the caller derived from
+        ``manifest["batches"]`` sees the new batch ids.
+        """
+        if superseded_by:
+            return 0
+        module = _batch_module(provider)
+        return module.submit_pending_batches(
+            manifest,
+            embedding_config=self.chroma_client.embedding_config,
+            max_enqueued_tokens=max_enqueued_tokens,
+            client=client,
+        )
+
+    def _import_batch(
+        self,
+        provider: str,
+        batch_ids: list[str] | None = None,
+        _skip_lock: bool = False,
+    ) -> dict[str, Any]:
+        """Import completed Batch API embeddings into ChromaDB.
+
+        ``_skip_lock`` is for the auto-loop, which already holds the update
+        lock via ``update_database``; re-acquiring it would self-deadlock.
+        """
+        module = _batch_module(provider)
+        adapter = _batch_adapter(provider)
+        label = adapter.label
+        selected_ids = set(batch_ids or [])
+        manifest = module.find_manifest(
+            config_path=self.config_path,
+            batch_id=next(iter(selected_ids), None),
+        )
+        superseded_by = self._superseded_by(provider, manifest)
+        covered = self._items_newer_run_covers(provider, manifest) if superseded_by else set()
+
+        def _newer_run_has(doc_id: str) -> bool:
+            return bool(superseded_by) and (covered is None or doc_id.split("#", 1)[0] in covered)
+
+        manifest = module.refresh_manifest_status(
+            manifest,
+            embedding_config=self.chroma_client.embedding_config,
+            batch_ids=selected_ids or None,
+        )
+
+        all_batches = manifest.get("batches", [])
+        batches = [
+            batch for batch in all_batches
+            if not selected_ids or batch.get("batch_id") in selected_ids
+        ]
+        missing_ids = selected_ids - {batch.get("batch_id") for batch in batches}
+        if missing_ids:
+            raise FileNotFoundError(f"No {label} batch manifest entries found for: {', '.join(sorted(missing_ids))}")
+        if not batches:
+            raise ValueError(f"No matching {label} batches found in the local manifest")
+        if manifest.get("force_full_rebuild") and selected_ids and len(batches) != len(all_batches):
+            raise RuntimeError(f"Force-rebuild {label} batch runs must be imported as a complete run")
+
+        stats = {
+            "provider": provider,
+            "run_id": manifest.get("run_id"),
+            "manifest_path": manifest.get("manifest_path"),
+            "batches_seen": len(batches),
+            "batches_imported": 0,
+            "batches_skipped": 0,
+            "batches_submitted": 0,
+            "imported_items": 0,
+            "added_items": 0,
+            "updated_items": 0,
+            "failed_items": 0,
+            "missing_items": 0,
+            "errors": [],
+        }
+        if superseded_by:
+            stats["errors"].append({"error": (
+                f"run {manifest.get('run_id')} is superseded by run {superseded_by}: its pending "
+                "chunks are not submitted and its sync watermark is not promoted, because the "
+                "newer run covers the same items"
+            )})
+
+        lock_path = _update_lock_path()
+        lock_cm = contextlib.nullcontext(True) if _skip_lock else _acquire_update_lock(lock_path)
+        acquired = lock_cm.__enter__()
+        if not acquired:
+            lock_cm.__exit__(None, None, None)
+            raise RuntimeError(f"Another semantic-search update is already running (lock held at {lock_path})")
+
+        try:
+            client = adapter.create_client(self.chroma_client.embedding_config)
+            layout_of = getattr(self.chroma_client, "index_layout", None)
+            layout = layout_of() if layout_of else None
+            self._drop_passages_on_write = (
+                self._separate_passages()
+                and not manifest.get("chunking", False)
+                and isinstance(layout, dict)
+                and bool(layout.get("passage_records"))
+            )
+
+            if manifest.get("force_full_rebuild"):
+                def _incomplete() -> list[str]:
+                    return [
+                        batch.get("batch_id") or "(pending)"
+                        for batch in all_batches
+                        if not batch.get("imported_at")
+                        and batch_common._entry_state(adapter, batch) not in batch_common.IMPORTABLE_STATES
+                    ]
+
+                if _incomplete():
+                    submitted = 0
+                    if not selected_ids:
+                        submitted = self._submit_pending_chunks(provider, manifest, client, superseded_by)
+                        stats["batches_submitted"] += submitted
+                    still_incomplete = _incomplete()
+                    if still_incomplete and submitted:
+                        stats["deferred"] = (
+                            f"{submitted} pending chunk(s) submitted; the force-rebuild run imports once "
+                            f"all batches complete (waiting on: {', '.join(still_incomplete)})"
+                        )
+                        return stats
+                    if still_incomplete:
+                        message = (
+                            f"Force-rebuild {label} batch runs can only be imported after all batches complete: "
+                            + ", ".join(still_incomplete)
+                        )
+                        if superseded_by:
+                            message += f" (run {superseded_by} has since superseded this one)"
+                        raise RuntimeError(message)
+
+            already_imported = any(batch.get("imported_at") for batch in all_batches)
+            if (
+                manifest.get("force_full_rebuild")
+                and not already_imported
+                and any(not batch.get("imported_at") for batch in batches)
+            ):
+                self.chroma_client.reset_collection()
+
+            for batch in batches:
+                if batch.get("imported_at"):
+                    stats["batches_skipped"] += 1
+                    continue
+                if not batch.get("batch_id"):
+                    stats["batches_skipped"] += 1
+                    continue
+                if batch_common._entry_state(adapter, batch) not in batch_common.IMPORTABLE_STATES:
+                    stats["batches_skipped"] += 1
+                    stats["errors"].append({
+                        "batch_id": batch.get("batch_id"),
+                        "error": f"Batch status is {batch.get('status')}, not {_IMPORTABLE_DESC[provider]}",
+                    })
+                    continue
+                if adapter.uses_error_file and not batch.get("output_file_id"):
+                    stats["batches_skipped"] += 1
+                    stats["errors"].append({"batch_id": batch.get("batch_id"), "error": "Missing output_file_id"})
+                    continue
+
+                records_path = Path(batch["records_path"])
+                output_path = records_path.with_name(records_path.stem + "-output.jsonl")
+                if output_path.exists():
+                    output_text = output_path.read_text(encoding="utf-8")
+                else:
+                    output_text = adapter.download_output(client, batch, output_path)
+
+                chunk_records = module.read_jsonl(records_path)
+                records = {record["id"]: record for record in chunk_records}
+                id_order = [record["id"] for record in chunk_records]
+                embeddings_by_id, row_failures = adapter.parse_output(output_text, id_order)
+
+                error_path = records_path.with_name(records_path.stem + "-errors.jsonl")
+                row_failures.extend(adapter.download_errors(client, batch, error_path))
+                ids = [doc_id for doc_id in embeddings_by_id if doc_id in records]
+                if superseded_by:
+                    ids = [doc_id for doc_id in ids if "#" not in doc_id or not _newer_run_has(doc_id)]
+                unexpected_output_ids = [doc_id for doc_id in embeddings_by_id if doc_id not in records]
+                failure_ids = {
+                    failure.get("custom_id")
+                    for failure in row_failures
+                    if failure.get("custom_id")
+                }
+                missing_result_ids = [
+                    doc_id
+                    for doc_id in records
+                    if doc_id not in embeddings_by_id and doc_id not in failure_ids
+                ]
+                missing_errors = [
+                    {"custom_id": doc_id, "error": "Batch output returned an embedding for an unknown record"}
+                    for doc_id in unexpected_output_ids
+                ] + [
+                    {"custom_id": doc_id, "error": "No embedding or error row returned for batch record"}
+                    for doc_id in missing_result_ids
+                ]
+                stats["missing_items"] += len(unexpected_output_ids) + len(missing_result_ids)
+                stats["failed_items"] += len(row_failures)
+                stats["errors"].extend(row_failures)
+                stats["errors"].extend(missing_errors)
+
+                if ids:
+                    first_records = {
+                        doc_id.split("#", 1)[0]
+                        for doc_id in ids
+                        if "#" not in doc_id
+                        or (doc_id.endswith("#0") and not records[doc_id].get("counted_with_article"))
+                    }
+                    existing_items = self._existing_item_keys(sorted(first_records))
+                    metadatas = [records[doc_id]["metadata"] for doc_id in ids]
+                    self.chroma_client.upsert_embeddings(
+                        documents=[records[doc_id]["document"] for doc_id in ids],
+                        metadatas=metadatas,
+                        ids=ids,
+                        embeddings=[embeddings_by_id[doc_id] for doc_id in ids],
+                    )
+                    self._level_fill_keys = {
+                        doc_id.split("#", 1)[0] for doc_id in ids if records[doc_id].get("level_fill")
+                    }
+                    self._prune_stale_chunks(metadatas)
+                    followed = [
+                        doc_id for doc_id in ids if records[doc_id].get("passages_follow")
+                    ]
+                    for doc_id in followed:
+                        if not _newer_run_has(doc_id):
+                            self._drop_unlike_passages(doc_id, records[doc_id]["passages_follow"])
+                    stats["imported_items"] += len(ids)
+                    stats["updated_items"] += len(existing_items)
+                    stats["added_items"] += len(first_records) - len(existing_items)
+                    try:
+                        fulltext_cache.evict_many(
+                            {doc_id.split("#", 1)[0] for doc_id in ids if doc_id not in followed},
+                            config_path=self.config_path,
+                        )
+                    except Exception as e:
+                        logger.debug(f"Fulltext cache eviction failed: {e}")
+
+                batch["imported_at"] = datetime.now().isoformat()
+                batch["imported_count"] = len(ids)
+                stats["batches_imported"] += 1
+
+            module.save_manifest(manifest)
+
+            if not selected_ids:
+                stats["batches_submitted"] += self._submit_pending_chunks(
+                    provider, manifest, client, superseded_by
+                )
+
+            if all(batch.get("imported_at") for batch in all_batches):
+                if superseded_by:
+                    logger.debug(
+                        "Run %s imported completely but is superseded by %s; "
+                        "leaving the sync watermark to the newer run",
+                        manifest.get("run_id"),
+                        superseded_by,
+                    )
+                else:
+                    self.update_config["last_update"] = datetime.now().isoformat()
+                    manifest_group_id = manifest.get("group_id")
+                    self._save_update_config(
+                        last_sync_version=manifest.get("target_sync_version"),
+                        library_key=None if manifest_group_id is None else str(manifest_group_id),
+                    )
+            return stats
+        finally:
+            self._drop_passages_on_write = False
+            self._level_fill_keys = frozenset()
+            lock_cm.__exit__(None, None, None)
+
+    def auto_loop_batch_pipeline(
+        self,
+        provider: str,
+        poll_interval: int = 60,
+        max_enqueued_tokens: int | None = None,
+        stats: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Drive a throttled batch run to completion: poll, import, submit pending.
+
+        Loops until every entry in the latest run's manifest is imported, or
+        until no further progress is possible (everything left is terminal and
+        nothing can be submitted). The on-disk manifest is consistent at every
+        step, so after Ctrl-C or a crash a later ``batch-import`` imports what
+        completed and submits what is still pending; a new ``update-db --batch``
+        starts a fresh run instead.
+
+        Must be called with the update lock already held (``update_database``
+        holds it), hence ``_skip_lock`` on the imports below.
+        """
+        import time
+
+        module = _batch_module(provider)
+        adapter = _batch_adapter(provider)
+        label = adapter.label
+        aggregate = {"provider": provider, "polls": 0, "imported_items": 0, "submitted_chunks": 0}
+
+        while True:
+            imported_submitted = 0
+            try:
+                import_stats = self._import_batch(provider, _skip_lock=True)
+                aggregate["imported_items"] += import_stats.get("imported_items", 0)
+                imported_submitted = import_stats.get("batches_submitted", 0)
+            except RuntimeError as e:
+                logger.debug(f"auto-loop import deferred: {e}")
+            aggregate["polls"] += 1
+
+            manifest = module.find_manifest(config_path=self.config_path)
+            client = adapter.create_client(self.chroma_client.embedding_config)
+            superseded_by = self._superseded_by(provider, manifest)
+            if superseded_by:
+                logger.debug(
+                    "auto-loop: run %s is superseded by %s; its pending chunks stay parked",
+                    manifest.get("run_id"),
+                    superseded_by,
+                )
+            submitted = imported_submitted + self._submit_pending_chunks(
+                provider, manifest, client, superseded_by, max_enqueued_tokens=max_enqueued_tokens
+            )
+            aggregate["submitted_chunks"] += submitted
+
+            entries = manifest.get("batches", [])
+            remaining = [b for b in entries if not b.get("imported_at")]
+            if not remaining:
+                break
+            active = [
+                b for b in remaining
+                if b.get("batch_id")
+                and batch_common._entry_state(adapter, b) not in batch_common.TERMINAL_STATES
+            ]
+            if not active and submitted == 0:
+                failed = [b.get("batch_id") or "(pending)" for b in remaining]
+                _report(
+                    f"  [{label} auto-loop] no progress possible - {len(remaining)} chunk(s) "
+                    f"failed or are stuck ({', '.join(failed)}). Inspect with 'zotero-mcp batch-status'.\n"
+                )
+                aggregate["stalled"] = failed
+                break
+
+            n_pending = sum(1 for b in remaining if b.get("status") == batch_common.STATE_PENDING)
+            _report(
+                f"  [{label} auto-loop] {len(entries) - len(remaining)}/{len(entries)} chunks imported, "
+                f"{submitted} newly submitted, {n_pending} pending; next poll in {poll_interval}s.\n"
+            )
+            time.sleep(poll_interval)
+
+        if "stalled" not in aggregate:
+            _report(f"  [{label} auto-loop] run complete: {aggregate['imported_items']} embeddings imported.\n")
+        if stats is not None:
+            stats["auto_loop"] = aggregate
+        return aggregate
+
+
+    def search(self,
+               query: str,
+               limit: int = 10,
+               filters: dict[str, Any] | None = None,
+               group_id: int | None = None,
+               level: str | None = None) -> dict[str, Any]:
+        """
+        Perform semantic search over the Zotero library.
+
+        Args:
+            query: Search query text
+            limit: Maximum number of results to return
+            filters: Optional metadata filters
+            group_id: Restrict results to one library (0 = personal, else
+                groupID). ``None`` (default) searches every indexed library —
+                DB-side filtering via a ChromaDB ``where`` clause, never a
+                Python post-filter.
+            level: ``"articles"`` (one record per item, for finding works on a
+                topic) or ``"passages"`` (for finding where something is done
+                or stated). ``None`` (default) follows the chunking setting.
+
+        Returns:
+            Search results with Zotero item details
+        """
+        try:
+            search_level, chunked, level_note, level_error = self._resolve_search_level(level)
+            if level_error:
+                return {
+                    "query": query,
+                    "limit": limit,
+                    "filters": filters,
+                    "group_id": group_id,
+                    "results": [],
+                    "total_found": 0,
+                    "error": level_error,
+                }
+            reranker = self._get_reranker()
+            multiplier = max(1, int(self._reranker_config.get("candidate_multiplier", 3) or 3))
+            fetch_limit = limit
+            if chunked:
+                fetch_limit = max(fetch_limit, limit * 4)
+            if reranker:
+                fetch_limit = max(fetch_limit, limit * multiplier)
+
+            where = filters
+            if group_id is not None:
+                group_clause = {"group_id": int(group_id)}
+                where = {"$and": [filters, group_clause]} if filters else group_clause
+
+            search_kwargs: dict[str, Any] = {}
+            if search_level == SEARCH_PASSAGES and self.chroma_client.separate_passages():
+                search_kwargs["level"] = SEARCH_PASSAGES
+            results = self.chroma_client.search(
+                query_texts=[query], n_results=fetch_limit, where=where, **search_kwargs
+            )
+            load_note = None
+            if isinstance(results, dict):
+                results.pop("embedding_seconds", None)
+                load_note = _passage_load_note(results.pop("passage_load", None))
+
+            _drop_missing_documents(results)
+
+            rerank_info: dict[str, Any] | None = None
+            if reranker and results.get("documents") and results["documents"][0]:
+                documents = results["documents"][0]
+                top_k = len(documents) if chunked else limit
+                if isinstance(reranker, (APIReranker, CrossEncoderReranker)):
+                    pairs, rerank_error = reranker.rerank_detailed(query, documents, top_k)
+                else:
+                    pairs = [(i, 0.0) for i in reranker.rerank(query, documents, top_k=top_k)]
+                    rerank_error = None
+                ranked_indices = [i for i, _ in pairs]
+                for key in ["ids", "distances", "documents", "metadatas"]:
+                    if results.get(key) and results[key][0]:
+                        results[key][0] = [results[key][0][i] for i in ranked_indices]
+                if rerank_error is None and isinstance(reranker, (APIReranker, CrossEncoderReranker)):
+                    results["rerank_scores"] = [[score for _, score in pairs]]
+                rerank_info = {
+                    "model": getattr(reranker, "label", type(reranker).__name__),
+                    "applied": rerank_error is None,
+                    "error": rerank_error,
+                    "candidates": len(documents),
+                }
+
+            enriched_results = self._enrich_search_results(results, query, limit)
+
+            return {
+                "query": query,
+                "limit": limit,
+                "filters": filters,
+                "group_id": group_id,
+                "results": enriched_results,
+                "total_found": len(enriched_results),
+                "rerank": rerank_info,
+                "level": search_level,
+                "level_note": level_note,
+                "load_note": load_note,
+            }
+
+        except Exception as e:
+            logger.error(f"Error performing semantic search: {e}")
+            error = str(e)
+            try:
+                persist_directory = self.chroma_client.persist_directory
+                facts = unreadable_index_facts(persist_directory)
+                if facts and self.chroma_client.read_error():
+                    error = unreadable_index_message(
+                        {"error": error, "persist_directory": persist_directory, **facts},
+                        self.update_config.get("last_update"),
+                    )
+            except Exception:
+                pass
+            return {
+                "query": query,
+                "limit": limit,
+                "filters": filters,
+                "group_id": group_id,
+                "results": [],
+                "total_found": 0,
+                "error": error,
+                "embedding_api_unreachable": isinstance(e, EmbeddingAPIUnreachable),
+            }
+
+    def _resolve_search_level(
+        self, requested: str | None
+    ) -> tuple[str | None, bool, str | None, str | None]:
+        """Decide what to search: ``(level, whether hits are passages, note, error)``.
+
+        Reads the layout from SQLite, so choosing costs no vector index load.
+        A client double with no layout gets the behaviour from before levels.
+        """
+        layout_of = getattr(self.chroma_client, "index_layout", None)
+        layout = layout_of() if layout_of else None
+        if not isinstance(layout, dict):
+            return requested, self._chunking_enabled, None, None
+        if requested not in (None, SEARCH_ARTICLES, SEARCH_PASSAGES):
+            return None, False, None, (
+                f"Unknown search level {requested!r}: use '{SEARCH_ARTICLES}' or '{SEARCH_PASSAGES}'."
+            )
+
+        if layout["unmigrated_passages"]:
+            if requested == SEARCH_ARTICLES and layout["article_records"]:
+                return None, False, None, (
+                    "This index keeps article and passage records together in one ChromaDB collection, "
+                    "so articles can't be searched on their own. To search them separately, run "
+                    "'zotero-mcp migrate-index', then 'zotero-mcp update-db'."
+                )
+            if requested == SEARCH_ARTICLES:
+                return None, False, None, (
+                    "This index holds passages only, in the article-level ChromaDB collection. To search "
+                    "articles too, run 'zotero-mcp migrate-index', then 'zotero-mcp update-db'."
+                )
+            return SEARCH_PASSAGES, self._chunking_enabled or requested == SEARCH_PASSAGES, None, None
+
+        if requested == SEARCH_PASSAGES and not layout["passage_records"]:
+            return None, False, None, (
+                "This index has no passages. Enable semantic_search.chunking in config.json "
+                "and run 'zotero-mcp update-db' to add them."
+            )
+        if requested == SEARCH_ARTICLES and not layout["article_records"] and layout["passage_records"]:
+            return None, False, None, (
+                "This index has no article records yet. Run 'zotero-mcp update-db' to embed them."
+            )
+        level = requested or self._default_search_level(layout)
+        return level, level == SEARCH_PASSAGES, self._search_level_note(level, layout), None
+
+    def _default_search_level(self, layout: dict[str, Any]) -> str:
+        """The level to search when the caller did not choose one.
+
+        The chunking setting decides, so results never switch level because an
+        index run reached some point. The other level is used only while the
+        chosen one has no records at all, and the note says so.
+        """
+        articles, passages = layout["article_records"], layout["passage_records"]
+        if self._chunking_enabled:
+            return SEARCH_PASSAGES if passages else SEARCH_ARTICLES
+        return SEARCH_ARTICLES if articles or not passages else SEARCH_PASSAGES
+
+    def _search_level_note(self, level: str, layout: dict[str, Any]) -> str | None:
+        """Tell the caller when the other level holds more, or a level is missing.
+
+        A passage fill can take days, and until it ends passages cover only part
+        of the library. An agent can't see that from the results, so it gets the
+        counts and can decide to search the other level. The counts are for the
+        whole index, whichever library was searched. An index whose levels cover
+        the same items, one with articles alone and chunking off, or one still
+        unmigrated gets no note; an index with passages alone is told no article
+        records are indexed yet.
+        """
+        if layout["unmigrated_passages"] or layout["passage_items"] is None:
+            return None
+        items = {SEARCH_ARTICLES: layout["article_records"], SEARCH_PASSAGES: layout["passage_items"]}
+        other = SEARCH_PASSAGES if level == SEARCH_ARTICLES else SEARCH_ARTICLES
+        searched, elsewhere = items[level], items[other]
+        if not searched:
+            return None
+
+        note = f"Searched {level} ({_count_items(searched)} in the index)."
+        if elsewhere:
+            if elsewhere <= searched:
+                return None
+            return f'{note} The {other[:-1]} level has {_count_items(elsewhere)}, so level="{other}" may find more.'
+        if level == SEARCH_PASSAGES:
+            return f"{note} No article records are indexed yet."
+        return f"{note} No passages are indexed yet." if self._chunking_enabled else None
+
+    def _enrich_search_results(
+        self, chroma_results: dict[str, Any], query: str, limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Enrich ChromaDB results with full Zotero item data.
+
+        Chunk-aware: when the collection is indexed as passages, ids look like
+        ``<item_key>#<n>``. Results are grouped back to their parent item — the
+        first (best-ranked) passage per item wins — and capped at ``limit``
+        distinct items. For every hit a grounded ``matched_passage`` quote and,
+        when available, the passage's character offset and page are attached so
+        callers can cite precisely. Item-level collections (ids without ``#``)
+        flow through unchanged.
+        """
+        enriched: list[dict[str, Any]] = []
+
+        if not chroma_results.get("ids") or not chroma_results["ids"][0]:
+            return enriched
+
+        ids = chroma_results["ids"][0]
+        distances = chroma_results.get("distances", [[]])[0]
+        documents = chroma_results.get("documents", [[]])[0]
+        metadatas = chroma_results.get("metadatas", [[]])[0]
+        rerank_scores = (chroma_results.get("rerank_scores") or [[]])[0] or []
+        space = chroma_results.get("space")
+
+        seen_items: set[str] = set()
+        for i, raw_id in enumerate(ids):
+            item_key = raw_id.split("#", 1)[0]
+            if item_key in seen_items:
+                continue
+            seen_items.add(item_key)
+
+            distance = distances[i] if i < len(distances) else None
+            document = documents[i] if i < len(documents) else ""
+            meta = metadatas[i] if i < len(metadatas) else {}
+
+            passage, passage_offset = best_snippet(query, document)
+
+            enriched_result: dict[str, Any] = {
+                "item_key": item_key,
+                "similarity_score": similarity_from_distance(distance, space),
+                "matched_text": document,
+                "matched_passage": passage,
+                "source_kind": (
+                    "note" if meta.get("item_type") == "note" else
+                    "annotation" if meta.get("item_type") == "annotation" else
+                    meta.get("source_kind") if meta.get("source_kind") in {
+                        "pdf", "html", "file", "fulltext", "metadata", "note", "mixed"
+                    } else
+                    "unknown"
+                ),
+                "attachment_keys": (
+                    [meta["matched_attachment_key"]]
+                    if meta.get("matched_attachment_key") else []
+                ),
+                "parent_item_key": meta.get("parent_item_key") or item_key,
+                "metadata": meta if isinstance(meta, dict) else {},
+                "query": query,
+            }
+            if i < len(rerank_scores):
+                enriched_result["rerank_score"] = rerank_scores[i]
+            if isinstance(meta, dict):
+                for mk in ("chunk_index", "n_chunks", "char_start", "char_end", "page", "page_end", "section", "matched_attachment_key"):
+                    if mk in meta:
+                        enriched_result[mk] = meta[mk]
+            if "char_start" not in enriched_result and passage_offset:
+                enriched_result["passage_offset"] = passage_offset
+
+            enriched.append(enriched_result)
+            if limit and len(enriched) >= limit:
+                break
+
+        self._attach_zotero_items(enriched)
+        return enriched
+
+    def _attach_zotero_items(self, enriched: list[dict[str, Any]]) -> None:
+        """Fill in each result's ``zotero_item``, in place.
+
+        Hits from the library ``self.zotero_client`` is scoped to are fetched
+        through it, as before. Hits from any *other* library cannot be: the
+        client is bound to one library and a foreign key simply 404s, which is
+        why a group-library paper was found by semantic search and then
+        reported as an error rather than a result (#163). Those are hydrated
+        from ``zotero.sqlite`` instead, in one batched query, and arrive
+        already carrying their ``library`` attribution.
+
+        Where the local database cannot serve a foreign hit — every web-API
+        install, since there is no ``zotero.sqlite`` there — a client scoped
+        to the hit's *own* library is tried instead (#492). Failures on that
+        path name the library and the credential requirement, because the
+        alternative is the silent 404 this exists to remove.
+
+        A document whose ``group_id`` is missing cannot be recognised as
+        foreign up front — every index built before #396 is untagged, which
+        is most of them. Those go to the client first and fall back to the
+        local database when it cannot serve them, so the fix does not depend
+        on having re-indexed.
+        """
+        try:
+            client_group_id = self._client_group_id()
+        except ValueError:
+            client_group_id = None
+
+        def _is_foreign(result: dict[str, Any]) -> bool:
+            group_id = (result.get("metadata") or {}).get("group_id")
+            if group_id is None or client_group_id is None:
+                return False
+            return int(group_id) != int(client_group_id)
+
+        already_tried = {r["item_key"] for r in enriched if _is_foreign(r)}
+        local_items = self._hydrate_locally(sorted(already_tried))
+
+        own_keys = [
+            r["item_key"] for r in enriched
+            if r["item_key"] not in local_items and not _is_foreign(r)
+        ]
+        own_items: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(own_keys), self._ITEM_KEY_BATCH):
+            own_items.update(self._items_in_one_request(own_keys[start:start + self._ITEM_KEY_BATCH]))
+
+        unresolved: list[dict[str, Any]] = []
+        for result in enriched:
+            item_key = result["item_key"]
+            if item_key in local_items:
+                result["zotero_item"] = local_items[item_key]
+                continue
+            if item_key in own_items:
+                result["zotero_item"] = own_items[item_key]
+                continue
+            if _is_foreign(result):
+                self._fetch_via_scoped_client(result)
+                continue
+            try:
+                result["zotero_item"] = self.zotero_client.item(item_key)
+            except Exception as e:
+                result["_enrich_error"] = e
+                unresolved.append(result)
+
+        retry = [r for r in unresolved if r["item_key"] not in already_tried]
+        if retry:
+            recovered = self._hydrate_locally([r["item_key"] for r in retry])
+            for result in retry:
+                item = recovered.get(result["item_key"])
+                if item is not None:
+                    result["zotero_item"] = item
+                    result.pop("_enrich_error", None)
+
+        for result in enriched:
+            error = result.pop("_enrich_error", None)
+            if error is not None:
+                logger.error(
+                    f"Error enriching result for item {result['item_key']}: {error}"
+                )
+                result["error"] = f"Could not fetch full item data: {error}"
+
+    def _fetch_via_scoped_client(self, result: dict[str, Any]) -> None:
+        """Hydrate one foreign hit through a client scoped to its library.
+
+        Reached only when ``_hydrate_locally`` could not serve a hit whose
+        ``group_id`` names a library other than the bound client's. Fills in
+        ``zotero_item`` on success; on failure records an ``_enrich_error``
+        that names the library and, where relevant, the credential
+        requirement — a foreign hit must never surface as a bare 404 from a
+        library that was never going to have it.
+        """
+        group_id = int((result.get("metadata") or {})["group_id"])
+        client = self._client_for_group(group_id)
+        if client is None:
+            result["_enrich_error"] = RuntimeError(
+                f"item belongs to library {group_id}, which cannot be "
+                "reached from this configuration — no local Zotero "
+                "database, and the web API needs ZOTERO_API_KEY plus, for "
+                "the personal library, a user-scoped ZOTERO_LIBRARY_ID"
+            )
+            return
+        try:
+            result["zotero_item"] = client.item(result["item_key"])
+        except Exception as e:
+            result["_enrich_error"] = RuntimeError(
+                f"item belongs to library {group_id}, and the configured "
+                f"credentials could not read it from there: {e}"
+            )
+
+    def _client_for_group(self, group_id: int):
+        """A pyzotero client scoped to the library ``group_id`` names, or None.
+
+        The per-library complement of ``_hydrate_locally`` (#492): the bound
+        client can only serve its own library, and outside local mode there
+        is no ``zotero.sqlite`` to fall back on, so a foreign hit needs a
+        client of its own. 0 is the personal library; anything else is a
+        Zotero groupID. Cached per id for this instance's lifetime — a search
+        returning ten hits from one group builds one client, and a library
+        found unreachable is recorded as None so it fails once, not per hit.
+
+        In local mode the local API serves group libraries too, so the
+        resolver also acts as a last resort when ``zotero.sqlite`` did not
+        hold a key (e.g. the snapshot predates the item).
+        """
+        if group_id in self._scoped_clients:
+            return self._scoped_clients[group_id]
+
+        local = is_local_mode()
+        api_key = os.getenv("ZOTERO_API_KEY")
+        if group_id == PERSONAL_LIBRARY_GROUP_ID:
+            if not local and os.getenv("ZOTERO_LIBRARY_TYPE", "user") == "group":
+                library_id = None
+            else:
+                library_id = os.getenv("ZOTERO_LIBRARY_ID") or ("0" if local else None)
+            library_type = "user"
+        else:
+            library_id, library_type = str(group_id), "group"
+
+        client = None
+        if library_id and (local or api_key):
+            try:
+                client = _new_scoped_client(library_id, library_type, api_key, local)
+            except Exception as e:
+                logger.warning(
+                    f"Cross-library enrichment: could not build a client for "
+                    f"library {group_id}: {e}"
+                )
+        self._scoped_clients[group_id] = client
+        return client
+
+    def _hydrate_locally(self, keys: list[str]) -> dict[str, dict]:
+        """Hydrate `keys` from zotero.sqlite, or {} if that is not possible."""
+        if not keys:
+            return {}
+        try:
+            reader = self._open_local_reader()
+        except Exception as e:
+            logger.debug(f"Cross-library enrichment: no local database ({e})")
+            return {}
+        if reader is None:
+            return {}
+        try:
+            return reader.get_items_by_keys(keys)
+        except Exception as e:
+            logger.warning(f"Cross-library enrichment failed: {e}")
+            return {}
+        finally:
+            reader.close()
+
+    def _open_local_reader(self) -> LocalZoteroReader | None:
+        """A reader over this install's ``zotero.sqlite``, or None outside
+        local mode. Resolves the database path the same way the group_id
+        backfill does: an explicit ``db_path``, else the one recorded in the
+        semantic-search config, else auto-detection."""
+        if not is_local_mode():
+            return None
+        zotero_db_path = self.db_path
+        if not zotero_db_path and self.config_path and os.path.exists(self.config_path):
+            with open(self.config_path) as f:
+                zotero_db_path = json.load(f).get("semantic_search", {}).get("zotero_db_path")
+        return LocalZoteroReader(db_path=zotero_db_path)
+
+    def get_database_status(self) -> dict[str, Any]:
+        """Get status information about the semantic search database."""
+        collection_info = self.chroma_client.get_collection_info()
+        batch_active = self._resolve_openai_batch_enabled(None)
+
+        return {
+            "collection_info": collection_info,
+            "update_config": self.update_config,
+            "openai_batch": {
+                "enabled": self._load_openai_batch_enabled(),
+                "active": batch_active,
+            },
+            "chunking": {
+                "enabled": self._chunking_enabled,
+                "max_tokens": getattr(self.chroma_client, "embedding_max_tokens", None),
+            },
+            "should_update": self.should_update_database(),
+            "last_update": self.update_config.get("last_update"),
+        }
+
+def create_semantic_search(
+    config_path: str | None = None,
+    db_path: str | None = None,
+    extraction_workers: int | None = None,
+) -> ZoteroSemanticSearch:
+    """
+    Create a ZoteroSemanticSearch instance.
+
+    Args:
+        config_path: Path to configuration file
+        db_path: Optional path to Zotero database (overrides config file)
+        extraction_workers: Optional parallel-extraction worker count
+            (overrides the value in the config file)
+
+    Returns:
+        Configured ZoteroSemanticSearch instance
+    """
+    return ZoteroSemanticSearch(
+        config_path=config_path, db_path=db_path, extraction_workers=extraction_workers
+    )

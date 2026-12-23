@@ -1,0 +1,134 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const search = { id: 7, libraryID: 1, name: "Topic", search: async () => [1, 2, 3, 4] };
+const empty = { ...search, id: 8, name: "Empty", search: async () => [] };
+const searches = [search, empty, { ...search, id: 9, deleted: true }];
+const items = [1, 2, 3, 4].map(id => ({ id, libraryID: 1, deleted: id === 4, isRegularItem: () => id !== 3 }));
+const child = { id: 3, name: "Child", libraryID: 1, getChildItems: () => [2], getChildCollections: () => [] };
+const parent = { ...child, id: 7, name: "Parent", getChildItems: () => [1], getChildCollections: () => [child] };
+const Zotero = {
+	getActiveZoteroPane: () => ({ getSelectedSavedSearch: () => search }),
+	Libraries: { get: () => ({ name: "Library" }) },
+	Searches: { getAll: async () => searches, get: id => searches.find(s => s.id === id) },
+	Collections: { getByLibrary: () => [parent], get: id => id === child.id ? child : parent },
+	Items: {
+		get: ids => ids.map(id => items[id - 1]),
+		getAsync: async ids => Zotero.Items.get(ids),
+		getAll: async () => items,
+		loadDataTypes: async () => {}
+	},
+	Prefs: { get: () => undefined, set: () => {} }
+};
+const plugin = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../content/reading.js"), "utf8") + "\n" + fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8") + "\nCitationGraph", {
+	Zotero, CitationGraphResolver: { buildEdges: () => [] }
+});
+plugin.nodeOf = (item, group) => ({ id: item.id, group });
+
+test("use saved searches for both the context menu and Tools", async () => {
+	const scope = plugin.scopeForRows([{ ref: search, isSearch: () => true }]);
+	assert.equal(scope.type, "search");
+	assert.deepEqual(scope, plugin.scopeForSelection());
+	const result = await plugin.collectScope(scope);
+	assert.deepEqual(result.items.map(i => i.id), [1, 2]);
+	assert.equal(result.groupOf.get(1), search.name);
+});
+
+test("switching scope updates the tab and refreshes the chosen scope", async () => {
+	let title;
+	const host = plugin.makeHost({ scope: { type: "items", itemIDs: [1], libraryID: 1 }, libraryID: 1, rename: value => { title = value; } });
+	const read = async key => JSON.parse(await host.getGraph(key));
+	assert.deepEqual((await read()).choices.map(c => c.key), ["library", "items", "search:7", "search:8", "collection:7", "collection:3"]);
+	assert.equal((await read("search:7")).nodes.length, 2);
+	assert.equal(title, "Topic");
+	assert.equal((await read("search:8")).nodes.length, 0);
+	await assert.rejects(read("search:9"));
+	assert.equal((await read()).current, "search:8");
+	assert.equal((await read("collection:7")).nodes.length, 2);
+	await read("collection:3");
+	assert.deepEqual((await read()).nodes.map(node => node.id), [2]);
+	assert.equal((await read("items")).nodes.length, 1);
+	assert.equal((await read("library")).nodes.length, 2);
+});
+
+test("translate recent searches without changing custom names", () => {
+	assert.equal(plugin.searchLabel("Recent Modified"), "最近修改");
+	assert.equal(plugin.searchLabel("Rencent Added"), "最近添加");
+	assert.equal(plugin.searchLabel("Research"), "Research");
+});
+
+test("all Zotero menus and item pane strings have Chinese translations", () => {
+	const entries = locale => fs.readFileSync(path.join(__dirname, "../locale", locale, "citation-graph.ftl"), "utf8")
+		.split("\n").filter(line => line.trim() && !line.startsWith("#"));
+	const zh = entries("zh-CN");
+	const keys = lines => lines.map(line => line.split("=")[0].trim());
+	assert.deepEqual(keys(zh), keys(entries("en-US")));
+	for (const line of zh.filter(line => line.trim().startsWith("."))) assert.match(line, /\p{Script=Han}/u);
+});
+
+test("full and ego hosts expose local graphs without citation fetching or cache deletion", async () => {
+	const instance = Object.create(plugin);
+	instance.log = () => {};
+	instance.ensureEgoFrame = () => ({});
+	let ego;
+	instance.attachHost = (_, host) => { ego = host; };
+	await instance.renderEgo({}, items[0]);
+	const full = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
+	for (const host of [full, ego]) {
+		assert.equal(typeof host.getGraph, "function");
+		assert.equal("openURL" in host, false);
+		assert.equal("fetch" in host, false);
+		assert.equal("fetchItem" in host, false);
+	}
+	for (const method of ["fetchScope", "fetchForSelection", "fetchItems", "clearCache"]) {
+		assert.equal(method in plugin, false);
+	}
+});
+
+test("display settings survive opening a new graph and do not change the graph data", async t => {
+	const prefs = new Map();
+	t.mock.method(Zotero.Prefs, "get", name => prefs.get(name));
+	t.mock.method(Zotero.Prefs, "set", (name, value) => prefs.set(name, value));
+	const open = () => plugin.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
+	const host = open();
+	const before = JSON.parse(await host.getGraph());
+	const settings = { arrows: false, size: 1.75, distance: 255, center: 0, opacity: 100 };
+	host.saveDisplay(settings);
+	const after = JSON.parse(await open().getGraph());
+	assert.deepEqual(JSON.parse(after.display), settings);
+	assert.deepEqual(after, { ...before, generated: after.generated, display: JSON.stringify(settings) });
+	assert.deepEqual([...prefs.keys()], ["citationgraph.display"]);
+});
+
+test("open only an available PDF of a paper in the current graph, in Zotero reader order", async t => {
+	const paper = { ...items[0], getBestAttachments: async () => attachments };
+	const pdf = (id, exists) => ({ id, isPDFAttachment: () => true, fileExists: async () => exists });
+	const attachments = [{ isPDFAttachment: () => false }, pdf(10, false)];
+	const opened = [];
+	const instance = Object.create(plugin);
+	instance.buildGraph = async () => ({ nodes: [{ id: "1" }] });
+	t.mock.method(Zotero.Items, "getAsync", async id => {
+		assert.equal(id, 1);
+		return paper;
+	});
+	const host = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
+	await host.getGraph();
+	assert.equal(await host.openPDF("1"), false);
+	attachments.push(pdf(11, true), pdf(12, true));
+	Zotero.Reader = { open: async id => opened.push(id) };
+	t.after(() => { delete Zotero.Reader; });
+	assert.equal(await host.openPDF("1"), true);
+	paper.deleted = true;
+	assert.equal(await host.openPDF("1"), false);
+	paper.deleted = false;
+	paper.libraryID = 2;
+	assert.equal(await host.openPDF("1"), false);
+	paper.libraryID = 1;
+	instance.buildGraph = async () => ({ nodes: [] });
+	await host.getGraph();
+	assert.equal(await host.openPDF("1"), false);
+	assert.deepEqual(opened, [11]);
+});

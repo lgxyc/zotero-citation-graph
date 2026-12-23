@@ -1,0 +1,882 @@
+/* Citation Graph — the page that runs inside the iframe (tab or item pane).
+ *
+ * Two modes, chosen by the URL hash:
+ *   #full  the graph of a collection / library / selection, with force and timeline layouts
+ *   #ego   the selected paper with directly related papers (item pane)
+ *
+ * The plugin talks to the page through postMessage (see the end of this file); the
+ * development harness injects a `host` object directly. Graph data is JSON.
+ */
+
+/* global d3, paperLabel, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+
+(function () {
+	"use strict";
+
+	const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+	const shortTitle = (t, n = 44) => (t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, "") + "…");
+	const slider = (id, label, min, max, step, value) => `
+		<div class="slider">
+			<label for="${id}">${label}</label>
+			<output for="${id}"></output>
+			<input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${value}">
+		</div>`;
+	const groupColor = (graph, name) => (graph.groups.find(g => g.name === name) || { color: "#888" }).color;
+	const visibleReading = n => n.reading?.display === "none" ? null : n.reading;
+	const readingTitle = n => visibleReading(n) ? `${n.title} · ${n.reading.name}` : n.title;
+	const withIcon = (n, label) => visibleReading(n)?.icon ? `${n.reading.icon} ${label}` : label;
+	// ================================================================== full graph
+	const Full = {
+		host: null,
+		graph: null,
+		state: { layout: "force", authorID: null, hidden: new Set(), query: "", active: null, pinned: null },
+		el: {},
+		sim: null,
+		zoom: null,
+		nodes: [],
+		links: [],
+		byID: new Map(),
+		W: 800,
+		H: 600,
+		timelineBox: null,
+
+		async start(host) {
+			this.host = host;
+			if (!this.el.panel) this.render();
+			await this.load();
+		},
+
+		async load(key) {
+			if (this.loading) return;
+			this.loading = true;
+			this.el.scopes.inert = true;
+			this.el.panel.inert = true;
+			try {
+				const graph = JSON.parse(await this.host.getGraph(key));
+				if (key) {
+					this.state.pinned = null;
+					this.state.hidden.clear();
+					this.state.authorID = null;
+					this.state.query = this.el.search.value = "";
+				}
+				this.setGraph(graph);
+			}
+			catch (e) {
+				if (this.graph) this.el.scopes.value = this.graph.current;
+				this.host.log(`load failed: ${e}`);
+				this.showNotice("分类加载失败", "请刷新图谱或重新选择分类。");
+			}
+			finally {
+				this.el.scopes.inert = false;
+				this.el.panel.inert = false;
+				this.loading = false;
+			}
+		},
+
+		async refresh() {
+			await this.load();
+		},
+
+		render() {
+			const app = document.getElementById("app");
+			app.hidden = false;
+			document.getElementById("boot").hidden = true;
+			app.innerHTML = `
+				<div class="canvas">
+					<svg class="graph" id="svg" role="img" aria-label="文献关系图"></svg>
+					<div class="notice" id="notice" hidden></div>
+				</div>
+				<button id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
+					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+						<rect x="2" y="3" width="16" height="14" rx="1.5"/><path d="M12 3v14M6 7l3 3-3 3"/>
+					</svg>
+				</button>
+				<aside id="sidebar" aria-label="文献图谱">
+					<div class="tabs" role="group" aria-label="侧栏内容">
+						<button id="graph-tab" aria-controls="options" aria-pressed="true">图谱</button>
+						<button id="paper-tab" aria-controls="panel" aria-pressed="false" disabled>文献</button>
+					</div>
+					<div id="options">
+						<details open><summary>文献分类</summary>
+							<select id="scopes" aria-label="文献分类"></select>
+							<div id="sub" aria-live="polite"></div>
+							<input id="search" type="search" placeholder="搜索论文、作者或刊会" aria-label="搜索图谱">
+							<div class="legend" id="legend"></div>
+						</details>
+						<details open><summary>布局</summary>
+							<div class="seg" role="group" aria-label="布局"><button id="lay-force" aria-pressed="true">关系图</button><button id="lay-time" aria-pressed="false">时间线</button></div>
+						</details>
+						<details open><summary>显示</summary>
+							<label class="check"><input id="shared" type="checkbox" checked>显示共同作者</label>
+							<select id="author-filter" aria-label="按共同作者筛选"></select>
+							<button class="chip clear-author" id="clear-author" hidden></button>
+						</details>
+						<form id="tuning">
+							<details open><summary>外观</summary>
+								<label class="switch">箭头<input type="checkbox" role="switch" id="arrows" checked></label>
+								${slider("opacity", "文本透明度", 0, 100, 1, 10)}
+								${slider("size", "节点大小", 0.5, 3, 0.05, 0.9)}
+								${slider("width", "连线粗细", 0.5, 3, 0.05, 1.1)}
+								<div class="playback"><span id="year" aria-live="polite"></span>
+									<button type="button" class="btn" id="animate" title="按发表年份逐步显示文献">播放动画</button>
+								</div>
+							</details>
+							<details open><summary>力度</summary>
+								<fieldset id="forces">
+									${slider("center", "图谱向心力", 0, 1, 0.01, 0.25)}
+									${slider("repulsion", "节点间的排斥力", 0, 20, 0.1, 10)}
+									${slider("attraction", "相连节点间的吸引力", 0, 1, 0.01, 0.35)}
+									${slider("distance", "连线长度", 50, 500, 5, 180)}
+								</fieldset>
+							</details>
+							<button type="button" class="btn" id="reset-style">恢复默认外观和力度</button>
+						</form>
+						<div class="actions"><button class="btn" id="fit">适应窗口</button><button class="btn" id="reload" title="刷新本地数据">刷新数据</button></div>
+					</div>
+					<section class="panel" id="panel" hidden></section>
+				</aside>`;
+			this.el = {
+				sidebar: document.getElementById("sidebar"), toggle: document.getElementById("sidebar-toggle"),
+				options: document.getElementById("options"), graphTab: document.getElementById("graph-tab"), paperTab: document.getElementById("paper-tab"),
+				scopes: document.getElementById("scopes"), sub: document.getElementById("sub"), legend: document.getElementById("legend"),
+				panel: document.getElementById("panel"), notice: document.getElementById("notice"),
+				search: document.getElementById("search")
+			};
+			this.svg = d3.select("#svg");
+			const defs = this.svg.append("defs");
+			this.arrows = defs.selectAll("marker").data([null, "earlier", "later"]).join("marker")
+				.attr("id", relation => relation ? "arrow-" + relation : "arrow")
+				.attr("data-relation", relation => relation)
+				.attr("viewBox", "0 -4 8 8").attr("refX", linkGeometry.refX).attr("refY", 0).attr("markerUnits", "userSpaceOnUse").attr("orient", "auto");
+			this.arrows.append("path").attr("d", "M0,-3.5L8,0L0,3.5Z").attr("fill", "var(--relation, var(--edge))");
+			this.root = this.svg.append("g");
+			this.gLanes = this.root.append("g").attr("class", "lanes");
+			this.gAxis = this.root.append("g").attr("class", "yearaxis");
+			this.gLinks = this.root.append("g");
+			this.gNodes = this.root.append("g");
+
+			this.zoom = d3.zoom().scaleExtent([0.2, 4]).on("zoom", e => {
+				this.root.attr("transform", e.transform);
+				if (this.scale !== e.transform.k) {
+					this.scale = e.transform.k;
+					this.drawEdges();
+				}
+			});
+			this.svg.call(this.zoom).on("dblclick.zoom", null);
+			this.svg.on("click", () => {
+				if (this.state.pinned) this.pin(null);
+			});
+			this.sim = d3.forceSimulation().alphaDecay(0.03);
+			this.linkForce = d3.forceLink().id(d => d.id);
+			this.bindControls();
+			this.bindTuning();
+			window.addEventListener("resize", () => {
+				this.measure();
+				if (this.graph) this.layout();
+			});
+		},
+
+		showPaper(show) {
+			const { options, panel, graphTab, paperTab } = this.el;
+			options.hidden = show;
+			panel.hidden = !show;
+			graphTab.setAttribute("aria-pressed", !show);
+			paperTab.setAttribute("aria-pressed", show);
+		},
+
+		setSidebar(open) {
+			const { sidebar, toggle } = this.el;
+			sidebar.hidden = !open;
+			toggle.setAttribute("aria-expanded", open);
+			toggle.title = open ? "收起侧栏" : "展开侧栏";
+			toggle.setAttribute("aria-label", toggle.title);
+			this.measure();
+			if (this.graph) this.fit(true);
+		},
+
+		bindControls() {
+			this.el.toggle.onclick = () => this.setSidebar(this.el.sidebar.hidden);
+			this.el.graphTab.onclick = () => this.showPaper(false);
+			this.el.paperTab.onclick = () => this.showPaper(true);
+			this.el.scopes.onchange = e => this.load(e.target.value);
+			const pressed = (id, on) => document.getElementById(id).setAttribute("aria-pressed", on ? "true" : "false");
+			document.getElementById("lay-force").onclick = () => { this.state.layout = "force"; pressed("lay-force", true); pressed("lay-time", false); this.rebuild(); };
+			document.getElementById("lay-time").onclick = () => { this.state.layout = "timeline"; pressed("lay-force", false); pressed("lay-time", true); this.rebuild(); };
+			document.getElementById("shared").onchange = () => this.rebuild();
+			document.getElementById("author-filter").onchange = e => this.filterAuthor(e.target.value);
+			document.getElementById("clear-author").onclick = () => this.filterAuthor(null);
+			document.addEventListener("keydown", e => {
+				if (e.key !== "Escape") return;
+				if (this.playback) this.stopPlayback();
+				else if (this.state.pinned) this.pin(null);
+				else if (this.state.authorID) this.filterAuthor(null);
+			});
+			document.getElementById("fit").onclick = () => this.fit();
+			document.getElementById("reload").onclick = () => this.load();
+			this.el.search.addEventListener("input", () => {
+				this.state.query = this.el.search.value;
+				if (this.state.pinned) this.pin(null);
+				else this.paint();
+			});
+			this.el.search.addEventListener("keydown", (e) => {
+				if (e.key === "Enter") {
+					const q = this.el.search.value.trim().toLowerCase();
+					if (!q) return;
+					const author = this.authors.find(n => n.label.toLowerCase().includes(q));
+					if (author) return this.filterAuthor(author.id);
+					const hit = this.drawNodes.find(n => !n.papers && this.matches(n, q));
+					if (hit) this.pin(hit);
+				}
+				if (e.key === "Escape") { this.el.search.value = ""; this.state.query = ""; this.paint(); }
+			});
+		},
+
+		bindTuning() {
+			const form = this.el.tuning = document.getElementById("tuning");
+			this.el.forces = document.getElementById("forces");
+			this.el.animate = document.getElementById("animate");
+			this.el.year = document.getElementById("year");
+			this.settings = {};
+			this.el.animate.disabled = true;
+			form.oninput = e => {
+				this.readTuning();
+				if (!this.graph) return;
+				if (this.el.forces.contains(e.target)) {
+					// Preview a few simulation steps per frame, settle once dragging stops.
+					if (!this.preview) this.preview = requestAnimationFrame(() => {
+						this.preview = null;
+						this.layout(true);
+					});
+					clearTimeout(this.settle);
+					this.settle = setTimeout(() => this.layout(), 140);
+				}
+				else if (e.target.id === "size") {
+					this.style();
+					if (this.state.layout === "timeline") this.layout();
+					else {
+						this.spaceLabels(this.drawNodes);
+						this.tick();
+						this.fit(true);
+					}
+				}
+				else {
+					this.appearance();
+					this.drawEdges();
+				}
+			};
+			const save = async () => {
+				try { await this.host.saveDisplay?.(this.settings); }
+				catch (e) { this.host.log("无法保存图谱设置 " + e); }
+			};
+			form.onchange = save;
+			document.getElementById("reset-style").onclick = () => {
+				form.reset();
+				this.readTuning();
+				save();
+				if (!this.graph) return;
+				this.stopPlayback();
+				for (const n of this.drawNodes) n.x = n.y = n.vx = n.vy = NaN;
+				this.style();
+				this.layout();
+			};
+			this.el.animate.onclick = () => this.playback ? this.stopPlayback() : this.playYears();
+		},
+
+		readTuning(saved) {
+			for (const input of this.el.tuning.querySelectorAll("input")) {
+				const key = input.id;
+				if (input.type === "checkbox") {
+					if (typeof saved?.[key] === "boolean") input.checked = saved[key];
+					this.settings[key] = input.checked;
+					continue;
+				}
+				if (Number.isFinite(saved?.[key])) input.valueAsNumber = saved[key];
+				const value = this.settings[key] = input.valueAsNumber;
+				const text = key === "opacity" ? value + "%" : key === "distance" ? value + " px" : value.toFixed(2);
+				input.previousElementSibling.value = text;
+				input.style.setProperty("--progress", (value - input.min) / (input.max - input.min) * 100 + "%");
+				input.setAttribute("aria-valuetext", text);
+			}
+		},
+
+		appearance() {
+			const { arrows, opacity, width } = this.settings;
+			this.svg.style("--text-opacity", 1 - opacity / 100).style("--line-width", width + "px");
+			this.linkSel.attr("marker-end", function (link) {
+				if (!arrows || !link.directed) return null;
+				const relation = this.dataset.relation;
+				return relation ? "url(#arrow-" + relation + ")" : "url(#arrow)";
+			});
+		},
+
+		playYears() {
+			const years = this.years;
+			if (!years || years.length < 2) return;
+			if (this.state.pinned) this.pin(null);
+			this.svg.classed("playing", true);
+			this.el.animate.textContent = "停止动画";
+			let index = 0;
+			const next = () => {
+				if (index === years.length) return this.stopPlayback();
+				const year = years[index++];
+				this.el.year.textContent = year === Infinity ? "年份未知" : year + " 年";
+				const visible = new Set(this.papers.filter(n => (n.year || Infinity) <= year));
+				for (const a of this.drawAuthors) {
+					if (a.papers.filter(n => visible.has(n)).length >= 2) visible.add(a);
+				}
+				this.nodeSel.classed("future", n => !visible.has(n));
+				this.linkSel.classed("future", l => !visible.has(l.source) || !visible.has(l.target));
+				this.playback = setTimeout(next, 900);
+			};
+			next();
+		},
+
+		stopPlayback() {
+			clearTimeout(this.playback);
+			this.playback = null;
+			this.svg.classed("playing", false);
+			this.el.animate.textContent = "播放动画";
+			this.el.year.textContent = "";
+			this.nodeSel?.classed("future", false);
+			this.linkSel?.classed("future", false);
+		},
+
+		showNotice(title, text) {
+			this.el.notice.hidden = false;
+			this.el.notice.innerHTML = `<h2>${esc(title)}</h2><div>${esc(text)}</div>`;
+		},
+
+		measure() {
+			const r = this.svg.node().getBoundingClientRect();
+			this.W = Math.max(1, r.width);
+			this.H = Math.max(1, r.height);
+		},
+
+		radius(n) {
+			return this.settings.size * (n.papers ? 4.5 : 7);
+		},
+
+		filterAuthor(id) {
+			this.state.authorID = id || null;
+			this.state.query = this.el.search.value = "";
+			this.state.pinned = null;
+			this.rebuild();
+		},
+
+		matches(n, query) {
+			if (!query || n.label.toLowerCase().includes(query)) return true;
+			if (n.papers) return false;
+			return [n.title, n.venue, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
+				.some(value => String(value || "").toLowerCase().includes(query));
+		},
+
+		setGraph(graph) {
+			const pinnedID = this.state.pinned ? this.state.pinned.id : null;
+			const oldPos = new Map(this.nodes.map(n => [n.id, { x: n.x, y: n.y }]));
+			if (!this.graph) {
+				let saved;
+				try { saved = JSON.parse(graph.display || "{}"); }
+				catch { this.host.log("无法读取图谱设置，已使用默认值"); }
+				this.readTuning(saved);
+			}
+			this.graph = graph;
+			this.nodes = graph.nodes.map(n => ({ ...n, label: paperLabel(n), ...oldPos.get(n.id) }));
+			this.byID = new Map(this.nodes.map(n => [n.id, n]));
+			this.links = viewLinks(graph.edges, this.byID);
+			this.state.pinned = pinnedID ? this.byID.get(pinnedID) || null : null;
+			this.state.active = this.state.pinned;
+			this.state.hidden = new Set([...this.state.hidden].filter(g => graph.groups.some(x => x.name === g)));
+			this.el.notice.hidden = true;
+			this.renderLegend();
+			this.measure();
+			this.rebuild();
+			if (!this.nodes.length) this.showNotice("当前分类没有文献", "请在侧栏切换分类，或在 Zotero 中检查已保存搜索的条件。");
+		},
+
+		renderHeader() {
+			const g = this.graph;
+			const scopes = this.el.scopes;
+			scopes.replaceChildren(...(g.choices || [{ name: g.name }]).map(option => new Option(option.name, option.key)));
+			if (g.current) scopes.value = g.current;
+			scopes.title = g.name;
+			this.el.sub.textContent = [this.papers.length + " 篇文献",
+				...(this.drawAuthors.length ? [this.drawAuthors.length + " 位共同作者"] : [])].join("\u2003");
+		},
+
+		renderLegend() {
+			const legend = d3.select(this.el.legend).html("");
+			const multiple = new Set(this.nodes.map(n => n.group)).size > 1;
+			this.el.legend.hidden = !multiple;
+			for (const c of multiple ? this.graph.groups : []) {
+				const n = this.nodes.filter(x => x.group === c.name).length;
+				if (!n) continue;
+				legend.append("button").attr("class", "chip").attr("aria-pressed", this.state.hidden.has(c.name) ? "false" : "true").style("--c", c.color).attr("title", c.name)
+					.html(`<span class="dot"></span>${esc(shortTitle(c.name, 28))} <span class="n">${n}</span>`)
+					.on("click", (event) => {
+						const el = event.currentTarget;
+						const on = el.getAttribute("aria-pressed") === "true";
+						el.setAttribute("aria-pressed", on ? "false" : "true");
+						if (on) this.state.hidden.add(c.name); else this.state.hidden.delete(c.name);
+						this.rebuild();
+					});
+			}
+		},
+
+		// ---------------------------------------------------------------- layout
+		rebuild() {
+			this.stopPlayback();
+			const timeline = this.state.layout === "timeline";
+			this.el.forces.disabled = timeline;
+			const papers = this.nodes.filter(n => !this.state.hidden.has(n.group));
+			const enabled = document.getElementById("shared").checked;
+			this.authors = sharedAuthors(papers).sort((a, b) => b.papers.length - a.papers.length || a.label.localeCompare(b.label));
+			const chosen = this.authors.find(a => a.id === this.state.authorID);
+			this.state.authorID = chosen?.id || null;
+			const filter = document.getElementById("author-filter");
+			filter.disabled = !this.authors.length;
+			filter.replaceChildren(new Option(this.authors.length ? "全部共同作者" : "当前范围暂无共同作者", ""));
+			for (const author of this.authors) filter.add(new Option(author.label + " · " + author.papers.length + " 篇", author.id));
+			filter.value = this.state.authorID || "";
+			const clear = document.getElementById("clear-author");
+			clear.hidden = !chosen;
+			if (chosen) clear.textContent = chosen.label + "\u2003×";
+			this.papers = chosen ? chosen.papers : papers;
+			this.years = [...new Set(this.papers.map(n => n.year || Infinity))].sort((a, b) => a - b);
+			this.el.animate.disabled = this.years.length < 2;
+			this.drawAuthors = enabled ? (chosen ? [chosen] : this.authors) : [];
+			const visible = new Set(this.papers);
+			this.paperLinks = this.links.filter(l => visible.has(l.source) && visible.has(l.target));
+			const authorship = this.drawAuthors.flatMap(source => source.papers.map(target => ({ source, target, directed: false })));
+			const vn = this.drawNodes = [...this.papers, ...this.drawAuthors];
+			const vl = this.drawLinks = [...this.paperLinks, ...authorship];
+			if (!visible.has(this.state.pinned)) this.state.pinned = null;
+			this.state.active = this.state.pinned;
+			this.renderHeader();
+			this.renderPanel(this.state.pinned);
+			this.measure();
+			this.linkSel = this.gLinks.selectAll("path.link").data(vl, l => l.source.id + "|" + l.target.id);
+			this.linkSel.exit().remove();
+			this.linkSel = this.linkSel.enter().append("path").attr("class", "link").merge(this.linkSel)
+				.classed("shared", l => !!l.source.papers);
+
+			this.nodeSel = this.gNodes.selectAll("g.node").data(vn, n => n.id);
+			this.nodeSel.exit().remove();
+			const ne = this.nodeSel.enter().append("g").attr("class", "node");
+			ne.append("title");
+			ne.append("circle").attr("class", "halo");
+			ne.append("circle").attr("class", "body");
+			ne.append("circle").attr("class", "hit");
+			ne.append("text").attr("class", "t");
+
+			ne.call(d3.drag()
+				.on("start", (e, d) => { if (this.state.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
+				.on("drag", (e, d) => { if (this.state.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
+				.on("end", e => { if (this.state.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
+			ne.on("mouseenter", (e, d) => { if (!this.state.pinned) { this.state.active = d; this.paint(); } })
+				.on("mouseleave", () => { if (!this.state.pinned) { this.state.active = null; this.paint(); } })
+				.on("click", (e, d) => {
+					e.stopPropagation();
+					if (d.papers) this.filterAuthor(this.state.authorID === d.id ? null : d.id);
+					else this.pin(this.state.pinned === d ? null : d);
+				});
+			this.nodeSel = ne.merge(this.nodeSel);
+			this.nodeSel.select("title").text(n => n.papers ? n.label + " · " + n.papers.length + " 篇文献" : readingTitle(n));
+			this.svg.classed("timeline", timeline)
+				.classed("dense", this.paperLinks.length > 3 * this.papers.length);
+			this.style();
+			this.layout();
+			this.sim.on("tick", () => this.tick()).on("end", () => {
+				this.spaceLabels(this.drawNodes);
+				this.tick();
+			});
+		},
+
+		pin(node) {
+			if (this.playback) this.stopPlayback();
+			this.state.pinned = node;
+			this.state.active = node;
+			this.paint();
+			this.renderPanel(node);
+			if (node) {
+				this.showPaper(true);
+				if (this.el.sidebar.hidden) this.setSidebar(true);
+			}
+		},
+
+		layout(preview = false) {
+			if (!preview) {
+				cancelAnimationFrame(this.preview);
+				this.preview = null;
+				clearTimeout(this.settle);
+			}
+			const vn = this.drawNodes, vl = this.drawLinks;
+			if (!vn.length) {
+				this.sim.stop();
+				this.gLanes.selectAll("*").remove();
+				this.gAxis.selectAll("*").remove();
+				return;
+			}
+			if (this.state.layout === "timeline") { this.layoutTimeline(this.papers); return; }
+			this.gLanes.selectAll("*").remove();
+			this.gAxis.selectAll("*").remove();
+			const { distance, attraction, repulsion, center } = this.settings;
+			const aspect = Math.min(2, Math.max(0.6, this.W / this.H));
+			// Dense hubs otherwise pull their entire neighbourhood into the same small area.
+			const degree = new Map(vn.map(n => [n, 0]));
+			for (const { source, target } of vl) {
+				degree.set(source, degree.get(source) + 1);
+				degree.set(target, degree.get(target) + 1);
+			}
+			const strength = ({ source, target }) => {
+				if (source.papers) return attraction * 0.9;
+				return attraction * 0.8 / Math.sqrt(Math.min(degree.get(source), degree.get(target)));
+			};
+			this.linkForce.links([]);
+			vn.forEach((n) => { n.fx = null; n.fy = null; });
+			this.sim.nodes(vn)
+				.force("link", this.linkForce.links(vl).distance(l => distance * (l.source.papers ? 0.6 : 1))
+					.strength(strength))
+				.force("charge", d3.forceManyBody().strength(n => -repulsion * (n.papers ? 32 : 88)).distanceMax(650))
+				.force("collide", d3.forceCollide().radius(n => n.papers ? 32 : 48).strength(0.9).iterations(2))
+				.force("x", d3.forceX(this.W / 2).strength(0.24 * center / aspect))
+				.force("y", d3.forceY(this.H / 2).strength(0.24 * center * aspect))
+				.force("center", d3.forceCenter(this.W / 2, this.H / 2));
+			this.sim.alpha(preview ? 0.45 : 1).stop();
+			this.sim.tick(preview ? 8 : 180);
+			this.spaceLabels(vn);
+			this.tick();
+			this.fit(true);
+		},
+
+		// Settle the actual text rectangles after D3 has positioned the paper circles.
+		spaceLabels(nodes) {
+			// Resolve overlaps along the cheaper axis, moving both nodes so dense groups
+			// can expand sideways without pushing every subsequent row down.
+			for (let pass = 0; pass < 16; pass++) {
+				let moved = false;
+				for (let i = 0; i < nodes.length; i++) {
+					const a = nodes[i];
+					for (let j = i + 1; j < nodes.length; j++) {
+						const b = nodes[j];
+						const dx = a.x - b.x, dy = a.y - b.y;
+						const x = (a.labelWidth + b.labelWidth) / 2 + 14 - Math.abs(dx);
+						const y = (dy < 0 ? a : b).boxHeight + 6 - Math.abs(dy);
+						if (x <= 0 || y <= 0) continue;
+						const axis = x < y * this.W / this.H ? "x" : "y";
+						const shift = (axis === "x" ? x : y) * (a[axis] < b[axis] ? -0.51 : 0.51);
+						a[axis] += shift;
+						b[axis] -= shift;
+						moved = true;
+					}
+				}
+				if (!moved) return;
+			}
+			// Finish any dense clusters in order, without moving already placed labels.
+			const ordered = [...nodes].sort((a, b) => a.y - b.y);
+			for (let i = 0; i < ordered.length; i++) {
+				const a = ordered[i];
+				for (let j = 0; j < i; j++) {
+					const b = ordered[j];
+					if (Math.abs(a.x - b.x) < (a.labelWidth + b.labelWidth) / 2 + 5) {
+						a.y = Math.max(a.y, b.y + b.boxHeight);
+					}
+				}
+			}
+		},
+
+		// Timeline: a deterministic swimlane chart. One column per year that has an item, one lane
+		// per group; inside a lane the items are packed into rows so that no two labels overlap.
+		layoutTimeline(vn) {
+			this.sim.stop();
+			const groups = this.graph.groups.filter(c => !this.state.hidden.has(c.name) && vn.some(n => n.group === c.name));
+			const yrs = [...new Set(vn.map(n => n.year))].sort((a, b) => (a || Infinity) - (b || Infinity));
+			const left = 150, colW = Math.max(100, (this.W - left - 90) / Math.max(1, yrs.length));
+			const x = y => left + colW * yrs.indexOf(y);
+			const labelW = n => n.labelWidth;
+			const lanePos = [];
+			let top = 46;
+			for (const c of groups) {
+				const ps = vn.filter(n => n.group === c.name).sort((a, b) => (x(a.year) - x(b.year)) || a.first_author.localeCompare(b.first_author));
+				const rowEnd = [];
+				ps.forEach((n) => {
+					const r = this.radius(n), x0 = x(n.year) - r - 2, x1 = x0 + 2 * r + 18 + labelW(n) + 10;
+					let row = rowEnd.findIndex(e => e <= x0);
+					if (row < 0) { row = rowEnd.length; rowEnd.push(-Infinity); }
+					rowEnd[row] = x1;
+					n._row = row;
+				});
+				const rh = Math.max(32, 14 * this.settings.size + 12);
+				const h = Math.max(48, rowEnd.length * rh + 18);
+				ps.forEach((n) => { n.x = x(n.year); n.y = top + 9 + rh * n._row + rh / 2; n.fx = null; n.fy = null; n.vx = 0; n.vy = 0; });
+				lanePos.push({ c, top, h });
+				top += h;
+			}
+			const totalW = left + colW * Math.max(0, yrs.length - 1) + (d3.max(this.drawNodes, labelW) || 0) + 60;
+			if (this.drawAuthors.length) {
+				const rowHeight = Math.max(30, 9 * this.settings.size + 10);
+				let cursor = left, row = 0;
+				for (const author of this.drawAuthors) {
+					if (cursor + author.labelWidth + 24 > totalW) { cursor = left; row++; }
+					author.x = cursor;
+					author.y = top + 26 + row * rowHeight;
+					cursor += author.labelWidth + 46;
+				}
+				const h = 53 + rowHeight * row;
+				lanePos.push({ c: { name: "共同作者", color: "var(--accent)" }, top, h });
+				top += h;
+			}
+			const totalH = top + 26;
+			this.timelineBox = { x0: 0, y0: 0, x1: totalW, y1: totalH };
+			const lg = this.gLanes.selectAll("g.lane").data(lanePos, d => d.c.name);
+			lg.exit().remove();
+			const le = lg.enter().append("g").attr("class", "lane");
+			le.append("rect");
+			le.append("text");
+			this.gLanes.selectAll("g.lane").each(function (d, i) {
+				const g = d3.select(this);
+				g.select("rect").attr("x", 0).attr("y", d.top + 2).attr("width", totalW).attr("height", d.h - 4).attr("rx", 6).attr("fill-opacity", i % 2 ? 0.55 : 0.95);
+				g.select("text").attr("x", 12).attr("y", d.top + 18).attr("fill", d.c.color).attr("font-weight", 600).text(shortTitle(d.c.name, 26));
+			});
+			this.gAxis.selectAll("*").remove();
+			const ax = this.gAxis.selectAll("g").data(yrs).enter().append("g").attr("transform", y => `translate(${x(y)},0)`);
+			ax.append("line").attr("y1", 40).attr("y2", totalH - 8);
+			ax.append("text").attr("y", 30).attr("text-anchor", "middle").text(y => y || "未知年份");
+			this.tick();
+			this.fit(true);
+		},
+
+		fit(immediate) {
+			const vn = this.drawNodes;
+			if (!vn.length) return;
+			let x0, x1, y0, y1;
+			if (this.state.layout === "timeline" && this.timelineBox) ({ x0, x1, y0, y1 } = this.timelineBox);
+			else {
+				const box = this.gNodes.node().getBBox();
+				x0 = box.x - 12; x1 = box.x + box.width + 12;
+				y0 = box.y - 12; y1 = box.y + box.height + 12;
+			}
+			const k = Math.min(1.35, 0.96 * Math.min(this.W / (x1 - x0), this.H / (y1 - y0)));
+			const t = d3.zoomIdentity.translate(this.W / 2 - k * (x0 + x1) / 2, this.H / 2 - k * (y0 + y1) / 2).scale(k);
+			if (immediate) this.svg.call(this.zoom.transform, t);
+			else this.svg.transition().duration(500).call(this.zoom.transform, t);
+		},
+
+		style() {
+			const self = this, graph = this.graph, tl = this.state.layout === "timeline";
+			this.nodeSel.classed("author", n => !!n.papers).classed("paper", n => !n.papers)
+				.each(function (n) {
+					const r = self.radius(n), g = d3.select(this);
+					const status = visibleReading(n);
+					const fill = status?.display === "fill" ? status.color : groupColor(graph, n.group);
+					g.select("circle.body").attr("r", r).attr("fill", n.papers ? "var(--author)" : fill)
+						.style("stroke", status?.display === "ring" ? status.color : null)
+						.style("stroke-width", status?.display === "ring" ? 2 : null);
+					g.select("circle.hit").attr("r", r + 8);
+					g.select("circle.halo").attr("r", r + linkGeometry.haloOffset).attr("stroke-width", linkGeometry.haloStroke);
+					// Leave room below the ring for arrows coming up from lower papers.
+					const gap = n.papers ? 4 : tl ? 11 : 24;
+					const lx = tl ? r + gap : 0, anchor = tl ? "start" : "middle";
+					const t = g.select("text.t").attr("text-anchor", anchor).attr("x", lx).attr("y", tl ? 4 : r + gap + 10).text(withIcon(n, n.label));
+					n.labelWidth = Math.max(2 * r, Math.ceil(t.node().getBBox().width));
+					n.boxHeight = Math.ceil(this.getBBox().height);
+				});
+			this.paint();
+		},
+
+		paint() {
+			const a = this.state.active || this.state.pinned;
+			const q = this.state.query.trim().toLowerCase();
+			const match = n => this.matches(n, q);
+			const nb = new Map([[a, null]]);
+			if (a) for (const link of this.drawLinks) {
+				if (link.source !== a && link.target !== a) continue;
+				const other = link.source === a ? link.target : link.source;
+				nb.set(other, relationTo(link, this.state.pinned));
+			}
+			this.nodeSel.classed("active", n => n === a).classed("pinned", n => n === this.state.pinned)
+				.attr("data-relation", n => nb.get(n))
+				.classed("reveal", n => a ? nb.has(n) : !!q && match(n))
+				.classed("dim", n => (a ? !nb.has(n) : !match(n)));
+			const dim = l => a ? l.source !== a && l.target !== a : q && !(match(l.source) && match(l.target));
+			this.linkSel.classed("highlight", l => l.target === a || l.source === a)
+				.attr("data-relation", l => relationTo(l, this.state.pinned))
+				.classed("dim", dim);
+			this.appearance();
+			this.drawEdges();
+		},
+
+		drawEdges() {
+			if (!this.linkSel) return;
+			const { arrows, width } = this.settings;
+			const size = linkGeometry.arrowSize(this.scale || 1, width);
+			this.arrows.attr("markerWidth", size).attr("markerHeight", size);
+			const active = this.state.active || this.state.pinned;
+			const fan = arrows && active && !active.papers
+				? linkGeometry.incoming(this.paperLinks, active, this.radius(active), size) : null;
+			this.linkSel.attr("d", l => linkGeometry.path(l, this.radius(l.source), this.radius(l.target),
+				active, arrows ? size : 0, fan?.get(l)));
+		},
+
+		tick() {
+			this.drawEdges();
+			this.nodeSel.attr("transform", n => `translate(${n.x},${n.y})`);
+		},
+
+		// ---------------------------------------------------------------- side panel
+		renderPanel(n) {
+			const panel = this.el.panel, graph = this.graph;
+			this.el.paperTab.disabled = !n;
+			if (!n) {
+				this.showPaper(false);
+				panel.replaceChildren();
+				return;
+			}
+			const related = neighbors(this.paperLinks, n);
+			const section = (key, title) => {
+				const rows = related.filter(item => item.relation === key);
+				if (!rows.length && key === "unknown") return "";
+				const list = rows.length ? `<ul class="rel">${rows.map(({ other }) =>
+					`<li><span class="dot"></span><button data-id="${esc(other.id)}" title="${esc(other.title)}">${esc(other.label)}</button></li>`
+				).join("")}</ul>` : '<p class="rel-empty">暂无</p>';
+				return `<section data-relation="${key}"><h3>${title}</h3>${list}</section>`;
+			};
+			const authors = this.authors.filter(author => author.papers.includes(n));
+			panel.innerHTML = `
+				<button class="btn dismiss" aria-label="关闭详情">×</button><div><span class="badge" style="--c:${groupColor(graph, n.group)}"><span class="dot"></span>${esc(shortTitle(n.group, 40))}</span></div>
+				${visibleReading(n) ? `<div class="badge" style="--c:${esc(n.reading.color)}"><span class="dot"></span>阅读状态\u2003${esc(withIcon(n, n.reading.name))}</div>` : ""}
+				<label class="short-label">文献短标签<input readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
+				<h2 class="title">${esc(n.title)}</h2>
+				<div class="authors">${esc(n.authors.join("; "))}</div>
+				<div class="venue">${esc([n.venue, n.year].filter(Boolean).join(" · "))}</div>
+				<div class="links">
+					<button class="btn" id="open-pdf" aria-live="polite">打开 PDF</button>
+					<button class="btn" id="select">在 Zotero 中定位</button>
+				</div>
+				${section("earlier", "参考文献")}
+				${section("later", "引用本文的文献")}
+				${section("unknown", "方向未定")}
+				${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
+					`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
+				${n.abstract ? `<details><summary>摘要</summary><div class="abstract">${esc(n.abstract)}</div></details>` : ""}
+				${n.notes.length ? `<details><summary>笔记（${n.notes.length}）</summary>${n.notes.map(t => `<div class="note">${esc(t)}</div>`).join("")}</details>` : ""}`;
+			panel.querySelector(".short-label input").onclick = e => e.target.select();
+			panel.querySelector(".dismiss").onclick = () => this.pin(null);
+			panel.querySelectorAll(".rel button").forEach(b => b.addEventListener("click", () => this.pin(this.byID.get(b.dataset.id))));
+			const pdf = panel.querySelector("#open-pdf");
+			pdf.onclick = async () => {
+				pdf.disabled = true;
+				try {
+					pdf.textContent = await this.host.openPDF(n.id) ? "打开 PDF" : "暂无 PDF";
+				}
+				catch (error) {
+					pdf.textContent = "重试打开 PDF";
+					this.host.log(String(error));
+				}
+				finally {
+					pdf.disabled = false;
+				}
+			};
+			panel.querySelector("#select").onclick = () => this.host.selectItem(n.id);
+			panel.querySelectorAll("[data-author]").forEach(b => b.onclick = () => this.filterAuthor(b.dataset.author));
+			panel.scrollTop = 0;
+		}
+	};
+
+	// ================================================================== ego view (item pane)
+	const Ego = {
+		host: null,
+		graph: null,
+
+		async start(host) {
+			this.host = host;
+			const app = document.getElementById("app");
+			app.hidden = false;
+			document.getElementById("boot").hidden = true;
+			app.className = "ego";
+			try {
+				this.graph = JSON.parse(await host.getGraph());
+				this.render();
+			}
+			catch (e) {
+				host.log(`ego load failed: ${e}`);
+				app.innerHTML = `<div class="empty">无法加载关联文献，请重新选择文献。</div>`;
+			}
+		},
+
+		async refresh() {
+			if (!this.host) return;
+			this.graph = JSON.parse(await this.host.getGraph());
+			this.render();
+		},
+
+		render() {
+			const g = this.graph, app = document.getElementById("app");
+			const focus = g.nodes.find(n => n.id === g.focus);
+			const byID = new Map(g.nodes.map(n => [n.id, n]));
+			const links = viewLinks(g.edges, byID);
+			const related = neighbors(links, focus);
+			app.innerHTML = `<div class="head">
+				<span>直接关联文献</span>
+				<span class="spacer"></span><button class="btn" id="open">完整图谱</button>
+			</div>
+				${focus ? `<button class="entry focus" data-id="${esc(focus.id)}" title="${esc(readingTitle(focus))}">本文\u2003${esc(withIcon(focus, paperLabel(focus)))}</button>` : ""}
+				${related.map(({ other: node }) =>
+					`<button class="entry" data-id="${esc(node.id)}" title="${esc(readingTitle(node))}"><span style="--c:${groupColor(g, node.group)}">${esc(withIcon(node, paperLabel(node)))}</span></button>`
+				).join("") || "<div class='empty'>暂无直接关联文献</div>"}
+				<div class="foot">仅显示库内文献，点击可在 Zotero 中定位。</div>`;
+			app.querySelector("#open").onclick = () => this.host.openFull();
+			app.querySelectorAll(".entry").forEach(button => {
+				button.onclick = () => this.host.selectItem(byID.get(button.dataset.id).id);
+			});
+			this.host.setHeight(app.scrollHeight + 4);
+		}
+	};
+
+	// ================================================================== entry point
+	const mode = location.hash.includes("ego") ? "ego" : "full";
+	const page = mode === "ego" ? Ego : Full;
+	window.CitationGraphPage = {
+		mode,
+		start: host => page.start(host),
+		refresh: () => page.refresh()
+	};
+
+	// Inside Zotero the page runs as content in a <browser> of the privileged main window, so the
+	// plugin cannot hand it objects directly: every host method is a postMessage round trip on the
+	// page's own window — the plugin listens there — ({cg:"call", id, method, args} up,
+	// {cgReply:id, ok, result|error} down) and the plugin tells the page when to (re)start with
+	// {cg:"start"} / {cg:"refresh"}.
+	const pending = new Map();
+	let seq = 0;
+	const call = (method, ...args) => new Promise((resolve, reject) => {
+		const id = ++seq;
+		pending.set(id, { resolve, reject });
+		window.postMessage({ cg: "call", id, method, args }, "*");
+	});
+	const remoteHost = {
+		mode,
+		getGraph: key => call("getGraph", key),
+		saveDisplay: settings => call("saveDisplay", settings),
+		selectItem: id => call("selectItem", id),
+		openPDF: id => call("openPDF", id),
+		openFull: () => call("openFull"),
+		setHeight: px => call("setHeight", px),
+		log: msg => call("log", msg)
+	};
+	window.addEventListener("message", (e) => {
+		const m = e.data;
+		if (!m || typeof m !== "object") return;
+		if (m.cgReply !== undefined) {
+			const p = pending.get(m.cgReply);
+			if (!p) return;
+			pending.delete(m.cgReply);
+			if (m.ok) p.resolve(m.result);
+			else p.reject(new Error(m.error || "插件请求失败"));
+		}
+		else if (m.cg === "start") page.start(remoteHost);
+		else if (m.cg === "refresh") page.refresh();
+	});
+
+	if (window.CitationGraphHost) page.start(window.CitationGraphHost);       // development harness
+	else window.postMessage({ cg: "ready", mode }, "*");
+})();
