@@ -36,10 +36,15 @@ function compactText(text, max) {
 	return (words.length >= max * 0.4 && !/^\s/.test(text.slice(clipped.length)) ? words : clipped.trim()) + "…";
 }
 
+function paperPrefix(title) {
+	return title?.match(/^\s*(\d{2}-\d+)(?:\([^)]*\))?\s*[-–—]\s*/);
+}
+
 function paperLabel(n) {
 	const name = (n.shortTitle || "").trim();
 	const author = n.first_author ? n.first_author + (n.authors?.length > 1 ? "等" : "") : "";
 	const publication = [compactVenue(n), n.year].filter(Boolean).join("'");
-	const details = [name, publication].filter(Boolean).join(", ");
+	const number = paperPrefix(n.title)?.[1];
+	const details = [[name, publication].filter(Boolean).join(", "), number].filter(Boolean).join(",");
 	return author && details ? author + "(" + details + ")" : author || details || "未命名";
 }
