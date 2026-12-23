@@ -27,3 +27,14 @@ test("item pane follows the current saved search, collection or library", async 
 	win.ZoteroPane.getSelectedCollection = () => null;
 	assert.deepEqual(await plugin.openGraphForItem(item), { type: "library", libraryID: 1 });
 });
+
+test("item navigation selects the existing tab for the same scope and window", async () => {
+	const { win, plugin, item } = fixture();
+	const selected = [];
+	win.Zotero_Tabs = { select: id => selected.push(id) };
+	plugin.openGraph = () => assert.fail("unexpected duplicate tab");
+	plugin._tabs.set("library", { win, host: { scope: { type: "library", libraryID: 1 } } });
+	plugin._tabs.set("search", { win, host: { scope: { type: "search", id: 8 } } });
+	await plugin.openGraphForItem(item);
+	assert.deepEqual(selected, ["search"]);
+});

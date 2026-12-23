@@ -493,7 +493,10 @@ var CitationGraph = {
 
 	// ------------------------------------------------------------------ the graph tab
 	async openGraphForSelection(win = Zotero.getMainWindow()) {
-		const scope = this.scopeForSelection(win.ZoteroPane);
+		return this.selectGraph(this.scopeForSelection(win.ZoteroPane), win);
+	},
+
+	async selectGraph(scope, win) {
 		for (const [id, tab] of this._tabs) {
 			const current = tab.host.scope;
 			if (tab.win === win && current.type === scope.type
@@ -509,7 +512,7 @@ var CitationGraph = {
 		const pane = win.ZoteroPane;
 		const scope = pane.getSelectedLibraryID() === item.libraryID
 			? this.scopeForSelection(pane) : { type: "library", libraryID: item.libraryID };
-		return this.openGraph(scope, win);
+		return this.selectGraph(scope, win);
 	},
 
 	async openGraph(scope, win = Zotero.getMainWindow()) {
