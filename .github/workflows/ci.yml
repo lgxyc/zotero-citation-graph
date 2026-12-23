@@ -32,6 +32,8 @@ jobs:
           python-version: '3.10'
       - run: npm ci --ignore-scripts
       - run: npm run verify
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:browser
       - name: Check release files
         working-directory: build
         run: |
