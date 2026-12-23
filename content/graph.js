@@ -26,6 +26,10 @@
 	const abstractText = n => n.abstract?.trim() || (n.noteSummary ? "笔记摘要 · " + n.noteSummary : "");
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
+	const paperTags = n => {
+		const tags = [...new Set(n.tags || [])].filter(Boolean);
+		return tags.length ? `<ul class="paper-tags" aria-label="标签">${tags.map(tag => `<li>${esc(tag)}</li>`).join("")}</ul>` : "";
+	};
 	const readingMarks = n => {
 		const marks = visibleReadings(n).map(r => `<span><i style="background:${esc(r.color)}"></i>${esc([r.icon, r.name].filter(Boolean).join(" "))}</span>`);
 		return marks.length ? `<div class="reading-marks" aria-label="阅读状态">${marks.join("")}</div>` : "";
@@ -867,6 +871,7 @@
 				<div class="preview-body">
 					<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
 					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
+					${paperTags(n)}
 					${abstract ? `<div id="preview-abstract" class="clamped">${esc(abstract)}</div>
 						<button aria-controls="preview-abstract" aria-expanded="false" hidden>展开摘要</button>` : ""}
 				</div>
@@ -929,6 +934,7 @@
 				<h2 class="title">${esc(n.title)}</h2>
 				<div class="authors">${esc(n.authors.join("; "))}</div>
 				<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
+				${paperTags(n)}
 				${abstractText(n) ? `<div class="abstract">${esc(abstractText(n))}</div>` : ""}
 				<div class="links">
 					<button class="btn" id="open-pdf" data-open-pdf aria-live="polite">打开 PDF</button>

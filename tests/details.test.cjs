@@ -31,3 +31,11 @@ test("preview and details distinguish notes from the original abstract", () => {
 		assert.doesNotMatch(html, /Fallback/);
 	}
 });
+
+test("both views show all distinct tags as text", () => {
+	for (const html of details({ tags: ["A&B", "<tag>", "A&B"] })) {
+		assert.equal(html.split("A&amp;B").length, 2);
+		assert.match(html, /&lt;tag&gt;/);
+	}
+	for (const html of details()) assert.doesNotMatch(html, /paper-tags/);
+});
