@@ -60,3 +60,9 @@ test("date bounds reject unknown years and venue metadata falls back to the conf
 	assert.deepEqual([...paperCounts(docs, "outlet")], [["TIFS", 1], ["CCS", 1], ["TKDE", 1], ["未知", 1]]);
 	assert.deepEqual(docs.filter(compile({ max: "2025" })), docs.slice(0, 2));
 });
+
+test("keyword filters include the displayed note or PDF fallback", () => {
+	const matches = compile({ keyword: "example" });
+	assert.ok(matches({ title: "Demo", pdfAbstract: "Example" }));
+	assert.ok(matches({ title: "Demo", noteSummary: "Example" }));
+});

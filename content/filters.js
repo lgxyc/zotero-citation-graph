@@ -31,7 +31,7 @@ globalThis.PaperFilters = (() => {
 		return (n, except) => {
 			if (except !== "year" && (min || max) && (!n.year || (min && n.year < +min) || (max && n.year > +max))) return false;
 			if (terms.length) {
-				const text = [n.title, n.abstract].join(" ").toLowerCase();
+				const text = [n.title, n.abstract, n.noteSummary, n.pdfAbstract].join(" ").toLowerCase();
 				if (!terms.every(term => text.includes(term))) return false;
 			}
 			return active.every(({ key, choices, requiresMatch }) => {
