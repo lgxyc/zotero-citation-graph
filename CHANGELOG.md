@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Switch between network and timeline views above the canvas without losing the selected paper.
+- Filter by year, title, abstract, reading state, venue, author, tag and item type. Preview a paper while keeping its neighbors highlighted.
+- Display multiple matching reading states in a segmented ring. Existing single-state configurations keep their priority order.
+- Keep layout, coauthor visibility and appearance preferences across sessions.
+
 ## 0.1.17
 
 - Build graphs from local Zotero related items. Arrows follow publication years, with ties and missing years left undirected.

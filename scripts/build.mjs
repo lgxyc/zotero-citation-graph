@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const manifest = JSON.parse(readFileSync("manifest.json"));
 const { version, applications: { zotero } } = manifest;
-const repo = process.env.GITHUB_REPOSITORY;
+const repo = process.env.GITHUB_REPOSITORY || "lgxyc/zotero-citation-graph";
 const tag = "v" + version;
 if (!/^\d+\.\d+\.\d+$/.test(version) || version !== JSON.parse(readFileSync("package.json")).version) {
 	throw Error("Expected matching x.y.z versions in manifest.json and package.json");
@@ -33,18 +33,16 @@ function archive(name, entries) {
 }
 
 try {
-	if (repo) {
-		if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some(s => /^\.+$/.test(s))) throw Error("Invalid GITHUB_REPOSITORY");
-		const url = "https://github.com/" + repo;
-		manifest.homepage_url = url;
-		zotero.update_url = url + "/releases/latest/download/updates.json";
-		const update = {
-			version, update_link: url + "/releases/download/" + tag + "/" + xpi,
-			applications: { zotero: { strict_min_version: zotero.strict_min_version, strict_max_version: zotero.strict_max_version } }
-		};
-		writeFileSync(join(stage, "updates.json"), JSON.stringify({ addons: { [zotero.id]: { updates: [update] } } }, null, 2) + "\n");
-		files.push("updates.json");
-	}
+	if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some(s => /^\.+$/.test(s))) throw Error("Invalid GITHUB_REPOSITORY");
+	const url = "https://github.com/" + repo;
+	manifest.homepage_url = url;
+	zotero.update_url = url + "/releases/latest/download/updates.json";
+	const update = {
+		version, update_link: url + "/releases/download/" + tag + "/" + xpi,
+		applications: { zotero: { strict_min_version: zotero.strict_min_version, strict_max_version: zotero.strict_max_version } }
+	};
+	writeFileSync(join(stage, "updates.json"), JSON.stringify({ addons: { [zotero.id]: { updates: [update] } } }, null, 2) + "\n");
+	files.push("updates.json");
 	writeFileSync(join(stage, "manifest.json"), JSON.stringify(manifest, null, 2));
 	const plugin = ["bootstrap.js", "prefs.js", "locale", "content", "src", "LICENSE", "THIRD_PARTY_NOTICES.md"];
 	for (const path of plugin) cpSync(path, join(stage, path), { recursive: true });

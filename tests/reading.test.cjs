@@ -37,8 +37,34 @@ test("custom all/any rules use direct collections, fields and saved page zero", 
 	state.match = "any";
 	assert.equal(result(), "复查");
 });
-test("import rejects bad colors, duplicate IDs, missing defaults and unknown operators", () => {
+test("multiple states match titles or tags in priority order and fall back only when none match", () => {
+	const config = rules.defaults();
+	config.multiple = true;
+	const [first, second] = config.states;
+	first.match = "any";
+	first.conditions.push({ source: "field", field: "title", operator: "contains", value: "★" });
+	second.soloFilter = true;
+	const paper = { getField: () => "★ Paper", getTags: () => [{ tag: second.name }] };
+	const result = rules.resolve(rules.validate(config), paper);
+	assert.equal(result.name, first.name);
+	assert.deepEqual(Array.from(result.matches, s => [s.name, s.soloFilter]), [[first.name, false], [second.name, true]]);
+	paper.getField = () => "";
+	assert.equal(rules.resolve(config, paper).matches[0].soloFilter, true);
+	paper.getTags = () => [];
+	assert.deepEqual(Array.from(rules.resolve(config, paper).matches, s => s.name), ["未读"]);
+});
+test("legacy configurations return the first match without evaluating later rules", () => {
+	const config = rules.defaults();
+	delete config.multiple;
+	config.states[1].conditions[0].source = "collection";
+	const result = rules.resolve(rules.validate(config), { getTags: () => [{ tag: "已读" }] });
+	assert.equal(result.name, "已读");
+	assert.equal(result.matches, undefined);
+});
+test("import rejects invalid options, bad colors, duplicate IDs, missing defaults and unknown operators", () => {
 	for (const mutate of [
+		c => c.multiple = "false",
+		c => c.states[0].soloFilter = 1,
 		c => c.states[0].color = "url(example)",
 		c => c.states[0].id = c.states[1].id,
 		c => c.fallback = "unknown",

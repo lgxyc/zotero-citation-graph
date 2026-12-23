@@ -1,6 +1,6 @@
 {
   "name": "zotero-citation-graph",
-  "version": "0.1.17",
+  "version": "0.4.0",
   "description": "根据 Zotero 本地关联和发表年份展示研究脉络，支持分类、共同作者和时间线。",
   "private": true,
   "type": "module",

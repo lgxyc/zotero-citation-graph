@@ -12,13 +12,13 @@ Solid lines come from Zotero Related Items. An arrow points from the earlier pap
 
 Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. The item sidebar lists immediate neighbors.
 
-On the **图谱** tab, search for a title, author or venue. Use **关系图** (network) and **时间线** (timeline) above the canvas. The switch stays visible with the sidebar closed or a paper selected. The graph remembers your last layout. Use the top-right button to collapse the sidebar.
+On the **筛选** tab, search for a title, author or venue. Use **关系图** (network) and **时间线** (timeline) above the canvas. The switch stays visible with the sidebar closed or a paper selected. The graph remembers your last layout. Use the top-right button to collapse the sidebar.
 
-- **Select a paper.** Its **文献** panel groups earlier neighbors in orange, later ones in blue-violet and uncertain ones in gray. The labels “参考文献” and “引用本文的文献” are inferred from dates. Hiding arrows leaves the groups unchanged. Press Esc or click empty space to clear the selection.
+- **Select a paper.** Its **文献** panel groups earlier neighbors in orange, later ones in blue-violet and uncertain ones in gray. The groups describe publication order only. Hiding arrows leaves the groups unchanged. Press Esc or click empty space to clear the selection.
 - **Return to the source.** Click **打开 PDF** to open the local PDF in Zotero or return to its existing reader tab. **在 Zotero 中定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field.
-- **Follow an author.** Dashed lines connect papers to a shared author. Enable author nodes under **显示**. Select a name or use the author menu to filter. Hiding author nodes keeps this filter active. Clear it with ×. Names must match across at least two papers, so identical names can merge people and spelling variants can split them.
+- **Follow an author.** Dashed lines connect papers to a shared author. Enable author nodes under **筛选 → 共同作者**. Select a name or use the author menu to filter. Hiding author nodes keeps this filter active. Clear it with ×. Names must match across at least two papers, so identical names can merge people and spelling variants can split them.
 - **Watch the sequence.** Click **播放动画** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
-- **Adjust the view.** Under **外观**, change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **力度**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认外观和力度** resets these controls.
+- **Adjust the view.** Under **设置 → 外观**, change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认外观和力度** resets these controls.
 
 ## Reading status
 
@@ -26,7 +26,7 @@ Open **Settings → 文献图谱 → 阅读状态**. The initial rules draw a gr
 
 For example, click **新增状态** and create **Review** for papers tagged `review` in the collection `This week`. Select **全部条件** (all conditions), add a tag equality test and a collection equality test, and move this state above **已读** if it should take precedence.
 
-Rules run from top to bottom. The first matching state wins. Each state can require all or any of its conditions. A state without conditions can serve as the fallback. Text comparisons are case-sensitive. Collection names refer to direct membership. Use Zotero field names such as `extra`. A saved position on any file attachment counts as reading progress, even on the first page.
+Rules run from top to bottom. By default the first matching state wins. Enable multiple matches for segmented rings. A state can be restricted to appearing in filters only when it matches alone. Each state can require all or any of its conditions. A state without conditions can serve as the fallback. Text comparisons are case-sensitive. Collection names refer to direct membership. Use Zotero field names such as `extra`. A saved position on any file attachment counts as reading progress, even on the first page.
 
 Under **导入或导出配置**, export and copy the JSON to share rules. Paste a configuration and click **预览导入** to review it. Imports and resets take effect after saving.
 

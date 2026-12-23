@@ -36,6 +36,19 @@ var CitationGraphPrefs = {
 			feedback.textContent = "修改尚未保存。";
 		}
 
+		function checkbox(parent, label, item, key) {
+			const wrapper = element(parent, "label");
+			const input = element(wrapper, "input");
+			input.type = "checkbox";
+			input.checked = !!item[key];
+			input.onchange = () => {
+				item[key] = input.checked;
+				dirty();
+			};
+			wrapper.append(" " + label);
+			return input;
+		}
+
 		function control(parent, label, item, key, options) {
 			const wrapper = element(parent, "label", label + " ");
 			const input = element(wrapper, options ? "select" : "input");
@@ -89,6 +102,7 @@ var CitationGraphPrefs = {
 
 		function render() {
 			list.replaceChildren();
+			checkbox(row(list), "允许一篇文献同时匹配多个状态", config, "multiple").addEventListener("change", render);
 			const { states } = config;
 			states.forEach((state, i) => {
 				const box = element(list, "fieldset");
@@ -115,6 +129,9 @@ var CitationGraphPrefs = {
 				control(style, "颜色", state, "color");
 				control(style, "图标", state, "icon").placeholder = "如 ✓";
 				control(style, "节点显示", state, "display", {ring: "外圈", fill: "填充", none: "不标记"});
+				if (config.multiple) {
+					checkbox(row(box), "仅在单独匹配时计入此状态的筛选和统计", state, "soloFilter");
+				}
 				const match = row(box);
 				control(match, "匹配", state, "match", {all: "全部条件", any: "任一条件"});
 				button(match, "添加条件", () => {

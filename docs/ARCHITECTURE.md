@@ -12,7 +12,7 @@ An edge has string endpoints `source` and `target`. When both publication years 
 
 ## Reading status
 
-[The preferences editor](../content/preferences.js) and the host share [the rule definitions and validator](../content/reading.js). A rule combines its conditions with all or any. The first matching state wins. States without conditions are skipped during matching. The fallback identifies a state by ID so renaming or reordering it preserves the selection.
+[The preferences editor](../content/preferences.js) and the host share [the rule definitions and validator](../content/reading.js). A rule combines its conditions with all or any. The first match supplies the primary style. Multiple-match mode also carries each matched style for rings and filters. States without conditions are skipped during matching. The fallback identifies a state by ID so renaming or reordering it preserves the selection.
 
 ## View lifecycle
 

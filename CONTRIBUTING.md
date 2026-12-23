@@ -16,7 +16,7 @@ Keep regression tests small and use fictional records. For changes to relationsh
 
 ## Distribution
 
-Use `GITHUB_REPOSITORY=owner/repo npm run build` to generate a build with an update feed for your repository. Replace `owner/repo` with the repository that will publish the release. Building locally does not publish anything. Check the generated URLs before distributing the package.
+Local builds default to the public lgxyc/zotero-citation-graph update feed. For a fork, use `GITHUB_REPOSITORY=owner/repo npm run build`. Replace `owner/repo` with the repository that will publish the release. Building locally does not publish anything. Check the generated URLs before distributing the package.
 
 Retain the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) when redistributing the plugin.
 

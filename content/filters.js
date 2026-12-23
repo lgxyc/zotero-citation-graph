@@ -4,10 +4,18 @@ globalThis.PaperFilters = (() => {
 	const facets = { progress: "阅读状态", outlet: "期刊与会议", authors: "作者", tags: "标签", kind: "文献类型" };
 	const kinds = { journalArticle: "期刊论文", conferencePaper: "会议论文", preprint: "预印本", report: "报告", book: "图书", bookSection: "书籍章节", thesis: "学位论文", webpage: "网页" };
 
+	function readingMarks(n) {
+		return n.reading?.matches || (n.reading ? [n.reading] : []);
+	}
+
 	function values(n, key) {
 		switch (key) {
 			case "year": return n.year ? [n.year] : [];
-			case "progress": return [n.reading?.name || "未标记"];
+			case "progress": {
+				const marks = readingMarks(n);
+				if (!marks.length) return ["未标记"];
+				return marks.filter(mark => !mark.soloFilter || marks.length === 1).map(mark => mark.name);
+			}
 			case "outlet": return [n.venue || n.conferenceName || n.journalAbbreviation || "未知"];
 			case "kind": return [kinds[n.itemType] || n.itemType || "未知类型"];
 			default: return n[key] || [];
@@ -62,10 +70,10 @@ globalThis.PaperFilters = (() => {
 		return el;
 	}
 
-	function mount(container, nodes, onChange) {
+	function mount(container, nodes, onChange, layout) {
 		container.replaceChildren();
 		container.classList.add("paper-filters");
-		const state = { keyword: "" }, refreshers = [];
+		const state = { keyword: "" }, refreshers = [], resetters = [];
 		let scope = nodes, matches = compile(state);
 		const chips = add(container, "div");
 		chips.className = "facet-chips";
@@ -105,6 +113,18 @@ globalThis.PaperFilters = (() => {
 		const keyword = input(advanced, "标题或摘要关键词", "search", value => { state.keyword = value; change(); });
 		const chart = add(container, "div");
 		chart.className = "distribution";
+		const scroll = input(container, "左右滚动年份图", "range", value => { chart.scrollLeft = +value; });
+		scroll.className = "year-scroll";
+		scroll.hidden = true;
+		chart.onscroll = () => { scroll.valueAsNumber = chart.scrollLeft; };
+		const chartSize = new ResizeObserver(() => {
+			if (!chart.clientWidth) return;
+			const overflow = chart.scrollWidth - chart.clientWidth;
+			scroll.hidden = overflow <= 0;
+			scroll.max = overflow;
+			scroll.valueAsNumber = chart.scrollLeft;
+		});
+		chartSize.observe(chart);
 		const years = add(container, "div");
 		years.className = "facet-years";
 		const min = input(years, "起始年份", "number", value => { state.min = value; change(); });
@@ -138,13 +158,18 @@ globalThis.PaperFilters = (() => {
 			}
 		});
 
-		const marks = new Map(nodes.filter(n => n.reading).map(n => [n.reading.name, n.reading]));
+		if (layout) container.append(layout);
+		const marks = new Map(nodes.flatMap(readingMarks).map(mark => [mark.name, mark]));
 		for (const [key, label] of Object.entries(facets)) {
 			const selected = state[key] = new Map();
-			const items = [...paperCounts(nodes, key).keys()].sort((a, b) => a.localeCompare(b, "zh"));
+			const options = paperCounts(nodes, key);
+			if (key === "progress") {
+				for (const name of marks.keys()) if (!options.has(name)) options.set(name, 0);
+			}
+			const items = [...options.keys()].sort((a, b) => a.localeCompare(b, "zh"));
 			if (!items.length) continue;
 			const details = add(container, "details");
-			add(details, "summary", label);
+			const title = add(details, "summary", label);
 			details.open = key === "progress";
 			const search = input(details, "搜索" + label, "search", render);
 			search.hidden = items.length <= 8;
@@ -152,6 +177,8 @@ globalThis.PaperFilters = (() => {
 			list.className = "facet-options";
 			const rows = new Map();
 			function sync() {
+				const included = [...selected.values()].filter(mode => mode === "include").length;
+				title.textContent = selected.size ? label + " · 选 " + included + " · 排除 " + (selected.size - included) : label;
 				if (!details.open) return;
 				const counts = paperCounts(scope, key, matches);
 				for (const [value, { row, check, count, omit }] of rows) {
@@ -179,7 +206,8 @@ globalThis.PaperFilters = (() => {
 						swatch.className = "status-swatch";
 						swatch.style.backgroundColor = mark.color;
 					}
-					name.append(mark?.icon ? mark.icon + " " + value : value);
+					const caption = mark?.soloFilter ? "仅 " + value : value;
+					name.append(mark?.icon ? mark.icon + " " + caption : caption);
 					const count = add(row, "span");
 					count.className = "status-count";
 					const omit = add(row, "button", "−");
@@ -196,12 +224,26 @@ globalThis.PaperFilters = (() => {
 				sync();
 			}
 			details.ontoggle = () => { if (details.open) render(); };
+			resetters.push(() => {
+				selected.clear();
+				if (search.value) {
+					search.value = "";
+					if (details.open) render();
+				}
+			});
 			refreshers.push(sync);
 		}
 
 		refresh();
 		return {
 			matches: n => matches(n),
+			disconnect: () => chartSize.disconnect(),
+			reset() {
+				state.keyword = keyword.value = "";
+				setYear("");
+				for (const reset of resetters) reset();
+				change();
+			},
 			setScope(next) {
 				if (scope.length === next.length && next.every((n, i) => n === scope[i])) return;
 				scope = next;

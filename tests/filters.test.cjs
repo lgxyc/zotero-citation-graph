@@ -30,3 +30,33 @@ test("included values are alternatives, excluded authors override matches, and k
 	assert.deepEqual(papers.filter(compile({ authors })), [papers[0], papers[2], papers[3]]);
 	assert.deepEqual(papers.filter(compile({ authors, keyword: "study ONE" })), [papers[0]]);
 });
+
+test("multiple reading marks honor solo-only filters without changing the shown marks", () => {
+	const imported = { name: "已归档", soloFilter: true };
+	const checked = { name: "已核对" };
+	const documents = [
+		{ reading: { ...imported, matches: [imported] } },
+		{ reading: { ...imported, matches: [imported, checked] } },
+		{ reading: { name: "未读", display: "none" } },
+		{ title: "已归档", tags: ["已核对"] }
+	];
+	assert.deepEqual([...paperCounts(documents, "progress")], [["已归档", 1], ["已核对", 1], ["未读", 1], ["未标记", 1]]);
+	const match = mode => compile({ progress: new Map([["已归档", mode]]) });
+	assert.deepEqual(documents.filter(match("include")), documents.slice(0, 1));
+	assert.deepEqual(documents.filter(match("exclude")), documents.slice(1));
+	assert.deepEqual(documents[1].reading.matches, [imported, checked]);
+});
+
+test("multiple matching states count once per state even with overlapping choices", () => {
+	const one = { name: "待复核" }, two = { name: "组会" };
+	const doc = { reading: { ...one, matches: [one, two] } };
+	const options = new Map([["待复核", "include"], ["组会", "exclude"]]);
+	assert.equal(compile({ progress: options })(doc), false);
+	assert.deepEqual([...paperCounts([doc], "progress")], [["待复核", 1], ["组会", 1]]);
+});
+
+test("date bounds reject unknown years and venue metadata falls back to the conference and journal", () => {
+	const docs = [{ venue: "TIFS", year: 2024 }, { conferenceName: "CCS", year: 2025 }, { journalAbbreviation: "TKDE" }, {}];
+	assert.deepEqual([...paperCounts(docs, "outlet")], [["TIFS", 1], ["CCS", 1], ["TKDE", 1], ["未知", 1]]);
+	assert.deepEqual(docs.filter(compile({ max: "2025" })), docs.slice(0, 2));
+});

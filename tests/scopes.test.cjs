@@ -96,7 +96,10 @@ test("display settings survive opening a new graph and do not change the graph d
 	const host = open();
 	const before = JSON.parse(await host.getGraph());
 	const settings = { layout: "timeline", arrows: false, size: 1.75, distance: 255, center: 0, opacity: 100 };
-	host.saveDisplay(settings);
+	host.saveDisplay({ ...settings, layout: "force" });
+	open().saveDisplay({ shared: false });
+	host.saveDisplay({ layout: "timeline" });
+	settings.shared = false;
 	const after = JSON.parse(await open().getGraph());
 	assert.deepEqual(JSON.parse(after.display), settings);
 	assert.deepEqual(after, { ...before, generated: after.generated, display: JSON.stringify(settings) });

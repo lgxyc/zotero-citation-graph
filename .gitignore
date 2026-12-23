@@ -12,3 +12,4 @@ __pycache__/
 .env
 /link-paper/
 .agents/link-paper/
+/.agents/worktrees/

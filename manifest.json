@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "文献图谱",
-  "version": "0.1.17",
+  "version": "0.4.0",
   "description": "根据 Zotero 本地关联和发表年份展示研究脉络，支持分类、共同作者和时间线。",
   "author": "Zotero Citation Graph contributors",
   "icons": {

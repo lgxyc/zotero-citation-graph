@@ -22,9 +22,13 @@
 			<input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${value}">
 		</div>`;
 	const groupColor = (graph, name) => (graph.groups.find(g => g.name === name) || { color: "#888" }).color;
-	const visibleReading = n => n.reading?.display === "none" ? null : n.reading;
-	const readingTitle = n => visibleReading(n) ? `${n.title} · ${n.reading.name}` : n.title;
-	const withIcon = (n, label) => visibleReading(n)?.icon ? `${n.reading.icon} ${label}` : label;
+	const visibleReadings = n => (n.reading?.matches || (n.reading ? [n.reading] : [])).filter(r => r.display !== "none");
+	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
+	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
+	const readingMarks = n => {
+		const marks = visibleReadings(n).map(r => `<span><i style="background:${esc(r.color)}"></i>${esc([r.icon, r.name].filter(Boolean).join(" "))}</span>`);
+		return marks.length ? `<div class="reading-marks" aria-label="阅读状态">${marks.join("")}</div>` : "";
+	};
 	// ================================================================== full graph
 	const Full = {
 		host: null,
@@ -95,35 +99,43 @@
 				</button>
 				<aside id="sidebar" aria-label="文献图谱">
 					<div class="tabs" role="group" aria-label="侧栏内容">
-						<button id="graph-tab" aria-controls="options" aria-pressed="true">图谱</button>
-						<button id="paper-tab" aria-controls="panel" aria-pressed="false" disabled>文献</button>
+						<button id="graph-tab" aria-controls="filters" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14l-5.5 6v5l-3 1v-6Z"/></svg>筛选</button>
+						<button id="paper-tab" aria-controls="panel" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H5ZM11 2v5h5M8 10h5M8 13h4"/></svg>文献</button>
+						<button id="settings-tab" aria-controls="settings" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 6h5m4 0h5M3 14h9m4 0h1M8 4h4v4H8ZM12 12h4v4h-4Z"/></svg>设置</button>
 					</div>
 					<div id="options">
+					<section id="filters">
+						<div class="results"><span id="hits" aria-live="polite"></span><button class="btn" id="reset-all">清空筛选</button></div>
 						<details open><summary>文献分类</summary>
 							<select id="scopes" aria-label="文献分类"></select>
 							<div id="sub" aria-live="polite"></div>
 							<input id="search" type="search" placeholder="搜索论文、作者或刊会" aria-label="搜索图谱">
 							<div class="legend" id="legend"></div>
 						</details>
-						<details open><summary>筛选文献</summary>
-							<div id="paper-filters"></div>
-						</details>
-						<details open><summary>显示</summary>
-							<label class="check"><input id="shared" type="checkbox" checked>显示共同作者</label>
+						<div id="tools"><div id="facets"></div>
+						<div id="year-layout">
+							<div class="playback"><label for="scrub">显示至 <span id="year" aria-live="polite"></span></label>
+								<button type="button" class="btn" id="animate">播放动画</button></div>
+							<input id="scrub" type="range" min="0" max="0" disabled>
+						</div>
+						</div>
+						<details><summary>共同作者</summary>
+							<label class="check"><input id="shared" type="checkbox">显示共同作者</label>
 							<select id="author-filter" aria-label="按共同作者筛选"></select>
 							<button class="chip clear-author" id="clear-author" hidden></button>
 						</details>
+
+					</section>
+					<section id="settings" hidden>
 						<form id="tuning">
 							<details open><summary>外观</summary>
 								<label class="switch">箭头<input type="checkbox" role="switch" id="arrows" checked></label>
 								${slider("opacity", "文本透明度", 0, 100, 1, 10)}
-								${slider("size", "节点大小", 0.5, 3, 0.05, 0.9)}
+								${slider("size", "节点大小", 0.5, 3, 0.05, 1.4)}
 								${slider("width", "连线粗细", 0.5, 3, 0.05, 1.1)}
-								<div class="playback"><span id="year" aria-live="polite"></span>
-									<button type="button" class="btn" id="animate" title="按发表年份逐步显示文献">播放动画</button>
-								</div>
+
 							</details>
-							<details open><summary>力度</summary>
+							<details><summary>布局微调</summary>
 								<fieldset id="forces">
 									${slider("center", "图谱向心力", 0, 1, 0.01, 0.25)}
 									${slider("repulsion", "节点间的排斥力", 0, 20, 0.1, 10)}
@@ -134,12 +146,13 @@
 							<button type="button" class="btn" id="reset-style">恢复默认外观和力度</button>
 						</form>
 						<div class="actions"><button class="btn" id="fit">适应窗口</button><button class="btn" id="reload" title="刷新本地数据">刷新数据</button></div>
+					</section>
 					</div>
 					<section class="panel" id="panel" hidden></section>
 				</aside>`;
 			this.el = {
 				sidebar: document.getElementById("sidebar"), toggle: document.getElementById("sidebar-toggle"),
-				options: document.getElementById("options"), graphTab: document.getElementById("graph-tab"), paperTab: document.getElementById("paper-tab"),
+				options: document.getElementById("options"), paperTab: document.getElementById("paper-tab"),
 				scopes: document.getElementById("scopes"), sub: document.getElementById("sub"), legend: document.getElementById("legend"),
 				panel: document.getElementById("panel"), notice: document.getElementById("notice"),
 				search: document.getElementById("search")
@@ -186,12 +199,14 @@
 			});
 		},
 
-		showPaper(show) {
-			const { options, panel, graphTab, paperTab } = this.el;
-			options.hidden = show;
-			panel.hidden = !show;
-			graphTab.setAttribute("aria-pressed", !show);
-			paperTab.setAttribute("aria-pressed", show);
+		showPage(page) {
+			this.el.options.hidden = page === "panel";
+			this.el.options.scrollTop = 0;
+			for (const tab of this.el.sidebar.querySelectorAll(".tabs button")) {
+				const id = tab.getAttribute("aria-controls");
+				tab.setAttribute("aria-pressed", id === page);
+				document.getElementById(id).hidden = id !== page;
+			}
 		},
 
 		setSidebar(open) {
@@ -206,10 +221,23 @@
 
 		bindControls() {
 			this.el.toggle.onclick = () => this.setSidebar(this.el.sidebar.hidden);
-			this.el.graphTab.onclick = () => this.showPaper(false);
-			this.el.paperTab.onclick = () => this.showPaper(true);
+			document.getElementById("reset-all").onclick = () => {
+				if (!this.graph) return;
+				this.state.hidden.clear();
+				this.stopPlayback();
+				this.state.query = this.el.search.value = "";
+				this.filters.reset();
+				this.renderLegend();
+				this.filterAuthor(null);
+			};
+			for (const tab of this.el.sidebar.querySelectorAll(".tabs button")) {
+				tab.onclick = () => this.showPage(tab.getAttribute("aria-controls"));
+			}
 			this.el.scopes.onchange = e => this.load(e.target.value);
-			document.getElementById("shared").onchange = () => this.rebuild();
+			document.getElementById("shared").onchange = event => {
+				this.saveDisplay({ shared: event.target.checked });
+				this.rebuild();
+			};
 			document.getElementById("author-filter").onchange = e => this.filterAuthor(e.target.value);
 			document.getElementById("clear-author").onclick = () => this.filterAuthor(null);
 			document.addEventListener("keydown", e => {
@@ -233,11 +261,16 @@
 					if (!q) return;
 					const author = this.authors.find(n => n.label.toLowerCase().includes(q));
 					if (author) return this.filterAuthor(author.id);
-					const hit = this.drawNodes.find(n => !n.papers && this.matches(n, q));
+					const hit = this.scope.find(n => this.filters.matches(n) && this.matches(n, q));
 					if (hit) this.pin(hit);
 				}
 				if (e.key === "Escape") { this.el.search.value = ""; this.state.query = ""; this.paint(); }
 			});
+		},
+
+		async saveDisplay(changes) {
+			try { await this.host.saveDisplay?.(changes); }
+			catch (e) { this.host.log("无法保存图谱设置 " + e); }
 		},
 
 		bindTuning() {
@@ -273,10 +306,7 @@
 					this.drawEdges();
 				}
 			};
-			const save = async () => {
-				try { await this.host.saveDisplay?.(this.settings); }
-				catch (e) { this.host.log("无法保存图谱设置 " + e); }
-			};
+			const save = () => this.saveDisplay(this.settings);
 			for (const button of document.querySelectorAll(".layout-switch button")) {
 				const layout = button.dataset.layout;
 				button.onclick = () => {
@@ -296,6 +326,13 @@
 				for (const n of this.drawNodes) n.x = n.y = n.vx = n.vy = NaN;
 				this.style();
 				this.layout();
+			};
+			this.scrub = document.getElementById("scrub");
+			this.scrub.oninput = () => {
+				const index = this.scrub.valueAsNumber;
+				if (this.playback) this.stopPlayback();
+				if (index < this.years.length) this.showYear(index);
+				else this.stopPlayback();
 			};
 			this.el.animate.onclick = () => this.playback ? this.stopPlayback() : this.playYears();
 		},
@@ -336,17 +373,21 @@
 			let index = 0;
 			const next = () => {
 				if (index === years.length) return this.stopPlayback();
-				const year = years[index++];
-				this.el.year.textContent = year === Infinity ? "年份未知" : year + " 年";
-				const visible = new Set(this.papers.filter(n => (n.year || Infinity) <= year));
-				for (const a of this.drawAuthors) {
-					if (a.papers.filter(n => visible.has(n)).length >= 2) visible.add(a);
-				}
-				this.nodeSel.classed("future", n => !visible.has(n));
-				this.linkSel.classed("future", l => !visible.has(l.source) || !visible.has(l.target));
+				this.showYear(index++);
 				this.playback = setTimeout(next, 900);
 			};
 			next();
+		},
+
+		showYear(index) {
+			const year = this.years[index];
+			this.scrub.value = index;
+			this.el.year.textContent = year === Infinity ? "年份未知" : year + " 年";
+			const visible = new Set(this.papers.filter(n => (n.year || Infinity) <= year));
+			for (const a of this.drawAuthors) if (a.papers.filter(n => visible.has(n)).length >= 2) visible.add(a);
+			this.nodeSel.classed("future", n => !visible.has(n))
+				.classed("new-year", n => !n.papers && (n.year || Infinity) === year);
+			this.linkSel.classed("future", l => !visible.has(l.source) || !visible.has(l.target));
 		},
 
 		stopPlayback() {
@@ -354,8 +395,9 @@
 			this.playback = null;
 			this.svg.classed("playing", false);
 			this.el.animate.textContent = "播放动画";
-			this.el.year.textContent = "";
-			this.nodeSel?.classed("future", false);
+			this.el.year.textContent = "全部年份";
+			this.scrub.value = this.years?.length || 0;
+			this.nodeSel?.classed("future", false).classed("new-year", false);
 			this.linkSel?.classed("future", false);
 		},
 
@@ -374,17 +416,27 @@
 			return this.settings.size * (n.papers ? 4.5 : 7);
 		},
 
+		updateFilterScope() {
+			const author = this.authors.find(n => n.id === this.state.authorID);
+			this.scope = (author?.papers || this.nodes).filter(n => !this.state.hidden.has(n.group));
+			this.filters.setScope(this.scope);
+		},
+
 		filterAuthor(id) {
 			this.state.authorID = id || null;
-			this.state.query = this.el.search.value = "";
-			this.state.pinned = null;
-			this.rebuild();
+			const author = this.authors.find(n => n.id === id);
+			document.getElementById("author-filter").value = id || "";
+			const chip = document.getElementById("clear-author");
+			chip.hidden = !author;
+			this.updateFilterScope();
+			if (author) chip.textContent = author.label + "\u2003×";
+			this.pin(null);
 		},
 
 		matches(n, query) {
 			if (!query || n.label.toLowerCase().includes(query)) return true;
 			if (n.papers) return false;
-			return [n.title, n.venue, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
+			return [n.title, n.abstract, n.venue, n.outlet, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
 				.some(value => String(value || "").toLowerCase().includes(query));
 		},
 
@@ -397,12 +449,15 @@
 				catch { this.host.log("无法读取图谱设置，已使用默认值"); }
 				this.settings.layout = saved?.layout === "timeline" ? "timeline" : "force";
 				this.readTuning(saved);
+				document.getElementById("shared").checked = saved?.shared !== false;
 			}
 			this.graph = graph;
 			this.nodes = graph.nodes.map(n => ({ ...n, label: paperLabel(n), ...oldPos.get(n.id) }));
 			this.byID = new Map(this.nodes.map(n => [n.id, n]));
 			this.links = viewLinks(graph.edges, this.byID);
-			this.filters = PaperFilters.mount(document.getElementById("paper-filters"), this.nodes, () => this.rebuild());
+			this.filters?.disconnect();
+			this.filters = PaperFilters.mount(document.getElementById("facets"), this.nodes,
+				() => this.paint(), document.getElementById("year-layout"));
 			this.state.pinned = pinnedID ? this.byID.get(pinnedID) || null : null;
 			this.state.active = this.state.pinned;
 			this.state.hidden = new Set([...this.state.hidden].filter(g => graph.groups.some(x => x.name === g)));
@@ -437,7 +492,8 @@
 						const on = el.getAttribute("aria-pressed") === "true";
 						el.setAttribute("aria-pressed", on ? "false" : "true");
 						if (on) this.state.hidden.add(c.name); else this.state.hidden.delete(c.name);
-						this.rebuild();
+						this.updateFilterScope();
+						this.paint();
 					});
 			}
 		},
@@ -453,15 +509,9 @@
 			}
 			this.svg.attr("aria-label", timeline ? "文献时间线" : "文献关系图");
 			this.el.forces.disabled = timeline;
-			const scope = this.nodes.filter(n => !this.state.hidden.has(n.group));
-			const authorScope = this.state.authorID && sharedAuthors(scope).find(a => a.id === this.state.authorID);
-			this.filters.setScope(authorScope ? authorScope.papers : scope);
-			const papers = scope.filter(n => this.filters.matches(n));
+			const papers = this.nodes;
 			const enabled = document.getElementById("shared").checked;
 			this.authors = sharedAuthors(papers).sort((a, b) => b.papers.length - a.papers.length || a.label.localeCompare(b.label));
-			if (authorScope && !this.authors.some(a => a.id === authorScope.id)) {
-				this.authors.push({ ...authorScope, papers: authorScope.papers.filter(n => this.filters.matches(n)) });
-			}
 			const chosen = this.authors.find(a => a.id === this.state.authorID);
 			this.state.authorID = chosen?.id || null;
 			const filter = document.getElementById("author-filter");
@@ -472,14 +522,13 @@
 			const clear = document.getElementById("clear-author");
 			clear.hidden = !chosen;
 			if (chosen) clear.textContent = chosen.label + "\u2003×";
-			this.papers = chosen ? chosen.papers : papers;
+			this.papers = papers;
 			this.years = [...new Set(this.papers.map(n => n.year || Infinity))].sort((a, b) => a - b);
+			this.scrub.max = this.scrub.value = this.years.length;
+			this.scrub.disabled = !this.years.length;
+			this.drawAuthors = enabled ? this.authors : [];
 			this.el.animate.disabled = this.years.length < 2;
-			if (this.nodes.length) {
-				this.el.notice.hidden = !!this.papers.length;
-				if (!this.papers.length) this.showNotice("没有匹配的文献", "请调整侧栏中的分类或筛选条件。");
-			}
-			this.drawAuthors = enabled && this.papers.length ? (chosen ? [chosen] : this.authors) : [];
+			this.updateFilterScope();
 			const visible = new Set(this.papers);
 			this.paperLinks = this.links.filter(l => visible.has(l.source) && visible.has(l.target));
 			const authorship = this.drawAuthors.flatMap(source => source.papers.map(target => ({ source, target, directed: false })));
@@ -498,21 +547,22 @@
 			this.nodeSel = this.gNodes.selectAll("g.node").data(vn, n => n.id);
 			this.nodeSel.exit().remove();
 			const ne = this.nodeSel.enter().append("g").attr("class", "node");
-			ne.append("title");
+			ne.filter(n => n.papers).append("title");
 			ne.append("circle").attr("class", "halo");
 			ne.append("circle").attr("class", "body");
 			ne.append("circle").attr("class", "hit");
 			ne.append("text").attr("class", "t");
 
 			ne.call(d3.drag()
-				.on("start", (e, d) => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
+				.on("start", (e, d) => { this.hideCard(); if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
 				.on("drag", (e, d) => { if (this.settings.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
 				.on("end", e => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
 			ne.on("mouseenter", (e, d) => {
-				if (!this.state.pinned) { this.state.active = d; this.paint(); }
 				this.hideCard();
+				if (e.buttons) return;
+				if (!this.state.pinned) { this.state.active = d; this.paint(); }
 				const anchor = e.currentTarget;
-				if (!d.papers && !e.buttons) this.cardTimer = setTimeout(() => this.showCard(anchor, d), 280);
+				if (!d.papers && d !== this.state.pinned) this.cardTimer = setTimeout(() => this.showCard(anchor, d), 280);
 			})
 				.on("mouseleave", () => {
 					if (!this.state.pinned) { this.state.active = null; this.paint(); }
@@ -525,7 +575,7 @@
 					else this.pin(this.state.pinned === d ? null : d);
 				});
 			this.nodeSel = ne.merge(this.nodeSel);
-			this.nodeSel.select("title").text(n => n.papers ? n.label + " · " + n.papers.length + " 篇文献" : "");
+			this.nodeSel.select("title").text(n => n.label + " · " + n.papers.length + " 篇文献");
 			this.nodeSel.attr("aria-label", n => n.papers ? n.label : readingTitle(n));
 			this.svg.classed("timeline", timeline)
 				.classed("dense", this.paperLinks.length > 3 * this.papers.length);
@@ -545,7 +595,7 @@
 			this.paint();
 			this.renderPanel(node);
 			if (node) {
-				this.showPaper(true);
+				this.showPage("panel");
 				if (this.el.sidebar.hidden) this.setSidebar(true);
 			}
 		},
@@ -635,7 +685,7 @@
 		// per group; inside a lane the items are packed into rows so that no two labels overlap.
 		layoutTimeline(vn) {
 			this.sim.stop();
-			const groups = this.graph.groups.filter(c => !this.state.hidden.has(c.name) && vn.some(n => n.group === c.name));
+			const groups = this.graph.groups.filter(c => vn.some(n => n.group === c.name));
 			const yrs = [...new Set(vn.map(n => n.year))].sort((a, b) => (a || Infinity) - (b || Infinity));
 			const left = 150, colW = Math.max(100, (this.W - left - 90) / Math.max(1, yrs.length));
 			const x = y => left + colW * yrs.indexOf(y);
@@ -713,11 +763,15 @@
 			this.nodeSel.classed("author", n => !!n.papers).classed("paper", n => !n.papers)
 				.each(function (n) {
 					const r = self.radius(n), g = d3.select(this);
-					const status = visibleReading(n);
-					const fill = status?.display === "fill" ? status.color : groupColor(graph, n.group);
-					g.select("circle.body").attr("r", r).attr("fill", n.papers ? "var(--author)" : fill)
-						.style("stroke", status?.display === "ring" ? status.color : null)
-						.style("stroke-width", status?.display === "ring" ? 2 : null);
+					const readings = visibleReadings(n);
+					const fill = readings.find(r => r.display === "fill")?.color || groupColor(graph, n.group);
+					g.select("circle.body").attr("r", r).attr("fill", n.papers ? "var(--author)" : fill);
+					const colors = readings.filter(r => r.display === "ring").map(r => r.color);
+					g.selectAll("circle.status-arc").data(colors).join("circle")
+						.attr("class", "status-arc").attr("r", r).attr("stroke", color => color)
+						.attr("pathLength", colors.length)
+						.attr("stroke-dasharray", colors.length > 1 ? "1 " + (colors.length - 1) : null)
+						.attr("transform", (_, i) => "rotate(" + (360 * i / colors.length - 90) + ")");
 					g.select("circle.hit").attr("r", r + 8);
 					g.select("circle.halo").attr("r", r + linkGeometry.haloOffset).attr("stroke-width", linkGeometry.haloStroke);
 					// Leave room below the ring for arrows coming up from lower papers.
@@ -733,7 +787,12 @@
 		paint() {
 			const a = this.state.active || this.state.pinned;
 			const q = this.state.query.trim().toLowerCase();
-			const match = n => this.matches(n, q);
+			const author = this.authors.find(n => n.id === this.state.authorID);
+			const hits = new Set(this.scope.filter(n => this.matches(n, q) && this.filters.matches(n)));
+			document.getElementById("hits").textContent = `命中 ${hits.size} / ${this.papers.length} 篇`;
+			document.getElementById("filters").style.setProperty("--ratio", (100 * hits.size / (this.papers.length || 1)) + "%");
+			for (const n of this.drawAuthors) if ((!author || n === author) && n.papers.some(p => hits.has(p))) hits.add(n);
+			const match = n => hits.has(n);
 			const nb = new Map([[a, null]]);
 			if (a) for (const link of this.drawLinks) {
 				if (link.source !== a && link.target !== a) continue;
@@ -743,9 +802,10 @@
 			this.nodeSel.classed("active", n => n === a).classed("pinned", n => n === this.state.pinned)
 				.attr("data-relation", n => nb.get(n))
 				.classed("reveal", n => a ? nb.has(n) : !!q && match(n))
-				.classed("dim", n => (a ? !nb.has(n) : !match(n)));
-			const dim = l => a ? l.source !== a && l.target !== a : q && !(match(l.source) && match(l.target));
-			this.linkSel.classed("highlight", l => l.target === a || l.source === a)
+				.classed("excluded", n => !match(n))
+				.classed("dim", n => !!a && !nb.has(n));
+			const dim = l => a ? l.source !== a && l.target !== a : !match(l.source) && !match(l.target);
+			this.linkSel.classed("boundary", l => match(l.source) !== match(l.target)).classed("highlight", l => l.target === a || l.source === a)
 				.attr("data-relation", l => relationTo(l, this.state.pinned))
 				.classed("dim", dim);
 			this.appearance();
@@ -800,9 +860,8 @@
 			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
 			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
 			const abstract = n.abstract?.trim();
-			const mark = visibleReading(n);
 			card.innerHTML = `
-				<header><strong title="${esc(n.venue)}">${esc(venue || "未知刊会")}</strong>
+				<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
 					<span>${esc(prefix?.[1] || n.group)}</span><button aria-label="关闭预览">×</button></header>
 				<div class="preview-body">
 					<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
@@ -810,7 +869,7 @@
 					${abstract ? `<div id="preview-abstract" class="clamped">${esc(abstract)}</div>
 						<button aria-controls="preview-abstract" aria-expanded="false" hidden>展开摘要</button>` : ""}
 				</div>
-				<footer><span>${mark ? `<i style="background:${esc(mark.color)}"></i>${esc(mark.name)}` : ""}</span>
+				<footer>${readingMarks(n)}
 					<button data-open-pdf aria-live="polite">打开 PDF</button>
 					<button data-select title="在 Zotero 中定位" aria-label="在 Zotero 中定位">定位</button></footer>`;
 			card.querySelector("header button").onclick = () => this.hideCard();
@@ -835,7 +894,11 @@
 			}
 			const right = anchor.right - canvas.left + 8;
 			const left = anchor.left - canvas.left - card.offsetWidth - 8;
-			card.style.left = Math.max(8, right + card.offsetWidth <= canvas.width - 8 ? right : left) + "px";
+			const fitsRight = right + card.offsetWidth <= canvas.width - 8;
+			const pinned = this.gNodes.node().querySelector(".pinned")?.getBoundingClientRect();
+			const preferLeft = pinned && pinned.left > anchor.left;
+			const x = fitsRight && !(preferLeft && left >= 8) ? right : left;
+			card.style.left = Math.max(8, x) + "px";
 			position();
 		},
 
@@ -844,7 +907,7 @@
 			const panel = this.el.panel, graph = this.graph;
 			this.el.paperTab.disabled = !n;
 			if (!n) {
-				this.showPaper(false);
+				if (!panel.hidden) this.showPage("filters");
 				panel.replaceChildren();
 				return;
 			}
@@ -860,18 +923,18 @@
 			const authors = this.authors.filter(author => author.papers.includes(n));
 			panel.innerHTML = `
 				<button class="btn dismiss" aria-label="关闭详情">×</button><div><span class="badge" style="--c:${groupColor(graph, n.group)}"><span class="dot"></span>${esc(shortTitle(n.group, 40))}</span></div>
-				${visibleReading(n) ? `<div class="badge" style="--c:${esc(n.reading.color)}"><span class="dot"></span>阅读状态\u2003${esc(withIcon(n, n.reading.name))}</div>` : ""}
+				${readingMarks(n)}
 				<label class="short-label">文献短标签<input readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
 				<h2 class="title">${esc(n.title)}</h2>
 				<div class="authors">${esc(n.authors.join("; "))}</div>
-				<div class="venue">${esc([n.venue, n.year].filter(Boolean).join(" · "))}</div>
+				<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
 				<div class="links">
 					<button class="btn" id="open-pdf" data-open-pdf aria-live="polite">打开 PDF</button>
 					<button class="btn" id="select" data-select>在 Zotero 中定位</button>
 				</div>
-				${section("earlier", "参考文献")}
-				${section("later", "引用本文的文献")}
-				${section("unknown", "方向未定")}
+				${section("earlier", "较早的关联文献")}
+				${section("later", "较晚的关联文献")}
+				${section("unknown", "同年或年份未知")}
 				${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
 					`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
 				${n.abstract ? `<details><summary>摘要</summary><div class="abstract">${esc(n.abstract)}</div></details>` : ""}

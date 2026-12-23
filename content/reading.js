@@ -3,6 +3,7 @@
 globalThis.CGReading = {
 	defaults() {
 		return {
+			multiple: false,
 			fallback: "unread",
 			states: [
 				["read", "已读", "#15803d"],
@@ -22,8 +23,12 @@ globalThis.CGReading = {
 		const filled = value => typeof value === "string" && value.trim();
 		const ids = new Set();
 		if (!Array.isArray(config?.states)) throw new Error("配置缺少状态列表");
+		if (config.multiple !== undefined && typeof config.multiple !== "boolean") {
+			throw new Error("请检查是否允许多个阅读状态");
+		}
 		for (const s of config.states) {
 			if (!filled(s?.id) || ids.has(s.id) || !filled(s.name)
+				|| (s.soloFilter !== undefined && typeof s.soloFilter !== "boolean")
 				|| typeof s.color !== "string" || !/^#[0-9a-f]{6}$/i.test(s.color)
 				|| typeof s.icon !== "string" || !["ring", "fill", "none"].includes(s.display)
 				|| !["all", "any"].includes(s.match) || !Array.isArray(s.conditions)) {
@@ -72,10 +77,21 @@ globalThis.CGReading = {
 			if (operator === "missing") return !values.length;
 			return values.some(v => operator === "equals" ? String(v) === value : String(v).includes(value));
 		}
-		const state = config.states.find(s => s.conditions.length && (s.match === "all"
-			? s.conditions.every(matches) : s.conditions.some(matches)))
-			|| config.states.find(s => s.id === config.fallback);
-		const { name, color, icon, display } = state;
-		return { name, color, icon, display };
+		const selected = [];
+		for (const state of config.states) {
+			if (!state.conditions.length) continue;
+			if (state.match === "all" ? state.conditions.every(matches) : state.conditions.some(matches)) {
+				selected.push(state);
+				if (!config.multiple) break;
+			}
+		}
+		if (!selected.length) selected.push(config.states.find(s => s.id === config.fallback));
+		const { name, color, icon, display } = selected[0];
+		const reading = { name, color, icon, display };
+		if (config.multiple) {
+			reading.matches = selected.map(({ name, color, icon, display, soloFilter = false }) =>
+				({ name, color, icon, display, soloFilter }));
+		}
+		return reading;
 	}
 };

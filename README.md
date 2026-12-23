@@ -29,8 +29,8 @@
 
 ## Quick start
 
-1. **[Download the Zotero plugin (.xpi)](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-citation-graph-0.1.17.xpi)**. This is the only file you need for the graph.
-2. In Zotero Desktop, open **Tools → Plugins → ⚙ → Install Plugin From File** and choose the XPI. Disable the original Citation Graph plugin first if you have it installed.
+1. **[Download the Zotero plugin (.xpi)](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-citation-graph-0.4.0.xpi)**. This is the only file you need for the graph.
+2. In Zotero Desktop, open **Tools → Plugins → ⚙ → Install Plugin From File** and choose the XPI. If you have a build using the original author’s plugin ID, disable it before installing. Existing installations from this repository update in place.
 3. Select a collection and click **文献图谱** beside the search box. To explore a smaller set, select several papers and open the graph from their context menu.
 
 **Only seeing dots?** Select one paper, add another under **Related**, then click **刷新数据** in the graph. Both papers must be in the current view. The plugin controls are in Chinese. The [English guide](docs/guide.md) explains each control.
@@ -53,7 +53,7 @@ Both screenshots come from Zotero 10.0.11 with the same fictional library. Selec
 
 Suppose your lab uses a `review` tag for papers to discuss on Friday. In **Settings → 文献图谱 → 阅读状态**, add a state called **Friday discussion**, choose a violet ring and require both the tag and membership in your reading group’s collection. Move the rule above **已读** so a paper you have already read still stands out.
 
-Save and refresh the graph. Rules change how papers look without editing your records. [Learn how priorities, fallback states and JSON sharing work](docs/guide.md).
+Enable multiple matches to see overlapping reading states as segments of a ring. Save and refresh the graph. Rules change how papers look without editing your records. [Learn how priorities, fallback states and JSON sharing work](docs/guide.md).
 
 ## Research with an agent
 
@@ -61,10 +61,10 @@ The graph reads the links you already have. The optional tools below help you fi
 
 | What you want to do | Download | How it works |
 | --- | --- | --- |
-| Ask an agent about your library | [Zotero MCP Server](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-mcp-server-0.17.3.zip) | [Connect the server](.agents/mcp/zotero-mcp/README.md) to expose search, metadata, attachments and notes. |
-| Teach an agent how to use those tools | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-mcp-0.1.17.zip) | [The skill](.agents/skills/zotero-mcp/README.md) guides item selection, source checks and authorized edits. |
-| Find direct citations in local PDFs | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/link-paper-0.1.17.zip) | [Preview matches](.agents/skills/link-paper/README.md) before adding reciprocal Related Items links. |
-| Check a scanned page, table or equation | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/mineru-0.1.17.zip) | [Install MinerU separately](.agents/skills/mineru/README.md) to parse documents and return page or block references. |
+| Ask an agent about your library | [Zotero MCP Server](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [Connect the server](.agents/mcp/zotero-mcp/README.md) to expose search, metadata, attachments and notes. |
+| Teach an agent how to use those tools | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [The skill](.agents/skills/zotero-mcp/README.md) guides item selection, source checks and authorized edits. |
+| Find direct citations in local PDFs | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/link-paper-0.4.0.zip) | [Preview matches](.agents/skills/link-paper/README.md) before adding reciprocal Related Items links. |
+| Check a scanned page, table or equation | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/mineru-0.4.0.zip) | [Install MinerU separately](.agents/skills/mineru/README.md) to parse documents and return page or block references. |
 
 <details>
 <summary><strong>Connect Zotero MCP to your agent</strong></summary>

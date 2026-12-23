@@ -29,8 +29,8 @@
 
 ## 快速开始
 
-1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-citation-graph-0.1.17.xpi)**。只看图谱，下载这一个文件就够了。
-2. 在 Zotero 桌面版打开“工具 → 插件”，点击齿轮，选择“从文件安装插件”，打开刚下载的 XPI。如果已安装原作者的同名插件，请先停用旧版。
+1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-citation-graph-0.4.0.xpi)**。只看图谱，下载这一个文件就够了。
+2. 在 Zotero 桌面版打开“工具 → 插件”，点击齿轮，选择“从文件安装插件”，打开刚下载的 XPI。如果旧版沿用原作者的插件 ID，请先停用旧版。从本仓库发布页安装的版本可直接升级。
 3. 选中一个分类，点击搜索框旁的“文献图谱”。也可以只选几篇论文，右键打开图谱。
 
 **只有节点，没有连线？** 在 Zotero 中选一篇论文，在“相关条目”中添加另一篇，再回到图谱点击“刷新数据”。两篇论文都要在当前范围内。[查看完整操作指南](docs/guide.zh-CN.md)
@@ -53,7 +53,7 @@
 
 假设你每周五参加读书会，想把“读书会”分类里带有 `review` 标签的论文标出来。在“设置 → 文献图谱 → 阅读状态”里新增“周五讨论”，选一个紫色外圈，添加分类和标签两个条件，选择“全部条件”。把这条规则移到“已读”上方，已经读过但还要讨论的论文也会显示紫圈。
 
-保存后刷新图谱即可。规则只改变图谱上的显示，不会修改文献。[了解规则优先级、默认状态与配置分享](docs/guide.zh-CN.md)
+如果希望显示多个状态，可启用多状态匹配，用分段色环同时标出。保存后刷新图谱即可。规则只改变图谱上的显示，不会修改文献。[了解规则优先级、默认状态与配置分享](docs/guide.zh-CN.md)
 
 ## 接入 AI 助手
 
@@ -61,10 +61,10 @@
 
 | 想做什么 | 下载 | 使用方式 |
 | --- | --- | --- |
-| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
-| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/zotero-mcp-0.1.17.zip) | [操作指南](.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
-| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/link-paper-0.1.17.zip) | 先[预览匹配结果](.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
-| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.1.17/mineru-0.1.17.zip) | [另行安装 MinerU](.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
+| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
+| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [操作指南](.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
+| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/link-paper-0.4.0.zip) | 先[预览匹配结果](.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
+| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/mineru-0.4.0.zip) | [另行安装 MinerU](.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
 
 <details>
 <summary><strong>连接 Zotero MCP 服务端</strong></summary>

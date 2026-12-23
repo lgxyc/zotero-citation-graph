@@ -13,6 +13,7 @@ function check(dir) {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if ([".git", ".serena", "node_modules", "build", ".venv", "__pycache__"].includes(entry.name)) continue;
 		const file = join(dir, entry.name);
+		if (file === join(".agents", "worktrees")) continue;
 		if (entry.isDirectory()) {
 			check(file);
 			continue;

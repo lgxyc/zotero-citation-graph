@@ -420,7 +420,7 @@ var CitationGraph = {
 			conferenceName: item.getField("conferenceName") || "",
 			authors: names,
 			tags: item.getTags().map(t => t.tag),
-			itemType: item.itemType,
+			itemType: Zotero.ItemTypes?.getName(item.itemTypeID) || item.itemType || "",
 			first_author: names.length ? names[0].split(",")[0].trim() : "",
 			year: CitationGraphResolver.yearOf(item),
 			venue,
@@ -636,8 +636,15 @@ var CitationGraph = {
 				}
 				return false;
 			},
-			saveDisplay(settings) {
-				Zotero.Prefs.set("citationgraph.display", JSON.stringify(settings));
+			saveDisplay(changes) {
+				let saved;
+				try {
+					saved = JSON.parse(self.pref("display", "{}"));
+				}
+				catch {
+					saved = {};
+				}
+				Zotero.Prefs.set("citationgraph.display", JSON.stringify({ ...saved, ...changes }));
 			},
 			selectItem(itemID) {
 				return self.selectItem(parseInt(itemID));
