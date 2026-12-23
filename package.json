@@ -8,15 +8,18 @@
     "build": "node scripts/build.mjs",
     "check": "node --check bootstrap.js && node --check content/reading.js && node --check content/preferences.js && node --check src/plugin.js && node --check src/resolver.js && node --check content/labels.js && node --check content/geometry.js && node --check content/graph.js && node --check content/relations.js",
     "lint": "eslint .",
-    "test": "node scripts/test.mjs && node --test tests/*.test.cjs",
+    "test": "node scripts/test.mjs && node --experimental-test-coverage --test-coverage-include=\"content/*.js\" --test-coverage-lines=60 --test-coverage-branches=90 --test-coverage-functions=90 --test tests/*.test.cjs",
     "preview": "echo 'open content/graph.html?dev#full (or #ego) in a browser'",
-    "verify": "npm run check && npm run lint && npm test && node scripts/check-project.mjs && npm run build"
+    "verify": "npm run check && npm run lint && npm test && node scripts/check-project.mjs && node scripts/check-skills.mjs && npm run build",
+    "test:browser": "node scripts/browser.mjs"
   },
   "author": "Zotero Citation Graph contributors",
   "license": "MIT",
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "eslint": "^9.0.0",
-    "globals": "^15.0.0"
+    "eslint-plugin-sonarjs": "^1.0.4",
+    "globals": "^15.0.0",
+    "playwright": "^1.62.1"
   }
 }

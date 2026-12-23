@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const { viewLinks, relationTo, neighbors, sharedAuthors } = vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../content/relations.js"), "utf8") + "\n({ viewLinks, relationTo, neighbors, sharedAuthors })");
+const { viewLinks, relationTo, neighbors, sharedAuthors } = vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../content/relations.js"), "utf8") + "\n({ viewLinks, relationTo, neighbors, sharedAuthors })", {}, { filename: path.resolve(__dirname, "../content/relations.js") });
 const papers = new Map(["A", "B", "C", "D"].map(id => [id, { id, authors: ["Pu, Qian", "LI, Min", "Li"] }]));
 const edges = [
 	{ source: "B", target: "A", directed: true },

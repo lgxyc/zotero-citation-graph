@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const { compile, paperCounts } = vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../content/filters.js"), "utf8") + "\nPaperFilters", { Map });
+const { compile, paperCounts } = vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../content/filters.js"), "utf8") + "\nPaperFilters", { Map }, { filename: path.resolve(__dirname, "../content/filters.js") });
 const papers = [
 	{ year: 2026, authors: ["A", "A"], title: "One", abstract: "Study", reading: { name: "精读" } },
 	{ year: 2026, authors: ["A", "B"], title: "Two", reading: { name: "浏览" } },

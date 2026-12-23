@@ -81,39 +81,6 @@ Use this decision tree before running commands:
 10. User asks to force a reparse: use `mineru parse --force` with the applicable tier from [Quality Tiers](#quality-tiers).
 11. User asks for Remote API usage or limits: use `mineru usage --json`.
 
-## Common Workflows
-
-### First read from a file
-
-```bash
-mineru parse "document.pdf" --tier advanced --json
-```
-
-Then answer from `content.content`. If `next_request` exists and the question needs more context, continue.
-
-### Continue progressively
-
-```bash
-mineru parse "book.pdf" --tier advanced --pages 1-10 --limit 12000 --json
-mineru read "doc:ab12cd3/tier:standard/page:11" --limit 12000 --json
-```
-
-Continue with returned `next_request.locator`.
-
-### Read or inspect a known location
-
-```bash
-mineru read "doc:ab12cd3/tier:standard/page:42" --context 1 --json
-mineru read "doc:ab12cd3/tier:standard/page:12/block:5" --format image --output ./page12-block5.png
-```
-
-### Search local library, then read
-
-```bash
-mineru search "liquidated damages" --min-tier basic --json
-mineru read "doc:ab12cd3/tier:standard/page:18" --json
-```
-
 ## Installation And Setup
 
 This skill requires MinerU `>=4.0,<5`. Before using any workflow, check whether the CLI is installed:
@@ -302,15 +269,6 @@ Default tier behavior:
   - In either case, recommend one option based on the user's goal and environment, and explain the reason for the recommendation.
   - When communicating in Chinese, use the Chinese tier name together with its identifier on first mention, for example, 标准解析 (`standard`).
 
-Examples:
-
-```bash
-mineru parse "paper.pdf" --tier basic
-mineru parse "paper.pdf" --tier standard
-mineru parse "paper.pdf" --tier advanced
-mineru parse "paper.pdf" --tier flash
-```
-
 ## Model Engines with Extras
 
 MinerU use neural network models for local `basic`, `standard`, and `advanced` parsing.
@@ -425,18 +383,17 @@ Do not install dependencies, download models, change config, or restart services
 
 ### Configure Managed Parse Server
 
-First, download the models for the target startup tier (`basic`, or `standard`).
-Replace `<tier>` with `basic` or `standard`.
+For a managed server, download and verify the startup models first. This example uses `standard`. Use `basic` instead for the basic tier.
 
 ```bash
-mineru-kit models download --tier <tier>
-mineru-kit models verify --tier <tier>
+mineru-kit models download --tier standard
+mineru-kit models verify --tier standard
 ```
 
 Then, set the managed server ceiling and enable managed mode. For `advanced` on MinerU 4.2.3, download and verify the `standard` models and set the ceiling to `advanced`.
 
 ```bash
-mineru config set parse_server.local.managed_tier <tier>
+mineru config set parse_server.local.managed_tier standard
 mineru config set parse_server.local.mode managed
 mineru server status --json
 ```
@@ -816,7 +773,7 @@ Agent rules:
 When `quality_tier_unavailable` or `no_engine` is returned for an active document-reading request:
 
 1. Run `mineru server status --json` to inspect locally available tiers and parse-server state.
-2. If no local quality tier is available, follow [Assess Local Hardware](#assess-local-hardware). Do not treat an unconfigured or disabled local parse server as proof that the hardware is unsupported.
+2. If no local quality tier is available, follow [Inspect Local Hardware](#inspect-local-hardware). Do not treat an unconfigured or disabled local parse server as proof that the hardware is unsupported.
 3. Present the currently available tiers. If hardware was assessed, also present the detected hardware and each applicable local tier's hardware status. Then follow the tier-choice guidance in the Quality Tiers section.
 4. Stop and wait for the user to choose a recovery path.
 5. Run only the selected path. If that path fails, report the failure and return to this decision gate with the remaining applicable choices.

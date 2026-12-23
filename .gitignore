@@ -13,3 +13,27 @@ __pycache__/
 /link-paper/
 .agents/link-paper/
 /.agents/worktrees/
+
+# Local Zotero data and profiles
+zotero.sqlite*
+.zotero-ft-*
+profiles.ini
+logins.json
+key4.db
+cookies.sqlite*
+/Zotero/storage/
+/Profiles/
+extensions.json
+addonStartup.json.lz4
+prefs.js
+!/prefs.js
+user.js
+.env.*
+!.env.example
+
+# Release archives
+/link-paper-*.zip
+/mineru-*.zip
+/zotero-mcp-*.zip
+/updates.json
+/SHA256SUMS

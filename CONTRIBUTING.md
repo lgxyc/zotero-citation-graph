@@ -6,9 +6,9 @@ Use Node.js 22, npm, Python 3.10+, unzip and the zip command. From the repositor
 npm ci && npm run verify
 ```
 
-For a browser preview, open [the full graph](content/graph.html?dev#full) or [the item pane](content/graph.html?dev#ego) locally. Both use sample data. For changes to Zotero integration, install the built XPI in a test profile. Include the Zotero version, steps you tried and any checks you could not run in the pull request.
+Run the browser checks with `npx playwright install chromium --only-shell` and `npm run test:browser`. For a browser preview, open [the full graph](content/graph.html?dev#full) or [the item pane](content/graph.html?dev#ego) locally. Both use sample data. For changes to Zotero integration, install the built XPI in a test profile. Include the Zotero version, steps you tried and any checks you could not run in the pull request.
 
-Keep regression tests small and use fictional records. For changes to relationship handling, check one-sided links, missing years and ties. For reading rules, check conflicting matches and the fallback. See the [architecture notes](docs/ARCHITECTURE.md) for the boundaries between the host and the graph.
+Keep regression tests small and use fictional records. See the [architecture notes](docs/ARCHITECTURE.md) for the boundaries between the host and the graph.
 
 ## Optional skills
 
