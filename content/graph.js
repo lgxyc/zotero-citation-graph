@@ -8,7 +8,7 @@
  * development harness injects a `host` object directly. Graph data is JSON.
  */
 
-/* global d3, PaperFilters, compactVenue, paperLabel, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+/* global d3, PaperFilters, compactVenue, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
 
 (function () {
 	"use strict";
@@ -874,7 +874,7 @@
 			const card = this.el.card;
 			const canvas = card.parentElement.getBoundingClientRect();
 			const anchor = node.getBoundingClientRect();
-			const prefix = n.title.match(/^(\d{2}-\d+)(?:\([^)]*\))?\s*[-–—]\s*/);
+			const prefix = paperPrefix(n.title);
 			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
 			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
 			const abstract = abstractText(n);

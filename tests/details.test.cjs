@@ -12,7 +12,7 @@ function details(fields = {}) {
 		querySelectorAll: () => []
 	};
 	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
-		location: { hash: "" }, neighbors: () => [], compactVenue: () => "Demo"
+		location: { hash: "" }, neighbors: () => [], compactVenue: () => "Demo", paperPrefix: () => null
 	});
 	const paper = { title: "Example", authors: [], notes: [], group: "Demo", label: "Lee", ...fields };
 	graph.el = { panel: { ...view }, card: { ...view }, paperTab: {} };
