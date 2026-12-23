@@ -29,7 +29,7 @@
 	const Full = {
 		host: null,
 		graph: null,
-		state: { layout: "force", authorID: null, hidden: new Set(), query: "", active: null, pinned: null },
+		state: { authorID: null, hidden: new Set(), query: "", active: null, pinned: null },
 		el: {},
 		sim: null,
 		zoom: null,
@@ -83,6 +83,7 @@
 			document.getElementById("boot").hidden = true;
 			app.innerHTML = `
 				<div class="canvas">
+					<div class="seg layout-switch" role="group" aria-label="图谱布局"><button disabled id="lay-force" data-layout="force" aria-pressed="true">关系图</button><button disabled id="lay-time" data-layout="timeline" aria-pressed="false">时间线</button></div>
 					<svg class="graph" id="svg" role="img" aria-label="文献关系图"></svg>
 					<div class="notice" id="notice" hidden></div>
 					<section id="paper-preview" aria-label="文献预览" hidden></section>
@@ -106,9 +107,6 @@
 						</details>
 						<details open><summary>筛选文献</summary>
 							<div id="paper-filters"></div>
-						</details>
-						<details open><summary>布局</summary>
-							<div class="seg" role="group" aria-label="布局"><button id="lay-force" aria-pressed="true">关系图</button><button id="lay-time" aria-pressed="false">时间线</button></div>
 						</details>
 						<details open><summary>显示</summary>
 							<label class="check"><input id="shared" type="checkbox" checked>显示共同作者</label>
@@ -211,9 +209,6 @@
 			this.el.graphTab.onclick = () => this.showPaper(false);
 			this.el.paperTab.onclick = () => this.showPaper(true);
 			this.el.scopes.onchange = e => this.load(e.target.value);
-			const pressed = (id, on) => document.getElementById(id).setAttribute("aria-pressed", on ? "true" : "false");
-			document.getElementById("lay-force").onclick = () => { this.state.layout = "force"; pressed("lay-force", true); pressed("lay-time", false); this.rebuild(); };
-			document.getElementById("lay-time").onclick = () => { this.state.layout = "timeline"; pressed("lay-force", false); pressed("lay-time", true); this.rebuild(); };
 			document.getElementById("shared").onchange = () => this.rebuild();
 			document.getElementById("author-filter").onchange = e => this.filterAuthor(e.target.value);
 			document.getElementById("clear-author").onclick = () => this.filterAuthor(null);
@@ -266,7 +261,7 @@
 				}
 				else if (e.target.id === "size") {
 					this.style();
-					if (this.state.layout === "timeline") this.layout();
+					if (this.settings.layout === "timeline") this.layout();
 					else {
 						this.spaceLabels(this.drawNodes);
 						this.tick();
@@ -282,6 +277,15 @@
 				try { await this.host.saveDisplay?.(this.settings); }
 				catch (e) { this.host.log("无法保存图谱设置 " + e); }
 			};
+			for (const button of document.querySelectorAll(".layout-switch button")) {
+				const layout = button.dataset.layout;
+				button.onclick = () => {
+					if (this.settings.layout === layout) return;
+					this.settings.layout = layout;
+					this.rebuild();
+					save();
+				};
+			}
 			form.onchange = save;
 			document.getElementById("reset-style").onclick = () => {
 				form.reset();
@@ -391,6 +395,7 @@
 				let saved;
 				try { saved = JSON.parse(graph.display || "{}"); }
 				catch { this.host.log("无法读取图谱设置，已使用默认值"); }
+				this.settings.layout = saved?.layout === "timeline" ? "timeline" : "force";
 				this.readTuning(saved);
 			}
 			this.graph = graph;
@@ -441,7 +446,12 @@
 		rebuild() {
 			this.hideCard();
 			this.stopPlayback();
-			const timeline = this.state.layout === "timeline";
+			const timeline = this.settings.layout === "timeline";
+			for (const button of document.querySelectorAll(".layout-switch button")) {
+				button.disabled = false;
+				button.setAttribute("aria-pressed", button.dataset.layout === this.settings.layout);
+			}
+			this.svg.attr("aria-label", timeline ? "文献时间线" : "文献关系图");
 			this.el.forces.disabled = timeline;
 			const scope = this.nodes.filter(n => !this.state.hidden.has(n.group));
 			const authorScope = this.state.authorID && sharedAuthors(scope).find(a => a.id === this.state.authorID);
@@ -495,9 +505,9 @@
 			ne.append("text").attr("class", "t");
 
 			ne.call(d3.drag()
-				.on("start", (e, d) => { if (this.state.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
-				.on("drag", (e, d) => { if (this.state.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
-				.on("end", e => { if (this.state.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
+				.on("start", (e, d) => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
+				.on("drag", (e, d) => { if (this.settings.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
+				.on("end", e => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
 			ne.on("mouseenter", (e, d) => {
 				if (!this.state.pinned) { this.state.active = d; this.paint(); }
 				this.hideCard();
@@ -553,7 +563,7 @@
 				this.gAxis.selectAll("*").remove();
 				return;
 			}
-			if (this.state.layout === "timeline") { this.layoutTimeline(this.papers); return; }
+			if (this.settings.layout === "timeline") { this.layoutTimeline(this.papers); return; }
 			this.gLanes.selectAll("*").remove();
 			this.gAxis.selectAll("*").remove();
 			const { distance, attraction, repulsion, center } = this.settings;
@@ -686,7 +696,7 @@
 			const vn = this.drawNodes;
 			if (!vn.length) return;
 			let x0, x1, y0, y1;
-			if (this.state.layout === "timeline" && this.timelineBox) ({ x0, x1, y0, y1 } = this.timelineBox);
+			if (this.settings.layout === "timeline" && this.timelineBox) ({ x0, x1, y0, y1 } = this.timelineBox);
 			else {
 				const box = this.gNodes.node().getBBox();
 				x0 = box.x - 12; x1 = box.x + box.width + 12;
@@ -699,7 +709,7 @@
 		},
 
 		style() {
-			const self = this, graph = this.graph, tl = this.state.layout === "timeline";
+			const self = this, graph = this.graph, tl = this.settings.layout === "timeline";
 			this.nodeSel.classed("author", n => !!n.papers).classed("paper", n => !n.papers)
 				.each(function (n) {
 					const r = self.radius(n), g = d3.select(this);

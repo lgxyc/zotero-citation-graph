@@ -95,7 +95,7 @@ test("display settings survive opening a new graph and do not change the graph d
 	const open = () => plugin.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
 	const host = open();
 	const before = JSON.parse(await host.getGraph());
-	const settings = { arrows: false, size: 1.75, distance: 255, center: 0, opacity: 100 };
+	const settings = { layout: "timeline", arrows: false, size: 1.75, distance: 255, center: 0, opacity: 100 };
 	host.saveDisplay(settings);
 	const after = JSON.parse(await open().getGraph());
 	assert.deepEqual(JSON.parse(after.display), settings);

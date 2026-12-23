@@ -12,7 +12,7 @@ Solid lines come from Zotero Related Items. An arrow points from the earlier pap
 
 Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. The item sidebar lists immediate neighbors.
 
-On the **图谱** tab, search for a title, author or venue. Switch between **关系图** (network) and **时间线** (timeline). Use the top-right button to collapse the sidebar.
+On the **图谱** tab, search for a title, author or venue. Use **关系图** (network) and **时间线** (timeline) above the canvas. The switch stays visible with the sidebar closed or a paper selected. The graph remembers your last layout. Use the top-right button to collapse the sidebar.
 
 - **Select a paper.** Its **文献** panel groups earlier neighbors in orange, later ones in blue-violet and uncertain ones in gray. The labels “参考文献” and “引用本文的文献” are inferred from dates. Hiding arrows leaves the groups unchanged. Press Esc or click empty space to clear the selection.
 - **Return to the source.** Click **打开 PDF** to open the local PDF in Zotero or return to its existing reader tab. **在 Zotero 中定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field.

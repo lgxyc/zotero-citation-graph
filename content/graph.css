@@ -101,8 +101,10 @@ label.check { display: inline-flex; align-items: center; gap: var(--space-sm); c
 #options .actions { padding-top: 8px; }
 
 /* ---------- canvas ---------- */
-.canvas { min-height: 0; flex: 1; position: relative; min-width: 0; }
-svg.graph { width: 100%; height: 100%; display: block; cursor: grab; }
+.canvas { display: flex; flex-direction: column; min-height: 0; flex: 1; position: relative; min-width: 0; }
+svg.graph { flex: 1; min-height: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+.layout-switch { align-self: center; margin: 8px 0 4px; background: var(--panel-2); }
+.layout-switch button { white-space: nowrap; min-width: 6em; }
 svg.graph:active { cursor: grabbing; }
 .lane rect { fill: var(--lane); }
 .lane text, .yearaxis text { fill: var(--muted); font-size: 11px; }

@@ -43,11 +43,11 @@
 
 **Follow an author.** Turn on coauthors and select a name to isolate their papers across collections. Dashed lines show authorship. Matching uses names, so check the metadata when two people share a name.
 
-**Replay the timeline.** Switch to **时间线** and press **播放动画**. Papers appear in publication order. A connection appears when both papers are visible. Papers with missing years appear last.
+**Replay the timeline.** Select **时间线** above the canvas and press **播放动画**. Papers appear in publication order. A connection appears when both papers are visible. Papers with missing years appear last.
 
 ![Timeline with Nova selected and its neighbors listed in the sidebar](assets/nova-timeline.png)
 
-Both views show the same fictional library. Select Nova (2023) to see two earlier papers, two later papers and one from the same year. [Try the sample locally](#development).
+Both screenshots come from Zotero 10.0.11 with the same fictional library. Select Nova (2023) to see two earlier papers, two later papers and one from the same year. [Try the sample locally](#development).
 
 ### Set your own reading rules
 
