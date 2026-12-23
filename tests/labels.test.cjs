@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const script = path.resolve(__dirname, "../content/labels.js");
-const paperLabel = vm.runInNewContext(fs.readFileSync(script, "utf8") + "\npaperLabel");
+const paperLabel = vm.runInNewContext(fs.readFileSync(script, "utf8") + "\npaperLabel", {}, { filename: path.resolve(__dirname, "../content/labels.js") });
 
 test("only an explicit Zotero short title supplies the paper name", () => {
 	const paper = {

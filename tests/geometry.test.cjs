@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const geometry = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../content/geometry.js"), "utf8") + "\nlinkGeometry");
+const geometry = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../content/geometry.js"), "utf8") + "\nlinkGeometry", {}, { filename: path.resolve(__dirname, "../content/geometry.js") });
 
 test("arrow tips clear the outer ring and remain wider than a highlighted line", () => {
 	const target = { x: 0, y: 0 };
