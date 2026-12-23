@@ -16,7 +16,7 @@ function fixture(items) {
 	const Zotero = {
 		Prefs: { get: () => undefined },
 		Date: { strToDate: year => ({ year }) },
-		Items: { getAll: async () => items, loadDataTypes: async () => {} },
+		Items: { get: () => ({ getNote: () => "<p>其他内容</p><p>摘要：示例摘要</p><p>其他段落</p>" }), getAll: async () => items, loadDataTypes: async () => {} },
 		Collections: { getByLibrary: () => [] },
 		CreatorTypes: { getPrimaryIDForType: () => 1 }
 	};
@@ -68,4 +68,12 @@ test("graph data carries the original abstract, tag names and item type for prev
 	assert.equal(node.abstract, "文本 <A> & B");
 	assert.equal(node.itemType, "conferencePaper");
 	assert.deepEqual(node.tags, ["语义检索"]);
+});
+
+test("use only a labeled note summary when the original abstract is missing", async () => {
+	const item = { ...paper(1, "a", 2025, []), getNotes: () => [2] };
+	const plugin = fixture([item]);
+	const node = (await plugin.buildGraph()).nodes[0];
+	assert.equal(node.abstract, "");
+	assert.equal(node.noteSummary, "示例摘要");
 });

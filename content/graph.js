@@ -23,6 +23,7 @@
 		</div>`;
 	const groupColor = (graph, name) => (graph.groups.find(g => g.name === name) || { color: "#888" }).color;
 	const visibleReadings = n => (n.reading?.matches || (n.reading ? [n.reading] : [])).filter(r => r.display !== "none");
+	const abstractText = n => n.abstract?.trim() || (n.noteSummary ? "笔记摘要 · " + n.noteSummary : "");
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
 	const readingMarks = n => {
@@ -859,7 +860,7 @@
 			const prefix = n.title.match(/^(\d{2}-\d+)(?:\([^)]*\))?\s*[-–—]\s*/);
 			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
 			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
-			const abstract = n.abstract?.trim();
+			const abstract = abstractText(n);
 			card.innerHTML = `
 				<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
 					<span>${esc(prefix?.[1] || n.group)}</span><button aria-label="关闭预览">×</button></header>
@@ -928,6 +929,7 @@
 				<h2 class="title">${esc(n.title)}</h2>
 				<div class="authors">${esc(n.authors.join("; "))}</div>
 				<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
+				${abstractText(n) ? `<div class="abstract">${esc(abstractText(n))}</div>` : ""}
 				<div class="links">
 					<button class="btn" id="open-pdf" data-open-pdf aria-live="polite">打开 PDF</button>
 					<button class="btn" id="select" data-select>在 Zotero 中定位</button>
@@ -937,7 +939,6 @@
 				${section("unknown", "同年或年份未知")}
 				${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
 					`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
-				${n.abstract ? `<details><summary>摘要</summary><div class="abstract">${esc(n.abstract)}</div></details>` : ""}
 				${n.notes.length ? `<details><summary>笔记（${n.notes.length}）</summary>${n.notes.map(t => `<div class="note">${esc(t)}</div>`).join("")}</details>` : ""}`;
 			panel.querySelector(".short-label input").onclick = e => e.target.select();
 			panel.querySelector(".dismiss").onclick = () => this.pin(null);

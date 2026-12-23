@@ -400,6 +400,8 @@ var CitationGraph = {
 			let note = Zotero.Items.get(id);
 			if (note) notes.push(this.noteText(note.getNote()));
 		}
+		const abstract = item.getField("abstractNote") || "";
+		const noteSummary = abstract.trim() ? "" : notes.join("\n").match(/^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im)?.[1].trim() || "";
 		let venue = "";
 		for (let field of ["publicationTitle", "proceedingsTitle", "conferenceName", "bookTitle", "publisher"]) {
 			try {
@@ -425,7 +427,7 @@ var CitationGraph = {
 			year: CitationGraphResolver.yearOf(item),
 			venue,
 			url: item.getField("url") || "",
-			abstract: item.getField("abstractNote") || "",
+			abstract, noteSummary,
 			notes,
 			reading: CGReading.resolve(config, item, Zotero),
 			group

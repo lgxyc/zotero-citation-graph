@@ -37,7 +37,7 @@
 
 ## Explore a research thread
 
-**Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover over a paper to preview its abstract and expand longer text.
+**Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover over a paper to preview its abstract and expand longer text. The paper panel also shows the abstract. If the field is empty, both views use a note paragraph labeled “摘要:” or “Abstract:” and identify its source.
 
 **Start with a paper.** Click a node to bring its neighbors into focus. The sidebar groups them by publication year and lets you open the PDF or locate the item in Zotero.
 

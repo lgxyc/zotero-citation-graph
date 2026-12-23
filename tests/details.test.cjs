@@ -1,0 +1,33 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function details(fields = {}) {
+	const source = fs.readFileSync(path.join(__dirname, "../content/graph.js"), "utf8");
+	const box = { getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, right: 20 }) };
+	const view = {
+		...box, parentElement: box, style: {}, querySelector: () => ({ nextElementSibling: {} }),
+		querySelectorAll: () => []
+	};
+	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
+		location: { hash: "" }, neighbors: () => [], compactVenue: () => "Demo"
+	});
+	const paper = { title: "Example", authors: [], notes: [], group: "Demo", label: "Lee", ...fields };
+	graph.el = { panel: { ...view }, card: { ...view }, paperTab: {} };
+	graph.graph = { groups: [] };
+	graph.authors = [];
+	graph.gNodes = { node: () => ({ querySelector: () => null }) };
+	graph.showCard(box, paper);
+	graph.renderPanel(paper);
+	return [graph.el.card.innerHTML, graph.el.panel.innerHTML];
+}
+
+test("preview and details distinguish notes from the original abstract", () => {
+	for (const html of details({ noteSummary: "<sample>" })) assert.match(html, /笔记摘要.*&lt;sample&gt;/s);
+	for (const html of details({ abstract: "Original", noteSummary: "Fallback" })) {
+		assert.match(html, /Original/);
+		assert.doesNotMatch(html, /Fallback/);
+	}
+});
