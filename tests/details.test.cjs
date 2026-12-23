@@ -39,3 +39,7 @@ test("both views show all distinct tags as text", () => {
 	}
 	for (const html of details()) assert.doesNotMatch(html, /paper-tags/);
 });
+
+test("keep the copyable label accessible without a visible caption", () => {
+	assert.match(details()[1], /<label class="short-label"><input aria-label="文献短标签" readonly value="Lee"/);
+});

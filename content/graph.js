@@ -930,7 +930,7 @@
 			panel.innerHTML = `
 				<button class="btn dismiss" aria-label="关闭详情">×</button><div><span class="badge" style="--c:${groupColor(graph, n.group)}"><span class="dot"></span>${esc(shortTitle(n.group, 40))}</span></div>
 				${readingMarks(n)}
-				<label class="short-label">文献短标签<input readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
+				<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
 				<h2 class="title">${esc(n.title)}</h2>
 				<div class="authors">${esc(n.authors.join("; "))}</div>
 				<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
