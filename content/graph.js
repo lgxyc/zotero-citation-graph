@@ -978,8 +978,7 @@
 				${focus ? `<button class="entry focus" data-id="${esc(focus.id)}" title="${esc(readingTitle(focus))}">本文\u2003${esc(withIcon(focus, paperLabel(focus)))}</button>` : ""}
 				${related.map(({ other: node }) =>
 					`<button class="entry" data-id="${esc(node.id)}" title="${esc(readingTitle(node))}"><span style="--c:${groupColor(g, node.group)}">${esc(withIcon(node, paperLabel(node)))}</span></button>`
-				).join("") || "<div class='empty'>暂无直接关联文献</div>"}
-				<div class="foot">仅显示库内文献，点击可在 Zotero 中定位。</div>`;
+				).join("") || "<div class='empty'>暂无直接关联文献</div>"}`;
 			app.querySelector("#open").onclick = () => this.host.openFull();
 			app.querySelectorAll(".entry").forEach(button => {
 				button.onclick = () => this.host.selectItem(byID.get(button.dataset.id).id);

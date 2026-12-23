@@ -163,7 +163,6 @@ svg.graph:active { cursor: grabbing; }
 .ego .head b { color: var(--ink); }
 .ego .head .spacer { flex: 1; }
 .ego .head button.btn { padding: 2px 8px; font-size: .76rem; }
-.ego .foot { font-size: .72rem; color: var(--muted); }
 .ego .empty { font-size: .8rem; color: var(--muted); padding: 6px 0; }
 
 .chip { border-color: transparent; padding: 3px 7px; border-radius: var(--control-radius); }
