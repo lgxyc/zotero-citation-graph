@@ -2,6 +2,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+const ignored = execFileSync("git", ["ls-files", "-ci", "-z", "--exclude-per-directory=.gitignore"], { encoding: "utf8" });
+if (ignored) {
+	throw Error("Remove ignored files from the index with git rm --cached -- <path>:\n" + ignored.split("\0").join("\n"));
+}
+
 for (const name of ["link-paper", "mineru", "zotero-mcp"]) {
 	const folder = ".agents/skills/" + name;
 	const skill = readFileSync(folder + "/SKILL.md", "utf8").split(/^---\s*$/m)[1];
