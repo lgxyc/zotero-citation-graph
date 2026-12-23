@@ -29,4 +29,4 @@ For a paper, try “Use MinerU to check the equation on page 8 of paper.pdf. Quo
 
 ## Distribution
 
-This archive includes the original [MinerU skill](SKILL.md). Install the MinerU executable and any required models separately. The separately installed software is governed by the [MinerU license](https://github.com/opendatalab/MinerU/blob/master/LICENSE.md).
+This archive includes the [MinerU skill](SKILL.md). Install the MinerU executable and any required models separately. The separately installed software is governed by the [MinerU license](https://github.com/opendatalab/MinerU/blob/master/LICENSE.md).

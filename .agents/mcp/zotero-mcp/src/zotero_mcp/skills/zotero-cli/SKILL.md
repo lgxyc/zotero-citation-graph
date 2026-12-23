@@ -23,16 +23,9 @@ running Zotero, an enabled local API, and write authorization.
 
 ## Always pass --json when you will read the output
 
-Default output is markdown for humans. `--json` gives you one object per
-invocation with a stable shape, so you never parse prose:
-
-```json
-{"ok": true, "command": "search", "schema": 1, "data": {...}}
-{"ok": false, "command": "search", "schema": 1, "error": {"message": "...", "code": "..."}}
-```
-
-Both go to **stdout**; `[INFO]`/`[WARN]` diagnostics go to stderr. Check `ok`
-before using `data`. Run `zotero-cli --json-schema` for the full contract.
+For the response fields, run `zotero-cli --json-schema`. Read the JSON object
+from stdout and keep stderr diagnostics separate. Check `ok` before using
+`data`. On failure, inspect `error.code` and report `error.message`.
 
 ## The core loop
 
