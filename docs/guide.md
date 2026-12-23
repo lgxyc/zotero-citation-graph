@@ -10,12 +10,14 @@ Solid lines come from Zotero Related Items. An arrow points from the earlier pap
 
 ## Explore
 
-Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. The item sidebar lists immediate neighbors.
+Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. In the item sidebar, click **完整图谱** to select the current paper and highlight its direct neighbors and links in the active collection, saved search or library. This reuses an open graph tab for the same scope.
+
+Both hover previews and paper details show all item tags and the full abstract. If the abstract field is empty, the graph checks note paragraphs starting with “摘要:” or “Abstract:”, then the local PDF text index. For unindexed local PDFs it reads the first page. Note and PDF excerpts are labeled by source. Extraction requires recognizable abstract boundaries and leaves library records unchanged.
 
 On the **筛选** tab, search for a title, author or venue. Use **关系图** (network) and **时间线** (timeline) above the canvas. The switch stays visible with the sidebar closed or a paper selected. The graph remembers your last layout. Use the top-right button to collapse the sidebar.
 
 - **Select a paper.** Its **文献** panel groups earlier neighbors in orange, later ones in blue-violet and uncertain ones in gray. The groups describe publication order only. Hiding arrows leaves the groups unchanged. Press Esc or click empty space to clear the selection.
-- **Return to the source.** Click **打开 PDF** to open the local PDF in Zotero or return to its existing reader tab. **在 Zotero 中定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field.
+- **Return to the source.** Click **打开 PDF** to open the local PDF in Zotero or return to its existing reader tab. **在 Zotero 中定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field. A leading paper number in the title appears in the label, for example `Lee等(sp'2024,06-023)`.
 - **Follow an author.** Dashed lines connect papers to a shared author. Enable author nodes under **筛选 → 共同作者**. Select a name or use the author menu to filter. Hiding author nodes keeps this filter active. Clear it with ×. Names must match across at least two papers, so identical names can merge people and spelling variants can split them.
 - **Watch the sequence.** Click **播放动画** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
 - **Adjust the view.** Under **设置 → 外观**, change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认外观和力度** resets these controls.
