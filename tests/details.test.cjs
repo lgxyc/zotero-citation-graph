@@ -57,3 +57,11 @@ test("reserve the preview footer for the same actions as the panel", () => {
 	assert.match(footer, /data-open-pdf.*data-select/s);
 	assert.ok(panel.includes(footer));
 });
+
+test("long abstracts are fully expanded in both views", () => {
+	const abstract = "Full text. ".repeat(100).trim();
+	for (const html of details({ abstract })) {
+		assert.ok(html.includes(abstract));
+		assert.doesNotMatch(html, /clamped|展开摘要|<details/);
+	}
+});

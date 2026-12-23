@@ -876,30 +876,13 @@
 					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
 					${readingMarks(n)}
 					${paperTags(n)}
-					${abstract ? `<div id="preview-abstract" class="clamped">${esc(abstract)}</div>
-						<button aria-controls="preview-abstract" aria-expanded="false" hidden>展开摘要</button>` : ""}
+					${abstract ? `<div id="preview-abstract">${esc(abstract)}</div>` : ""}
 				</div>
 				<footer>${paperActions}</footer>`;
 			card.querySelector("header button").onclick = () => this.hideCard();
 			this.bindPaperActions(card, n);
 			card.hidden = false;
 			card.scrollTop = 0;
-			const position = () => {
-				const y = anchor.top - canvas.top - 24;
-				card.style.top = Math.max(8, Math.min(y, canvas.height - card.offsetHeight - 8)) + "px";
-			};
-			if (abstract) {
-				const text = card.querySelector("#preview-abstract");
-				const toggle = text.nextElementSibling;
-				toggle.hidden = text.scrollHeight <= text.clientHeight;
-				toggle.onclick = () => {
-					const collapsed = text.classList.toggle("clamped");
-					toggle.setAttribute("aria-expanded", String(!collapsed));
-					toggle.textContent = collapsed ? "展开摘要" : "收起摘要";
-					position();
-					if (!collapsed) text.parentElement.scrollTop = 0;
-				};
-			}
 			const right = anchor.right - canvas.left + 8;
 			const left = anchor.left - canvas.left - card.offsetWidth - 8;
 			const fitsRight = right + card.offsetWidth <= canvas.width - 8;
@@ -907,7 +890,8 @@
 			const preferLeft = pinned && pinned.left > anchor.left;
 			const x = fitsRight && !(preferLeft && left >= 8) ? right : left;
 			card.style.left = Math.max(8, x) + "px";
-			position();
+			const y = anchor.top - canvas.top - 24;
+			card.style.top = Math.max(8, Math.min(y, canvas.height - card.offsetHeight - 8)) + "px";
 		},
 
 		// ---------------------------------------------------------------- side panel

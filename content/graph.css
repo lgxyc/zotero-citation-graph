@@ -146,7 +146,8 @@ svg.graph:active { cursor: grabbing; }
 .panel .links { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; align-items: center; }
 .panel h3 { font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 5px; }
 .panel p { margin: 0 0 8px; }
-.panel .abstract, .panel .note { font-size: var(--text-body); color: var(--ink-soft); max-height: 200px; overflow: auto; padding-right: 6px; border-left: 2px solid var(--rule); padding-left: 10px; white-space: pre-wrap; }
+.panel .abstract, .panel .note { font-size: var(--text-body); color: var(--ink-soft); padding-right: 6px; border-left: 2px solid var(--rule); padding-left: 10px; white-space: pre-wrap; }
+.panel .note { max-height: 200px; overflow: auto; }
 .panel .abstract { margin-top: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .panel .note + .note { margin-top: 8px; }
 .panel [data-relation] h3 { color: var(--relation); }
@@ -196,7 +197,6 @@ svg.graph:active { cursor: grabbing; }
 #paper-preview h2 { margin: 6px 0; font-size: var(--text-body); font-weight: 600; line-height: 1.4; text-wrap: pretty; }
 #paper-preview .byline { color: var(--ink-soft); }
 #preview-abstract { margin-top: 10px; white-space: pre-line; line-height: 1.6; }
-#preview-abstract.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 #paper-preview footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
 
 .graph .future:not(:hover, .reveal, .highlight) { opacity:.12; filter:grayscale(1); }
@@ -246,5 +246,3 @@ button.btn.dismiss { border: none; background: transparent; color: var(--ink-sof
 button.btn[data-open-pdf] { color: var(--paper); background: var(--accent); border-color: transparent; font-weight: 600; }
 button.btn[data-open-pdf]:enabled:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); color: var(--paper); }
 button.btn[data-select]:enabled:hover { border-color: var(--accent); }
-#paper-preview [aria-controls="preview-abstract"] { color: var(--accent); font-weight: 600; border: 0; background: none; padding: 5px 0; cursor: pointer; }
-#paper-preview [aria-controls="preview-abstract"]:hover { text-decoration: underline; }
