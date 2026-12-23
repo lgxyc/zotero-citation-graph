@@ -1,0 +1,44 @@
+.paper-filters { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); font-variant-numeric: tabular-nums; }
+.paper-filters input:not([type=checkbox]) {
+  min-width: 0; width: 100%; padding: 5px var(--space-md); background: var(--panel);
+  border: 1px solid var(--rule); border-radius: var(--control-radius); font-size: var(--text-secondary);
+}
+.paper-filters button { border: none; background: transparent; color: var(--ink-soft); cursor: pointer; border-radius: var(--control-radius); }
+.paper-filters button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.paper-filters .facet-years { display: flex; align-items: center; gap: 5px; color: var(--ink-soft); }
+#options .paper-filters details { border-bottom: 0; border-top: 1px solid var(--rule); padding: 2px 0; }
+#options .paper-filters summary { padding: var(--space-sm) 0; font-weight: 550; }
+#options .paper-filters summary:hover { color: var(--accent); }
+.facet-chips { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.facet-chips:empty { display: none; }
+.facet-chips button {
+  display: flex; align-items: center; max-width: 100%; text-align: left; overflow-wrap: anywhere;
+  padding: 3px 6px; font-size: var(--text-secondary); color: var(--accent); background: var(--panel-2);
+}
+.facet-chips button::after { content: "×"; margin-left: 6px; font-size: 15px; line-height: 1; }
+.facet-chips button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.facet-options { overflow: auto; max-height: 192px; scrollbar-width: thin; }
+.facet-options > div { display: flex; gap: 6px; padding: 2px; align-items: center; border-radius: var(--control-radius); }
+.facet-options > div:is(:hover, :focus-within) { background: var(--panel); }
+.facet-options label { min-width: 0; flex: 1; display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; cursor: pointer; }
+.facet-options input[type=checkbox] { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.status-swatch { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.status-count { color: var(--ink-soft); font-size: var(--text-secondary); }
+.facet-options button { flex: none; width: 24px; height: 24px; padding: 0; font-size: 17px; line-height: 1; }
+.facet-options [data-mode=include] { color: var(--accent); background: var(--panel-2); }
+.facet-options button:hover, .paper-filters [data-mode=exclude] {
+  color: var(--earlier); background: color-mix(in srgb, var(--earlier) 10%, transparent);
+}
+.facet-options button[aria-pressed=true] { color: var(--paper); background: var(--earlier); }
+.distribution { display: flex; gap: 3px; overflow-x: auto; scrollbar-width: thin; }
+.distribution button {
+  flex: 1 0 32px; height: 86px; display: flex; flex-direction: column; align-items: center; justify-content: end;
+  gap: 3px; padding: 3px 0; font-size: var(--text-caption); white-space: nowrap;
+}
+.distribution button span:first-child { order: -1; font-weight: 600; color: var(--ink); }
+.distribution button::before {
+  content: ""; height: var(--height); width: min(80%, 40px);
+  background: color-mix(in srgb, var(--accent) 45%, var(--panel)); border-radius: 3px 3px 0 0;
+}
+.distribution button:is(:hover, :focus-visible, [aria-pressed=true])::before { background: var(--accent); }
+.distribution button[aria-pressed=true] { color: var(--accent); font-weight: 600; background: var(--panel-2); }

@@ -8,7 +8,7 @@
  * development harness injects a `host` object directly. Graph data is JSON.
  */
 
-/* global d3, paperLabel, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+/* global d3, PaperFilters, compactVenue, paperLabel, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
 
 (function () {
 	"use strict";
@@ -85,6 +85,7 @@
 				<div class="canvas">
 					<svg class="graph" id="svg" role="img" aria-label="文献关系图"></svg>
 					<div class="notice" id="notice" hidden></div>
+					<section id="paper-preview" aria-label="文献预览" hidden></section>
 				</div>
 				<button id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
 					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -102,6 +103,9 @@
 							<div id="sub" aria-live="polite"></div>
 							<input id="search" type="search" placeholder="搜索论文、作者或刊会" aria-label="搜索图谱">
 							<div class="legend" id="legend"></div>
+						</details>
+						<details open><summary>筛选文献</summary>
+							<div id="paper-filters"></div>
 						</details>
 						<details open><summary>布局</summary>
 							<div class="seg" role="group" aria-label="布局"><button id="lay-force" aria-pressed="true">关系图</button><button id="lay-time" aria-pressed="false">时间线</button></div>
@@ -142,6 +146,12 @@
 				panel: document.getElementById("panel"), notice: document.getElementById("notice"),
 				search: document.getElementById("search")
 			};
+			const card = this.el.card = document.getElementById("paper-preview");
+			card.onmouseenter = () => clearTimeout(this.cardTimer);
+			card.onmouseleave = () => { if (!card.querySelector(":focus-visible")) this.hideCard(); };
+			card.onfocusout = e => {
+				if (!card.contains(e.relatedTarget) && !card.matches(":hover")) this.hideCard();
+			};
 			this.svg = d3.select("#svg");
 			const defs = this.svg.append("defs");
 			this.arrows = defs.selectAll("marker").data([null, "earlier", "later"]).join("marker")
@@ -156,6 +166,7 @@
 			this.gNodes = this.root.append("g");
 
 			this.zoom = d3.zoom().scaleExtent([0.2, 4]).on("zoom", e => {
+				this.hideCard();
 				this.root.attr("transform", e.transform);
 				if (this.scale !== e.transform.k) {
 					this.scale = e.transform.k;
@@ -171,6 +182,7 @@
 			this.bindControls();
 			this.bindTuning();
 			window.addEventListener("resize", () => {
+				this.hideCard();
 				this.measure();
 				if (this.graph) this.layout();
 			});
@@ -207,6 +219,8 @@
 			document.getElementById("clear-author").onclick = () => this.filterAuthor(null);
 			document.addEventListener("keydown", e => {
 				if (e.key !== "Escape") return;
+				if (!this.el.card.hidden) return this.hideCard();
+				clearTimeout(this.cardTimer);
 				if (this.playback) this.stopPlayback();
 				else if (this.state.pinned) this.pin(null);
 				else if (this.state.authorID) this.filterAuthor(null);
@@ -383,6 +397,7 @@
 			this.nodes = graph.nodes.map(n => ({ ...n, label: paperLabel(n), ...oldPos.get(n.id) }));
 			this.byID = new Map(this.nodes.map(n => [n.id, n]));
 			this.links = viewLinks(graph.edges, this.byID);
+			this.filters = PaperFilters.mount(document.getElementById("paper-filters"), this.nodes, () => this.rebuild());
 			this.state.pinned = pinnedID ? this.byID.get(pinnedID) || null : null;
 			this.state.active = this.state.pinned;
 			this.state.hidden = new Set([...this.state.hidden].filter(g => graph.groups.some(x => x.name === g)));
@@ -424,12 +439,19 @@
 
 		// ---------------------------------------------------------------- layout
 		rebuild() {
+			this.hideCard();
 			this.stopPlayback();
 			const timeline = this.state.layout === "timeline";
 			this.el.forces.disabled = timeline;
-			const papers = this.nodes.filter(n => !this.state.hidden.has(n.group));
+			const scope = this.nodes.filter(n => !this.state.hidden.has(n.group));
+			const authorScope = this.state.authorID && sharedAuthors(scope).find(a => a.id === this.state.authorID);
+			this.filters.setScope(authorScope ? authorScope.papers : scope);
+			const papers = scope.filter(n => this.filters.matches(n));
 			const enabled = document.getElementById("shared").checked;
 			this.authors = sharedAuthors(papers).sort((a, b) => b.papers.length - a.papers.length || a.label.localeCompare(b.label));
+			if (authorScope && !this.authors.some(a => a.id === authorScope.id)) {
+				this.authors.push({ ...authorScope, papers: authorScope.papers.filter(n => this.filters.matches(n)) });
+			}
 			const chosen = this.authors.find(a => a.id === this.state.authorID);
 			this.state.authorID = chosen?.id || null;
 			const filter = document.getElementById("author-filter");
@@ -443,7 +465,11 @@
 			this.papers = chosen ? chosen.papers : papers;
 			this.years = [...new Set(this.papers.map(n => n.year || Infinity))].sort((a, b) => a - b);
 			this.el.animate.disabled = this.years.length < 2;
-			this.drawAuthors = enabled ? (chosen ? [chosen] : this.authors) : [];
+			if (this.nodes.length) {
+				this.el.notice.hidden = !!this.papers.length;
+				if (!this.papers.length) this.showNotice("没有匹配的文献", "请调整侧栏中的分类或筛选条件。");
+			}
+			this.drawAuthors = enabled && this.papers.length ? (chosen ? [chosen] : this.authors) : [];
 			const visible = new Set(this.papers);
 			this.paperLinks = this.links.filter(l => visible.has(l.source) && visible.has(l.target));
 			const authorship = this.drawAuthors.flatMap(source => source.papers.map(target => ({ source, target, directed: false })));
@@ -472,15 +498,25 @@
 				.on("start", (e, d) => { if (this.state.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0.25).restart(); d.fx = d.x; d.fy = d.y; })
 				.on("drag", (e, d) => { if (this.state.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
 				.on("end", e => { if (this.state.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
-			ne.on("mouseenter", (e, d) => { if (!this.state.pinned) { this.state.active = d; this.paint(); } })
-				.on("mouseleave", () => { if (!this.state.pinned) { this.state.active = null; this.paint(); } })
+			ne.on("mouseenter", (e, d) => {
+				if (!this.state.pinned) { this.state.active = d; this.paint(); }
+				this.hideCard();
+				const anchor = e.currentTarget;
+				if (!d.papers && !e.buttons) this.cardTimer = setTimeout(() => this.showCard(anchor, d), 280);
+			})
+				.on("mouseleave", () => {
+					if (!this.state.pinned) { this.state.active = null; this.paint(); }
+					clearTimeout(this.cardTimer);
+					if (!this.el.card.hidden) this.cardTimer = setTimeout(() => this.hideCard(), 220);
+				})
 				.on("click", (e, d) => {
 					e.stopPropagation();
 					if (d.papers) this.filterAuthor(this.state.authorID === d.id ? null : d.id);
 					else this.pin(this.state.pinned === d ? null : d);
 				});
 			this.nodeSel = ne.merge(this.nodeSel);
-			this.nodeSel.select("title").text(n => n.papers ? n.label + " · " + n.papers.length + " 篇文献" : readingTitle(n));
+			this.nodeSel.select("title").text(n => n.papers ? n.label + " · " + n.papers.length + " 篇文献" : "");
+			this.nodeSel.attr("aria-label", n => n.papers ? n.label : readingTitle(n));
 			this.svg.classed("timeline", timeline)
 				.classed("dense", this.paperLinks.length > 3 * this.papers.length);
 			this.style();
@@ -492,6 +528,7 @@
 		},
 
 		pin(node) {
+			this.hideCard();
 			if (this.playback) this.stopPlayback();
 			this.state.pinned = node;
 			this.state.active = node;
@@ -722,6 +759,76 @@
 			this.nodeSel.attr("transform", n => `translate(${n.x},${n.y})`);
 		},
 
+		bindPaperActions(container, n) {
+			const pdf = container.querySelector("[data-open-pdf]");
+			pdf.onclick = async () => {
+				pdf.disabled = true;
+				try {
+					pdf.textContent = await this.host.openPDF(n.id) ? "打开 PDF" : "暂无 PDF";
+				}
+				catch (error) {
+					pdf.textContent = "重试打开 PDF";
+					this.host.log(String(error));
+				}
+				finally {
+					pdf.disabled = false;
+				}
+			};
+			container.querySelector("[data-select]").onclick = () => this.host.selectItem(n.id);
+		},
+
+		hideCard() {
+			clearTimeout(this.cardTimer);
+			this.el.card.hidden = true;
+		},
+
+		showCard(node, n) {
+			const card = this.el.card;
+			const canvas = card.parentElement.getBoundingClientRect();
+			const anchor = node.getBoundingClientRect();
+			const prefix = n.title.match(/^(\d{2}-\d+)(?:\([^)]*\))?\s*[-–—]\s*/);
+			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
+			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
+			const abstract = n.abstract?.trim();
+			const mark = visibleReading(n);
+			card.innerHTML = `
+				<header><strong title="${esc(n.venue)}">${esc(venue || "未知刊会")}</strong>
+					<span>${esc(prefix?.[1] || n.group)}</span><button aria-label="关闭预览">×</button></header>
+				<div class="preview-body">
+					<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
+					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
+					${abstract ? `<div id="preview-abstract" class="clamped">${esc(abstract)}</div>
+						<button aria-controls="preview-abstract" aria-expanded="false" hidden>展开摘要</button>` : ""}
+				</div>
+				<footer><span>${mark ? `<i style="background:${esc(mark.color)}"></i>${esc(mark.name)}` : ""}</span>
+					<button data-open-pdf aria-live="polite">打开 PDF</button>
+					<button data-select title="在 Zotero 中定位" aria-label="在 Zotero 中定位">定位</button></footer>`;
+			card.querySelector("header button").onclick = () => this.hideCard();
+			this.bindPaperActions(card, n);
+			card.hidden = false;
+			card.scrollTop = 0;
+			const position = () => {
+				const y = anchor.top - canvas.top - 24;
+				card.style.top = Math.max(8, Math.min(y, canvas.height - card.offsetHeight - 8)) + "px";
+			};
+			if (abstract) {
+				const text = card.querySelector("#preview-abstract");
+				const toggle = text.nextElementSibling;
+				toggle.hidden = text.scrollHeight <= text.clientHeight;
+				toggle.onclick = () => {
+					const collapsed = text.classList.toggle("clamped");
+					toggle.setAttribute("aria-expanded", String(!collapsed));
+					toggle.textContent = collapsed ? "展开摘要" : "收起摘要";
+					position();
+					if (!collapsed) text.parentElement.scrollTop = 0;
+				};
+			}
+			const right = anchor.right - canvas.left + 8;
+			const left = anchor.left - canvas.left - card.offsetWidth - 8;
+			card.style.left = Math.max(8, right + card.offsetWidth <= canvas.width - 8 ? right : left) + "px";
+			position();
+		},
+
 		// ---------------------------------------------------------------- side panel
 		renderPanel(n) {
 			const panel = this.el.panel, graph = this.graph;
@@ -749,8 +856,8 @@
 				<div class="authors">${esc(n.authors.join("; "))}</div>
 				<div class="venue">${esc([n.venue, n.year].filter(Boolean).join(" · "))}</div>
 				<div class="links">
-					<button class="btn" id="open-pdf" aria-live="polite">打开 PDF</button>
-					<button class="btn" id="select">在 Zotero 中定位</button>
+					<button class="btn" id="open-pdf" data-open-pdf aria-live="polite">打开 PDF</button>
+					<button class="btn" id="select" data-select>在 Zotero 中定位</button>
 				</div>
 				${section("earlier", "参考文献")}
 				${section("later", "引用本文的文献")}
@@ -762,21 +869,7 @@
 			panel.querySelector(".short-label input").onclick = e => e.target.select();
 			panel.querySelector(".dismiss").onclick = () => this.pin(null);
 			panel.querySelectorAll(".rel button").forEach(b => b.addEventListener("click", () => this.pin(this.byID.get(b.dataset.id))));
-			const pdf = panel.querySelector("#open-pdf");
-			pdf.onclick = async () => {
-				pdf.disabled = true;
-				try {
-					pdf.textContent = await this.host.openPDF(n.id) ? "打开 PDF" : "暂无 PDF";
-				}
-				catch (error) {
-					pdf.textContent = "重试打开 PDF";
-					this.host.log(String(error));
-				}
-				finally {
-					pdf.disabled = false;
-				}
-			};
-			panel.querySelector("#select").onclick = () => this.host.selectItem(n.id);
+			this.bindPaperActions(panel, n);
 			panel.querySelectorAll("[data-author]").forEach(b => b.onclick = () => this.filterAuthor(b.dataset.author));
 			panel.scrollTop = 0;
 		}

@@ -24,6 +24,8 @@
 		["Ito", "Wave", 2022, 0]
 	].map(([author, shortTitle, year, group, collaborator, reading], i) => ({
 		id: String(i + 1), first_author: author, title: shortTitle + " · " + groups[group].name,
+		abstract: i === 0 ? "本文研究如何从论文之间的引用关系中识别研究方向。我们将论文表示为节点，将文献之间的关联表示为边，结合发表年份追踪主题的演化。通过比较不同时间窗口内的相邻节点，我们分析共同作者对研究方向之间联系的影响，并讨论缺失年份和稀疏关联对结果的影响。实验分别考察了分类规模、时间跨度与作者重名对结果稳定性的影响。我们进一步将同一文库按年份划分为训练集和测试集，检验早期的引用关系能否预测后续研究之间的联系。最后，我们分析了跨领域引用较少的主题，并给出若干需要人工核对的案例。" : i === 1 ? "本文考察语义检索中的跨领域迁移。" : "",
+		tags: [groups[group].name], itemType: "conferencePaper",
 		shortTitle, year, venue: ["ICML", "ACL", "KDD"][group], reading,
 		authors: [author + ", An", collaborator].filter(Boolean), notes: [], group: groups[group].name
 	}));

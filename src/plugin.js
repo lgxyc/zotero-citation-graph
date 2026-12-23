@@ -419,6 +419,8 @@ var CitationGraph = {
 			journalAbbreviation: item.getField("journalAbbreviation") || "",
 			conferenceName: item.getField("conferenceName") || "",
 			authors: names,
+			tags: item.getTags().map(t => t.tag),
+			itemType: item.itemType,
 			first_author: names.length ? names[0].split(",")[0].trim() : "",
 			year: CitationGraphResolver.yearOf(item),
 			venue,

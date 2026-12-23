@@ -56,3 +56,16 @@ test("ego reads current links in both directions and omits non-neighbours' links
 	items[2] = paper(3, "c", 2021, []);
 	assert.deepEqual(edges(await plugin.buildEgoGraph(items[0])), [{ source: "1", target: "2", directed: true }]);
 });
+
+test("graph data carries the original abstract, tag names and item type for preview and facets", async () => {
+	const item = {
+		...paper(1, "a", 2025, []),
+		itemType: "conferencePaper",
+		getTags: () => [{ tag: "语义检索", type: 1 }],
+		getField: field => field === "abstractNote" ? "文本 <A> & B" : ""
+	};
+	const { nodes: [node] } = await fixture([item]).buildGraph();
+	assert.equal(node.abstract, "文本 <A> & B");
+	assert.equal(node.itemType, "conferencePaper");
+	assert.deepEqual(node.tags, ["语义检索"]);
+});

@@ -1,0 +1,213 @@
+"use strict";
+
+globalThis.PaperFilters = (() => {
+	const facets = { progress: "阅读状态", outlet: "期刊与会议", authors: "作者", tags: "标签", kind: "文献类型" };
+	const kinds = { journalArticle: "期刊论文", conferencePaper: "会议论文", preprint: "预印本", report: "报告", book: "图书", bookSection: "书籍章节", thesis: "学位论文", webpage: "网页" };
+
+	function values(n, key) {
+		switch (key) {
+			case "year": return n.year ? [n.year] : [];
+			case "progress": return [n.reading?.name || "未标记"];
+			case "outlet": return [n.venue || n.conferenceName || n.journalAbbreviation || "未知"];
+			case "kind": return [kinds[n.itemType] || n.itemType || "未知类型"];
+			default: return n[key] || [];
+		}
+	}
+
+	function compile(state) {
+		const terms = (state.keyword || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+		const active = Object.keys(facets).filter(key => state[key]?.size).map(key => ({
+			key, choices: state[key], requiresMatch: [...state[key].values()].includes("include")
+		}));
+		const { min, max } = state;
+		return (n, except) => {
+			if (except !== "year" && (min || max) && (!n.year || (min && n.year < +min) || (max && n.year > +max))) return false;
+			if (terms.length) {
+				const text = [n.title, n.abstract].join(" ").toLowerCase();
+				if (!terms.every(term => text.includes(term))) return false;
+			}
+			return active.every(({ key, choices, requiresMatch }) => {
+				if (key === except) return true;
+				const items = values(n, key);
+				return !items.some(v => choices.get(v) === "exclude")
+					&& (!requiresMatch || items.some(v => choices.get(v) === "include"));
+			});
+		};
+	}
+
+	// A facet keeps its alternatives visible while reflecting all other filters.
+	function paperCounts(nodes, key, matches = () => true) {
+		const counts = new Map();
+		for (const n of nodes) {
+			if (!matches(n, key)) continue;
+			for (const v of new Set(values(n, key))) counts.set(v, (counts.get(v) || 0) + 1);
+		}
+		return counts;
+	}
+
+	function add(parent, tag, text = "") {
+		const el = document.createElement(tag);
+		el.textContent = text;
+		if (tag === "button") el.type = "button";
+		parent.append(el);
+		return el;
+	}
+
+	function input(parent, placeholder, type, update) {
+		const el = add(parent, "input");
+		el.type = type;
+		el.placeholder = placeholder;
+		el.setAttribute("aria-label", placeholder);
+		el.oninput = () => update(el.value);
+		return el;
+	}
+
+	function mount(container, nodes, onChange) {
+		container.replaceChildren();
+		container.classList.add("paper-filters");
+		const state = { keyword: "" }, refreshers = [];
+		let scope = nodes, matches = compile(state);
+		const chips = add(container, "div");
+		chips.className = "facet-chips";
+		function chip(label, remove, mode = "") {
+			const button = add(chips, "button", label);
+			button.dataset.mode = mode;
+			button.title = "移除筛选：" + label;
+			button.setAttribute("aria-label", button.title);
+			button.onclick = () => {
+				const index = Array.from(chips.children).indexOf(button);
+				remove();
+				change();
+				(chips.children[Math.min(index, chips.children.length - 1)] || advanced.querySelector("summary")).focus();
+			};
+		}
+		function change() {
+			matches = compile(state);
+			chips.replaceChildren();
+			if (state.keyword.trim()) chip(state.keyword, () => { keyword.value = state.keyword = ""; });
+			if (state.min || state.max) {
+				const range = state.min === state.max ? state.min : (state.min || "…") + "–" + (state.max || "…");
+				chip(range + " 年", () => setYear(""));
+			}
+			for (const [key, label] of Object.entries(facets)) {
+				for (const [value, mode] of state[key]) {
+					chip((mode === "exclude" ? "− " : "") + label + " · " + value, () => state[key].delete(value), mode);
+				}
+			}
+			refresh();
+			onChange();
+		}
+		function refresh() {
+			for (const update of refreshers) update();
+		}
+		const advanced = add(container, "details");
+		add(advanced, "summary", "标题与摘要关键词");
+		const keyword = input(advanced, "标题或摘要关键词", "search", value => { state.keyword = value; change(); });
+		const chart = add(container, "div");
+		chart.className = "distribution";
+		const years = add(container, "div");
+		years.className = "facet-years";
+		const min = input(years, "起始年份", "number", value => { state.min = value; change(); });
+		years.append("至");
+		const max = input(years, "结束年份", "number", value => { state.max = value; change(); });
+		function setYear(value) {
+			min.value = max.value = state.min = state.max = value;
+		}
+		const bars = new Map();
+		for (const year of [...paperCounts(nodes, "year").keys()].sort((a, b) => b - a)) {
+			const bar = add(chart, "button");
+			const count = add(bar, "span");
+			add(bar, "span", year);
+			bar.onclick = () => {
+				setYear(+state.min === year && +state.max === year ? "" : String(year));
+				change();
+			};
+			bars.set(year, { bar, count });
+		}
+		chart.hidden = years.hidden = !bars.size;
+		refreshers.push(() => {
+			const counts = paperCounts(scope, "year", matches);
+			const peak = Math.max(1, ...counts.values());
+			for (const [year, { bar, count }] of bars) {
+				const total = counts.get(year) || 0;
+				count.textContent = total;
+				bar.title = year + " 年 · " + total + " 篇";
+				bar.setAttribute("aria-label", bar.title);
+				bar.style.setProperty("--height", (total ? Math.max(2, total / peak * 42) : 0) + "px");
+				bar.setAttribute("aria-pressed", !!(state.min || state.max) && (!state.min || year >= +state.min) && (!state.max || year <= +state.max));
+			}
+		});
+
+		const marks = new Map(nodes.filter(n => n.reading).map(n => [n.reading.name, n.reading]));
+		for (const [key, label] of Object.entries(facets)) {
+			const selected = state[key] = new Map();
+			const items = [...paperCounts(nodes, key).keys()].sort((a, b) => a.localeCompare(b, "zh"));
+			if (!items.length) continue;
+			const details = add(container, "details");
+			add(details, "summary", label);
+			details.open = key === "progress";
+			const search = input(details, "搜索" + label, "search", render);
+			search.hidden = items.length <= 8;
+			const list = add(details, "div");
+			list.className = "facet-options";
+			const rows = new Map();
+			function sync() {
+				if (!details.open) return;
+				const counts = paperCounts(scope, key, matches);
+				for (const [value, { row, check, count, omit }] of rows) {
+					const mode = selected.get(value);
+					row.dataset.mode = mode || "";
+					check.checked = mode === "include";
+					count.textContent = counts.get(value) || 0;
+					omit.setAttribute("aria-pressed", mode === "exclude");
+					omit.title = (mode === "exclude" ? "取消排除 " : "排除 ") + value;
+				}
+			}
+			function render() {
+				rows.clear();
+				list.replaceChildren();
+				const query = search.value.toLowerCase();
+				for (const value of items) {
+					if (!value.toLowerCase().includes(query)) continue;
+					const row = add(list, "div");
+					const name = add(row, "label");
+					const check = add(name, "input");
+					check.type = "checkbox";
+					const mark = key === "progress" && marks.get(value);
+					if (mark) {
+						const swatch = add(name, "span");
+						swatch.className = "status-swatch";
+						swatch.style.backgroundColor = mark.color;
+					}
+					name.append(mark?.icon ? mark.icon + " " + value : value);
+					const count = add(row, "span");
+					count.className = "status-count";
+					const omit = add(row, "button", "−");
+					omit.setAttribute("aria-label", "排除 " + value);
+					function toggle(mode) {
+						if (selected.get(value) === mode) selected.delete(value);
+						else selected.set(value, mode);
+						change();
+					}
+					check.onchange = () => toggle("include");
+					omit.onclick = () => toggle("exclude");
+					rows.set(value, { row, check, count, omit });
+				}
+				sync();
+			}
+			details.ontoggle = () => { if (details.open) render(); };
+			refreshers.push(sync);
+		}
+
+		refresh();
+		return {
+			matches: n => matches(n),
+			setScope(next) {
+				if (scope.length === next.length && next.every((n, i) => n === scope[i])) return;
+				scope = next;
+				refresh();
+			}
+		};
+	}
+	return { compile, paperCounts, mount };
+})();
