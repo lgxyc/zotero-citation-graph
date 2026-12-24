@@ -12,7 +12,7 @@ Solid lines come from Zotero Related Items. An arrow points from the earlier pap
 
 Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. In the item sidebar, click **完整图谱** to select the current paper and highlight its direct neighbors and links in the active collection, saved search or library. This reuses an open graph tab for the same scope.
 
-Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons.
+Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons. The PDF and Locate buttons sit beside the close button at the top. Scroll through long previews with a mouse wheel or trackpad. The scrollbar stays hidden.
 
 Both hover previews and paper details show all item tags and the full abstract. If the abstract field is empty, the graph checks note paragraphs starting with “摘要:” or “Abstract:”, then the local PDF text index. For unindexed local PDFs it reads the first page. Note and PDF excerpts are labeled by source. Extraction requires recognizable abstract boundaries and leaves library records unchanged.
 
