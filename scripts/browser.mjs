@@ -37,6 +37,34 @@ try {
 	await preview.locator("h2").filter({ hasText: "Orbit" }).waitFor();
 	await preview.locator(".dismiss").click();
 	await preview.waitFor({ state: "hidden" });
+	const venue = "International Symposium on Fictional Distributed Data Systems";
+	await preview.evaluate((card, venue) => {
+		globalThis.CitationGraphPage.renderPreview(card, {
+			title: "01-003-Example", venue, year: 2022, group: "01-003", authors: [], abstract: "Example"
+		}, { openPDF: async () => false }, () => { card.hidden = true; });
+	}, venue);
+	assert.equal(await preview.locator("strong").textContent(), venue);
+	for (const width of [398, 340, 280, 260]) {
+		if (width === 280) {
+			await preview.locator("[data-open-pdf]").click();
+			await preview.getByText("暂无 PDF").waitFor();
+		}
+		await preview.evaluate((card, width) => { card.style.width = width + "px"; }, width);
+		assert.ok(await preview.locator("header").evaluate(header => {
+			const name = header.querySelector("strong");
+			const id = header.querySelector("span");
+			return name.scrollWidth <= name.clientWidth && header.scrollWidth <= header.clientWidth
+				&& id.textContent === "01-003" && id.scrollWidth <= id.clientWidth
+				&& name.getBoundingClientRect().bottom <= id.getBoundingClientRect().top
+				&& header.querySelector("time").textContent.includes("2022")
+				&& [...header.querySelectorAll("button")].every(button => {
+					const rect = button.getBoundingClientRect();
+					return button.contains(header.ownerDocument.elementFromPoint(rect.left + rect.width / 2,
+						id.getBoundingClientRect().top + id.clientHeight / 2));
+				});
+		}), "Preview header at " + width);
+	}
+	await preview.locator(".dismiss").click();
 	await page.getByRole("button", { name: "完整图谱" }).click();
 
 	const atlas = page.locator(".node").filter({ hasText: "Atlas" }).locator(".hit");

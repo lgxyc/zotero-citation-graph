@@ -62,7 +62,7 @@ Select a group of papers in Zotero and open **文献图谱** from the context me
 
 In this sample library, Nova (2023) connects to two earlier papers, two later papers and one from the same year. The sidebar groups them under **参考文献**, **引用本文** and **其他**, respectively. Both the item pane and the graph list earlier and later papers newest first. Reading badges show the configured icon and name without a color dot. Click a neighbor to continue exploring, or click a year in the histogram to narrow the view.
 
-In Zotero’s item pane, hover over a related paper to preview it. Move the pointer onto the card to open the PDF, locate the item in Zotero, or expand and collapse abstracts. Click × to close the preview.
+In Zotero’s item pane, hover over a related paper to preview it. The full venue name appears above the year, paper number and controls. Move the pointer onto the card to open the PDF, locate the item in Zotero, or expand and collapse abstracts. Click × to close the preview.
 
 ### Find an author’s papers
 

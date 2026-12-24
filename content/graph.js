@@ -75,11 +75,12 @@
 
 	function renderPreview(card, n, host, close) {
 		const prefix = paperPrefix(n.title);
-		const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
+		const venue = n.conferenceName || n.venue || n.outlet || compactVenue(n).toUpperCase();
+		const year = n.year ? `<time>${esc(n.year)}</time>` : "";
 		const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
 		const abstract = paperAbstracts(n);
 		card.innerHTML = `
-			<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
+			<header><strong>${esc(venue || "未知刊会")}</strong>${year}
 				<span>${esc(prefix?.[1] || n.group)}</span>
 				${paperActions}
 				<button class="btn dismiss" aria-label="关闭预览">×</button></header>

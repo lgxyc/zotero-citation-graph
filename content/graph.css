@@ -187,10 +187,13 @@ section[data-relation] h3 { color: var(--ink); }
   overflow: auto; scrollbar-width: none; overflow-wrap: anywhere; overscroll-behavior: contain; font-size: var(--text-secondary);
 }
 #paper-preview header {
-  display: flex; flex-wrap: wrap; flex: none; align-items: center; gap: var(--space-md); color: var(--ink-soft);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(3, auto); white-space: nowrap; container-type: inline-size; flex: none; align-items: center; color: var(--ink-soft);
 }
-#paper-preview header strong { color: var(--accent); letter-spacing: .04em; }
-#paper-preview header > span { margin-right: auto; font-variant-numeric: tabular-nums; color: var(--muted); }
+#paper-preview header strong, #paper-preview header time { font-weight: bold; color: var(--accent); letter-spacing: .04em; }
+#paper-preview header strong { grid-column: 1 / -1; white-space: normal; }
+#paper-preview header time { margin-right: var(--space-md); }
+#paper-preview header > span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; color: var(--muted); }
+#paper-preview header button { margin-left: var(--space-md); }
 #paper-preview .preview-body { min-height: 48px; overflow: auto; scrollbar-width: none; }
 #paper-preview h2 { margin: 6px 0; font-size: var(--text-body); font-weight: 600; line-height: 1.4; text-wrap: pretty; }
 #paper-preview .byline { color: var(--ink-soft); }
@@ -233,11 +236,16 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.btn:disabled { opacity: .6; cursor: default; }
 button.btn:enabled:active { box-shadow: inset 0 1px 3px #0002; }
 button.btn.dismiss { border: none; background: transparent; color: var(--ink-soft); width: 28px; min-height: 28px; padding: 0; font: 18px/1 system-ui; }
-#paper-preview header button { flex: none; }
 button.btn.paper-action {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   font-size: var(--text-secondary); padding: 4px 8px; border: 0; color: var(--accent);
   background: transparent;
+}
+
+@container (max-width: 280px) {
+  #paper-preview header button { margin-left: 3px; }
+  #paper-preview header button.paper-action { padding-inline: 4px; }
+  #paper-preview header button.paper-action svg { display: none; }
 }
 
 :is(.abstract, #preview-abstract) summary { cursor: pointer; font-weight: 600; color: var(--ink); }

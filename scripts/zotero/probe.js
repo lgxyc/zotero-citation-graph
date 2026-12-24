@@ -33,6 +33,7 @@ async function checkGraph() {
 		const item = new Zotero.Item("journalArticle");
 		item.libraryID = Zotero.Libraries.userLibraryID;
 		item.setField("title", "Sample " + year);
+		if (year === 2025) item.setField("publicationTitle", "International Symposium on Fictional Distributed Data Systems");
 		if (year) item.setField("date", String(year));
 		item.setField("abstractNote", "Sample abstract. ".repeat(400));
 		if (!items.length) {
@@ -75,6 +76,12 @@ async function checkGraph() {
 	await waitFor(() => card.textContent.includes("暂无 PDF"), "PDF action");
 	hover(entries[1]);
 	await waitFor(() => card.querySelector("h2").textContent.includes("2025"), "changed preview");
+	const header = card.querySelector("header");
+	const actions = [...header.querySelectorAll("button")];
+	if (header.querySelector("strong").textContent !== items[3].getField("publicationTitle")
+		|| header.querySelector("strong").getBoundingClientRect().bottom > actions[0].getBoundingClientRect().top
+		|| header.scrollWidth > header.clientWidth || actions.some(action =>
+		Math.abs(action.offsetTop - actions[0].offsetTop) > 2)) throw Error("Preview header overflow");
 	card.querySelector(".dismiss").click();
 	await waitFor(() => preview.style.visibility === "hidden", "preview dismissal");
 	button.click();
