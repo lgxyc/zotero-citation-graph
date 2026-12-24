@@ -130,7 +130,7 @@
 					this.state.authorID = null;
 					this.state.query = this.el.search.value = "";
 				}
-				this.setGraph(graph);
+				await this.setGraph(graph);
 				if (this.pendingFocus) {
 					const node = this.byID.get(this.pendingFocus);
 					this.pendingFocus = null;
@@ -273,7 +273,7 @@
 			window.addEventListener("resize", () => {
 				this.hideCard();
 				this.measure();
-				if (this.graph) this.layout();
+				if (this.graph && !this.positioning) this.layout();
 			});
 		},
 
@@ -518,7 +518,7 @@
 				.some(value => String(value || "").toLowerCase().includes(query));
 		},
 
-		setGraph(graph) {
+		async setGraph(graph) {
 			const pinnedID = this.state.pinned ? this.state.pinned.id : null;
 			const oldPos = new Map(this.nodes.map(n => [n.id, { x: n.x, y: n.y }]));
 			if (!this.graph) {
@@ -542,7 +542,7 @@
 			this.el.notice.hidden = true;
 			this.renderLegend();
 			this.measure();
-			this.rebuild();
+			await this.rebuild();
 			if (!this.nodes.length) this.showNotice("当前分类没有文献", "请在侧栏切换分类，或在 Zotero 中检查已保存搜索的条件。");
 		},
 
@@ -659,11 +659,12 @@
 			this.svg.classed("timeline", timeline)
 				.classed("dense", this.paperLinks.length > 3 * this.papers.length);
 			this.style();
-			this.layout();
+			const positioned = this.layout();
 			this.sim.on("tick", () => this.tick()).on("end", () => {
 				this.spaceLabels(this.drawNodes);
 				this.tick();
 			});
+			return positioned;
 		},
 
 		focusPaper(focusID) {
@@ -684,7 +685,7 @@
 			}
 		},
 
-		layout(preview = false) {
+		async layout(preview = false) {
 			if (!preview) {
 				cancelAnimationFrame(this.preview);
 				this.preview = null;
@@ -722,11 +723,65 @@
 				.force("x", d3.forceX(this.W / 2).strength(0.24 * center / aspect))
 				.force("y", d3.forceY(this.H / 2).strength(0.24 * center * aspect))
 				.force("center", d3.forceCenter(this.W / 2, this.H / 2));
-			this.sim.alpha(preview ? 0.45 : 1).stop();
-			this.sim.tick(preview ? 8 : 180);
+			this.sim.alphaTarget(0).alpha(preview ? 0.45 : 1).stop();
+			if (this.loading && !preview) {
+				const app = document.getElementById("app");
+				app.inert = this.positioning = true;
+				this.root.attr("visibility", "hidden");
+				const notice = setTimeout(() => this.showNotice("正在计算关系图布局…", ""), 120);
+				try {
+					const width = this.W, height = this.H;
+					await this.settleGraph(vn, vl);
+					if (width !== this.W || height !== this.H) return await this.layout();
+				}
+				finally {
+					clearTimeout(notice);
+					this.el.notice.hidden = true;
+					this.root.attr("visibility", null);
+					app.inert = this.positioning = false;
+				}
+			}
+			else this.sim.tick(preview ? 8 : 180);
 			this.spaceLabels(vn);
 			this.tick();
 			this.fit(true);
+		},
+
+		// Only numeric force inputs belong in the session cache. Text and its measured
+		// bounds are applied afterwards, including on a cache hit.
+		async settleGraph(nodes, links) {
+			const { distance, attraction, repulsion, center } = this.settings;
+			const key = JSON.stringify([this.W, this.H, distance, attraction, repulsion, center,
+				nodes.map(n => [!!n.papers, n.x, n.y, n.vx, n.vy]),
+				links.map(l => [l.source.index, l.target.index])]);
+			const saved = await this.host.getLayout?.(key);
+			if (saved) {
+				nodes.forEach((n, i) => { [n.x, n.y, n.vx, n.vy] = saved.positions[i]; });
+				this.sim.alpha(saved.alpha);
+				return;
+			}
+			this.sim.randomSource(d3.randomLcg(1));
+			const channel = new MessageChannel();
+			try {
+				let deadline = performance.now() + 16;
+				for (let i = 0; i < 180; i++) {
+					this.sim.tick();
+					if (performance.now() < deadline) continue;
+					await new Promise(resolve => {
+						channel.port1.onmessage = resolve;
+						channel.port2.postMessage(null);
+					});
+					deadline = performance.now() + 16;
+				}
+			}
+			finally {
+				channel.port1.close();
+				channel.port2.close();
+			}
+			await this.host.saveLayout?.(key, {
+				alpha: this.sim.alpha(),
+				positions: nodes.map(n => [n.x, n.y, n.vx, n.vy])
+			});
 		},
 
 		// Settle the actual text rectangles after D3 has positioned the paper circles.
@@ -861,8 +916,10 @@
 					// Leave room below the ring for arrows coming up from lower papers.
 					const gap = n.papers ? 4 : tl ? 11 : 24;
 					const lx = tl ? r + gap : 0, anchor = tl ? "start" : "middle";
-					const t = g.select("text.t").attr("text-anchor", anchor).attr("x", lx).attr("y", tl ? 4 : r + gap + 10).text(withIcon(n, n.label));
-					n.labelWidth = Math.max(2 * r, Math.ceil(t.node().getBBox().width));
+					g.select("text.t").attr("text-anchor", anchor).attr("x", lx).attr("y", tl ? 4 : r + gap + 10).text(withIcon(n, n.label));
+				})
+				.each(function (n) {
+					n.labelWidth = Math.max(2 * self.radius(n), Math.ceil(this.querySelector("text.t").getBBox().width));
 					n.boxHeight = Math.ceil(this.getBBox().height);
 				});
 			this.paint();
@@ -1112,6 +1169,8 @@
 	});
 	const remoteHost = {
 		mode,
+		getLayout: async key => JSON.parse(await call("getLayout", key)),
+		saveLayout: (key, positions) => call("saveLayout", key, JSON.stringify(positions)),
 		getGraph: key => call("getGraph", key),
 		saveDisplay: settings => call("saveDisplay", settings),
 		selectItem: id => call("selectItem", id),
