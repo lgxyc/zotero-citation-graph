@@ -8,11 +8,24 @@ try {
 	const errors = [];
 	page.on("pageerror", error => errors.push(error.message));
 	await page.goto(new URL("../content/graph.html?dev#ego", import.meta.url).href);
-	assert.match(await page.locator(".entry.focus").innerText(), /Nova/);
+	assert.deepEqual(await page.locator(".ego section").evaluateAll(groups => groups.map(group =>
+		[group.querySelector("h3").textContent, ...Array.from(group.querySelectorAll(".entry"), b => b.dataset.id)]
+	)), [["参考文献", "1", "12"], ["引用本文", "10", "4"], ["其他", "3"]]);
+	assert.equal(await page.locator(".ego .entry").count(), 5);
+	await page.setViewportSize({ width: 260, height: 540 });
+	const heading = await page.locator(".ego header h3").boundingBox();
+	const open = await page.locator("#open").boundingBox();
+	assert.ok(heading.x + heading.width < open.x && open.y < 10);
+	assert.ok(Math.abs(heading.y + heading.height / 2 - open.y - open.height / 2) < 1);
+	await page.setViewportSize({ width: 1360, height: 900 });
 	await page.locator(".entry").filter({ hasText: "Atlas" }).waitFor();
 	await page.getByRole("button", { name: "完整图谱" }).click();
 
 	const atlas = page.locator(".node").filter({ hasText: "Atlas" }).locator(".hit");
+	assert.deepEqual(await page.locator("#options details, #tools").evaluateAll(groups => groups.filter(group => {
+		const style = group.ownerDocument.defaultView.getComputedStyle(group);
+		return style.borderTopWidth !== "0px" || style.borderBottomWidth !== "0px";
+	}).map(group => group.id || group.querySelector("summary").textContent)), []);
 	await atlas.hover();
 	const card = page.locator("#paper-preview");
 	await card.waitFor();

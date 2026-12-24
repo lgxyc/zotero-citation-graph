@@ -6,7 +6,7 @@
 .paper-filters button { border: none; background: transparent; color: var(--ink-soft); cursor: pointer; border-radius: var(--control-radius); }
 .paper-filters button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .paper-filters .facet-years { display: flex; align-items: center; gap: 5px; color: var(--ink-soft); }
-#options .paper-filters details { border-bottom: 0; border-top: 1px solid var(--rule); padding: 2px 0; }
+#options .paper-filters details { padding: 2px 0; }
 #options .paper-filters summary { padding: var(--space-sm) 0; font-weight: 550; }
 #options .paper-filters summary:hover { color: var(--accent); }
 .facet-chips { display: flex; flex-wrap: wrap; gap: var(--space-sm); }

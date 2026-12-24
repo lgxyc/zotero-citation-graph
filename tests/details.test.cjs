@@ -48,7 +48,7 @@ test("show plain relationship headings", () => {
 	const panel = details()[1];
 	assert.match(panel, /data-relation="unknown"><h3>其他<\/h3>/);
 	assert.match(panel, /data-relation="earlier"><h3>参考文献<\/h3>/);
-	assert.match(panel, /data-relation="later"><h3>引用本文的文献<\/h3>/);
+	assert.match(panel, /data-relation="later"><h3>引用本文<\/h3>/);
 });
 
 test("preview actions precede the close button in the header", () => {

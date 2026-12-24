@@ -29,6 +29,18 @@
 		return section("原文摘要", original || n.pdfAbstract) + section("笔记摘要", n.noteSummary);
 	};
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
+	function relationSections(related, renderList, action = "") {
+		const groups = [["earlier", "参考文献"], ["later", "引用本文"], ["unknown", "其他"]];
+		return groups.map(([key, title]) => {
+			const rows = related.filter(item => item.relation === key);
+			if (!rows.length && key === "unknown") return "";
+			const list = rows.length ? renderList(rows) : '<p class="rel-empty">暂无</p>';
+			const heading = `<h3>${title}</h3>`;
+			const header = key === "earlier" && action ? `<header>${heading}${action}</header>` : heading;
+			return `<section data-relation="${key}">${header}${list}</section>`;
+		}).join("");
+	}
+
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
 	const actionIcon = path => `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 	const paperActions = `
@@ -952,15 +964,6 @@
 				panel.replaceChildren();
 				return;
 			}
-			const related = neighbors(this.paperLinks, n);
-			const section = (key, title) => {
-				const rows = related.filter(item => item.relation === key);
-				if (!rows.length && key === "unknown") return "";
-				const list = rows.length ? `<ul class="rel">${rows.map(({ other }) =>
-					`<li><span class="dot"></span><button data-id="${esc(other.id)}" title="${esc(other.title)}">${esc(other.label)}</button></li>`
-				).join("")}</ul>` : '<p class="rel-empty">暂无</p>';
-				return `<section data-relation="${key}"><h3>${title}</h3>${list}</section>`;
-			};
 			const authors = this.authors.filter(author => author.papers.includes(n));
 			panel.innerHTML = `
 				<div class="paper-info">
@@ -978,9 +981,10 @@
 				</div>
 				<div class="paper-body">
 					<div class="abstract">${paperAbstracts(n)}</div>
-					${section("earlier", "参考文献")}
-					${section("later", "引用本文的文献")}
-					${section("unknown", "其他")}
+					${relationSections(neighbors(this.paperLinks, n), rows =>
+						`<ul class="rel">${rows.map(({ other }) =>
+							`<li><span class="dot"></span><button data-id="${esc(other.id)}" title="${esc(other.title)}">${esc(other.label)}</button></li>`
+						).join("")}</ul>`)}
 					${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
 						`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
 					${n.notes.length ? `<details><summary>笔记（${n.notes.length}）</summary>${n.notes.map(t => `<div class="note">${esc(t)}</div>`).join("")}</details>` : ""}
@@ -1025,15 +1029,10 @@
 			const focus = g.nodes.find(n => n.id === g.focus);
 			const byID = new Map(g.nodes.map(n => [n.id, n]));
 			const links = viewLinks(g.edges, byID);
-			const related = neighbors(links, focus);
-			app.innerHTML = `<div class="head">
-				<span>直接关联文献</span>
-				<span class="spacer"></span><button class="btn" id="open">完整图谱</button>
-			</div>
-				${focus ? `<button class="entry focus" data-id="${esc(focus.id)}" title="${esc(readingTitle(focus))}">本文\u2003${esc(withIcon(focus, paperLabel(focus)))}</button>` : ""}
-				${related.map(({ other: node }) =>
+			app.innerHTML = relationSections(neighbors(links, focus), rows =>
+				rows.map(({ other: node }) =>
 					`<button class="entry" data-id="${esc(node.id)}" title="${esc(readingTitle(node))}"><span style="--c:${groupColor(g, node.group)}">${esc(withIcon(node, paperLabel(node)))}</span></button>`
-				).join("") || "<div class='empty'>暂无直接关联文献</div>"}`;
+				).join(""), '<button class="btn" id="open">完整图谱</button>');
 			app.querySelector("#open").onclick = () => this.host.openFull();
 			app.querySelectorAll(".entry").forEach(button => {
 				button.onclick = () => this.host.selectItem(byID.get(button.dataset.id).id);
