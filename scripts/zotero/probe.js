@@ -7,7 +7,8 @@ function startup() {
 		const report = text => IOUtils.writeUTF8(data + "/result", text);
 		try {
 			await checkGraph();
-			await report("PASS Zotero " + Zotero.version + ": item pane, hover preview, network, timeline");
+			await checkPreferences();
+			await report("PASS Zotero " + Zotero.version + ": item pane, hover preview, network, timeline, preferences");
 		}
 		catch (error) {
 			await report("FAIL " + error + "\n" + error.stack);
@@ -85,8 +86,10 @@ async function checkGraph() {
 	card.querySelector(".dismiss").click();
 	await waitFor(() => preview.style.visibility === "hidden", "preview dismissal");
 	button.click();
-	const doc = await waitFor(() => [...plugin._tabs.values()][0]?.iframe.contentDocument, "graph tab");
-	await waitFor(() => doc.querySelector(".node.pinned") && doc.querySelector(".link.highlight"), "focused network");
+	const doc = await waitFor(() => {
+		const current = [...plugin._tabs.values()][0]?.iframe.contentDocument;
+		return current?.querySelector(".node.pinned") && current.querySelector(".link.highlight") && current;
+	}, "focused network");
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
 	const section = doc.querySelector("#panel .abstract details");
@@ -124,4 +127,33 @@ function checkRelations(root) {
 	const groups = [...root.querySelectorAll("section[data-relation]")].map(section =>
 		[section.querySelector("h3").textContent, section.querySelectorAll("button[data-id]").length]);
 	if (JSON.stringify(groups) !== JSON.stringify([["参考文献", 1], ["引用本文", 1], ["其他", 2]])) throw Error(JSON.stringify(groups));
+}
+
+async function checkPreferences() {
+	const plugin = Zotero.CitationGraph;
+	const win = Zotero.Utilities.Internal.openPreferences(plugin._prefPaneID);
+	const list = await waitFor(() => win.document.querySelector("#cg-rules fieldset")?.parentNode, "reading editor");
+	const action = label => [...win.document.querySelectorAll("#cg-actions button")].find(b => b.textContent === label).click();
+	const edit = (input, value) => {
+		input.value = value;
+		input.dispatchEvent(new win.Event(input.localName === "select" ? "change" : "input", { bubbles: true }));
+	};
+	if (!list.getBoundingClientRect().width) throw Error("Hidden reading editor");
+	action("新增状态");
+	const box = () => list.lastElementChild;
+	edit(box().querySelector("input"), "Discussion");
+	if (!box().querySelector("legend").textContent.includes("Discussion")) throw Error("Missing live preview");
+	edit(box().querySelector("select option[value=field]").parentNode, "field");
+	if (box().querySelector("option[value=title]").parentNode.value !== "title") throw Error("Missing title choice");
+	edit(box().querySelector("option[value=contains]").parentNode, "contains");
+	edit(box().lastElementChild.querySelector("input"), "Sample");
+	action("保存阅读设置");
+	const state = plugin.readingConfig().states.at(-1);
+	if (state.name !== "Discussion" || state.conditions[0].field !== "title"
+		|| state.conditions[0].operator !== "contains" || state.conditions[0].value !== "Sample") throw Error("Reading rule not saved " + win.document.getElementById("cg-feedback").textContent);
+	action("恢复初始配置");
+	if (list.querySelectorAll("fieldset").length !== 3 || plugin.readingConfig().states.at(-1).name !== "Discussion") {
+		throw Error("Reset should only change the draft");
+	}
+	win.close();
 }

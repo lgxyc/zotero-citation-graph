@@ -1,9 +1,15 @@
-/* exported CitationGraphPrefs */
 /* global Zotero */
-var CitationGraphPrefs = {
+// Zotero loads pane scripts in a sandbox and dispatches load on the inserted fragment.
+document.addEventListener("load", function loaded(event) {
+	if (event.target.id !== "citation-graph-prefs") return;
+	document.removeEventListener("load", loaded, true);
+	CitationGraphPrefs.init();
+}, true);
+
+const CitationGraphPrefs = {
 	init() {
 		const key = "citationgraph.readingRules";
-		const rules = window.CGReading;
+		const rules = globalThis.CGReading;
 		const get = id => document.getElementById("cg-" + id);
 		const list = get("rules"), feedback = get("feedback"), json = get("json");
 		const actions = get("actions"), transfer = get("transfer");
@@ -66,6 +72,7 @@ var CitationGraphPrefs = {
 				item[key] = input.value;
 				dirty();
 			};
+			input.style.maxWidth = "16em";
 			return input;
 		}
 
@@ -75,16 +82,36 @@ var CitationGraphPrefs = {
 			return line;
 		}
 
+		const fields = { title: "标题", date: "日期", publicationTitle: "刊名", extra: "其他" };
+		for (const { name } of Zotero.ItemFields.getAll()) {
+			fields[name] = Zotero.ItemFields.getLocalizedString(name) || name;
+		}
+
+		function fieldSelector(line, c) {
+			const choice = { field: Object.hasOwn(fields, c.field) ? c.field : "" };
+			const select = control(line, "字段", choice, "field", { ...fields, "": "高级：自定义字段名…" });
+			select.addEventListener("change", () => {
+				c.field = choice.field;
+				render();
+			});
+			if (!choice.field) control(line, "自定义字段名", c, "field");
+		}
+
+		function newCondition() {
+			return { source: "tag", operator: "equals", field: "", value: "" };
+		}
+
 		function condition(parent, state, c, index) {
 			const line = row(parent);
 			const source = control(line, "依据", c, "source", {
 				tag: "标签", collection: "分类名称", field: "条目字段", lastPage: "附件阅读进度"
 			});
 			source.addEventListener("change", () => {
+				if (c.source === "field" && !c.field) c.field = "title";
 				if (c.source === "lastPage") c.operator = "exists";
 				render();
 			});
-			if (c.source === "field") control(line, "字段名", c, "field").placeholder = "如 title、extra";
+			if (c.source === "field") fieldSelector(line, c);
 			const ops = { exists: "存在", missing: "不存在" };
 			control(line, "判断", c, "operator", c.source === "lastPage" ? ops :
 				{ equals: "等于", contains: "包含", ...ops }).addEventListener("change", render);
@@ -106,7 +133,19 @@ var CitationGraphPrefs = {
 			const { states } = config;
 			states.forEach((state, i) => {
 				const box = element(list, "fieldset");
-				element(box, "legend", "优先级 " + (i + 1));
+				box.style.cssText = "min-width:0;margin:12px 0;padding:10px;border:1px solid #8887;border-radius:8px";
+				const legend = element(box, "legend", "优先级 " + (i + 1) + "　");
+				const dot = element(legend, "span");
+				dot.style.cssText = "display:inline-block;width:1em;height:1em;border-radius:50%;vertical-align:middle;margin-right:6px";
+				const caption = element(legend, "span");
+				function preview() {
+					dot.style.background = state.display === "fill" ? state.color : "#94a3b8";
+					dot.style.border = state.display === "ring" ? "3px solid " + state.color : "none";
+					caption.textContent = [state.icon, state.name].filter(Boolean).join(" ");
+				}
+				preview();
+				box.addEventListener("input", preview);
+				box.addEventListener("change", preview);
 				const line = row(box);
 				control(line, "名称", state, "name");
 				const move = delta => {
@@ -135,7 +174,7 @@ var CitationGraphPrefs = {
 				const match = row(box);
 				control(match, "匹配", state, "match", {all: "全部条件", any: "任一条件"});
 				button(match, "添加条件", () => {
-					state.conditions.push({ source: "tag", operator: "equals", field: "", value: "" });
+					state.conditions.push(newCondition());
 					refresh();
 				});
 				state.conditions.forEach((c, index) => condition(box, state, c, index));
@@ -151,14 +190,16 @@ var CitationGraphPrefs = {
 		button(actions, "新增状态", () => {
 			config.states.push({
 				id: window.crypto.randomUUID(), name: "新状态", color: "#4785bf", icon: "",
-				display: "ring", match: "all", conditions: []
+				display: "ring", match: "all", conditions: [newCondition()]
 			});
 			refresh();
+			list.lastElementChild.scrollIntoView({ block: "center" });
+			list.lastElementChild.querySelector("input").select();
 		});
 		button(actions, "保存阅读设置", () => {
 			rules.validate(config);
 			Zotero.Prefs.set(key, JSON.stringify(config));
-			feedback.textContent = "已保存。重新打开图谱后查看效果。";
+			feedback.textContent = "已保存。刷新图谱后查看效果。";
 		});
 		button(actions, "恢复初始配置", () => {
 			config = rules.defaults();
