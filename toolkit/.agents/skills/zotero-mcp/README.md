@@ -1,32 +1,25 @@
-# Zotero MCP library assistant
+# Zotero MCP
 
-Copy this directory as `zotero-mcp/` into your agent's skills directory, keeping [SKILL.md](SKILL.md) beside this guide. Reload the agent. The skill provides instructions for a connected MCP client. It runs independently of the graph plugin, MinerU and link-paper.
+[操作指南](SKILL.md)按检索、阅读、题录管理和笔记编辑列出工具及其参数。
 
-## Connect a local library
+## 读取指定页
 
-If your client already exposes Zotero tools, skip installation. Otherwise use uv with Python 3.10 or later. From the root of the complete project checkout, install the companion server with `uv tool install ./.agents/mcp/zotero-mcp`. If you only have this skill, the separate [upstream server](https://github.com/54yyyu/zotero-mcp) provides the general tools. Install one server only. The upstream command is
-
-```sh
-uv tool install zotero-mcp-server
-```
-
-In Zotero 7 or later, open **Settings → Advanced** and allow other applications on the computer to communicate with Zotero. Keep Zotero running. For clients that use an MCP servers JSON file, merge this entry into the existing configuration.
+用 `zotero_lookup_paper` 的 `query` 查找文献。将返回的父条目键传给 `zotero_read_pdf_pages`。页码从 1 开始，包含起止页。
 
 ```json
-{
-  "mcpServers": {
-    "zotero": {
-      "command": "zotero-mcp",
-      "env": { "ZOTERO_LOCAL": "true" }
-    }
-  }
-}
+{"item_key": "ABCDEFGH", "start_page": 3, "end_page": 5, "format": "text"}
 ```
 
-Restart the client. Ask it to search for part of a known title and return the parent item key, publication year and attachment names without editing anything. Check the result against Zotero. Local library access still exposes returned content to your agent. Choose a client appropriate for your documents.
+## 创建和追加笔记
 
-## Optional operations
+用 `zotero_manage_note` 在父条目下创建笔记。
 
-Available tools vary by server version and enabled groups. The optional `relations` group exposes existing links. For writes, review the server's [configuration guide](https://github.com/54yyyu/zotero-mcp/blob/main/docs/configuration.md) and grant only the access you need. Reading does not require write permission.
+```json
+{"action": "create", "item_key": "ABCDEFGH", "note_text": "第 3 页给出了样本的选择标准。"}
+```
 
-This package contains instructions only. The server and its dependencies are installed separately.
+从 `zotero_get_notes` 获取笔记键，再次调用 `zotero_manage_note` 追加正文。
+
+```json
+{"action": "update", "item_key": "JKLMNPQR", "note_text": "第 5 页列出了分组结果。", "append": true}
+```

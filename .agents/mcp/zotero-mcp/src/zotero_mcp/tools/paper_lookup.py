@@ -73,6 +73,11 @@ def lookup_paper(query: str, *, ctx: Context) -> dict:
         ctx.error(f"Zotero paper lookup failed: {exc}")
         raise ToolError(f"Zotero paper lookup failed: {exc}") from exc
 
+    return match_items(items, query)
+
+
+def match_items(items: list[dict], query: str) -> dict:
+    """Match a supplied snapshot of the active library by exact identifiers or title."""
     evidence: dict[str, set[str]] = defaultdict(set)
     by_key = {item.get("key"): item for item in items if item.get("key")}
     doi = normalize_doi(query)
