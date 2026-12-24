@@ -66,3 +66,14 @@ test("keyword filters include the displayed note or PDF fallback", () => {
 	assert.ok(matches({ title: "Demo", pdfAbstract: "Example" }));
 	assert.ok(matches({ title: "Demo", noteSummary: "Example" }));
 });
+
+test("search combines terms across fields and updates year counts", () => {
+	const paper = { title: "Atlas", authors: ["Vale, Robin"], abstract: "Glacier", venue: "Quarterly", year: 2022 };
+	for (const keyword of ["atlas", "GLACIER", "Robin Vale", "Quarterly", "Vale glacier atlas quarterly"]) {
+		const matches = compile({ keyword });
+		assert.deepEqual([...paperCounts([...papers, paper], "year", matches)], [[2022, 1]]);
+		assert.equal(compile({ keyword, min: "2023" })(paper), false);
+	}
+	assert.ok(compile({ keyword: "Forum" })({ conferenceName: "Forum" }));
+	assert.ok(compile({ keyword: "JXL" })({ journalAbbreviation: "JXL" }));
+});
