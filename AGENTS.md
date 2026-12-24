@@ -6,6 +6,14 @@ Read the [architecture notes](docs/ARCHITECTURE.md) and [contribution guide](CON
 
 Reproduce bugs before fixing them. Update both guides for user-visible changes. Describe migration steps for breaking changes.
 
+## Local commits
+
+Local commits are authorized by default. Commit each independent change promptly after verification so it can be reviewed and reverted separately. Include its tests and documentation in the same commit. Review the staged diff, run `git diff --cached --check` and commit only the files or hunks owned by the task. Respect explicit read-only or no-commit requests. Obtain explicit approval before pushing.
+
+## Documentation
+
+Use the conversation to understand the task. Include only information that serves the document’s readers. Write from an objective third-person perspective. Describe observable behavior, prerequisites and results directly. Use imperative steps for procedures. Omit personal opinions, unsolicited recommendations, suggested next steps and defensive disclaimers. State what a result means and the conditions under which it applies.
+
 ## Feature development
 
 1. Confirm the user's requirements and acceptance criteria with them. Once confirmed, create a dedicated worktree at `.agents/worktrees/<slug>` on a new branch `feat/<slug>` from the latest `main`, with explicit authorization for both.

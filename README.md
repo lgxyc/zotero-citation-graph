@@ -2,74 +2,97 @@
   <img src="assets/citation-graph.svg" width="100%" alt="Zotero Citation Graph">
 </p>
 
-<p align="center"><strong>Follow a paper through your Zotero library, from its earliest connections to the work that came next.</strong></p>
+<h1 align="center">Zotero Citation Graph</h1>
+
+<p align="center">Explore related papers, follow authors and see how a research topic develops over time in Zotero.</p>
 
 <p align="center">
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#research-with-an-agent">Agent setup</a> ·
-  <a href="docs/guide.md">User guide</a> ·
-  <a href="https://github.com/lgxyc/zotero-citation-graph/releases/latest">Downloads</a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/lgxyc/zotero-citation-graph/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgxyc/zotero-citation-graph?logo=github&amp;color=8250df"></a>
   <a href="manifest.json"><img alt="Zotero 7 to 10" src="https://img.shields.io/badge/Zotero-7–10-cc2936?logo=zotero&amp;logoColor=white"></a>
   <a href="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/lgxyc/zotero-citation-graph/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/lgxyc/zotero-citation-graph/total?color=087e8b"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e89a26"></a>
 </p>
 
-**Zotero Citation Graph** turns Zotero’s Related Items into an interactive map. Pick a paper, see which authors connect different threads of research, and open the next PDF without leaving Zotero. The graph runs locally. You can use it without an AI account, a Python environment or a cloud service.
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#explore-your-library">Explore Your Library</a> ·
+  <a href="#work-with-an-agent">Agent Setup</a> ·
+  <a href="docs/guide.md">User Guide</a>
+</p>
 
-![Graph view of a sample library with papers, coauthors and reading markers](assets/sample-library.png)
+Zotero Citation Graph turns the **Related** links in your Zotero library into an interactive graph. Start with a paper, trace its connections across years and open the next PDF directly from the graph. The plugin runs locally. The project also includes optional tools for finding citations in PDFs and searching your library with an agent.
 
-> [!NOTE]
-> Solid lines show Zotero Related Items. Arrows point from earlier to later papers. If both papers appeared in the same year or either year is missing, the line has no arrow.
+![A Zotero collection with paper connections, coauthors and reading status rings](assets/sample-library.png)
 
-## Quick start
+## Quick Start
 
-1. **[Download the Zotero plugin (.xpi)](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-citation-graph-0.4.0.xpi)**. This is the only file you need for the graph.
-2. In Zotero Desktop, open **Tools → Plugins → ⚙ → Install Plugin From File** and choose the XPI. If you have a build using the original author’s plugin ID, disable it before installing. Existing installations from this repository update in place.
-3. Select a collection and click **文献图谱** beside the search box. To explore a smaller set, select several papers and open the graph from their context menu.
+### 1. Get the project
 
-**Only seeing dots?** Select one paper, add another under **Related**, then click **刷新** in the graph. Both papers must be in the current view. The plugin controls are in Chinese. The [English guide](docs/guide.md) explains each control.
+[Download the complete project as a ZIP](https://github.com/lgxyc/zotero-citation-graph/archive/refs/heads/main.zip) and extract it. Open a terminal in the extracted folder containing `package.json`. Keep the hidden `.agents` directory in place. The build uses it to package the included tools.
 
-## Explore a research thread
+### 2. Build and install the plugin
 
-The Zotero item pane and the graph’s paper panel group related papers by year. Earlier papers appear under **参考文献** (References), later papers under **引用本文** (Citing papers), and papers with the same or missing years under **其他** (Other).
+You’ll need Zotero Desktop 7–10, Node.js 22 with npm, and the `zip` and `unzip` commands. From the project folder, run
 
-**Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover previews and the paper panel list Zotero tags separately from reading status. You can expand or collapse the original abstract and note summary independently.
+```sh
+npm run build
+```
 
-**Start with a paper.** Click a node to bring its neighbors into focus. The paper details and the **PDF** and **定位** (Locate) buttons stay at the top of the sidebar as you scroll through abstracts and related papers.
+In Zotero, go to **Tools → Plugins → ⚙ → Install Plugin From File**. Open the project’s `build` folder and select the file ending in `.xpi`. That completes the installation for the graph.
 
-**Follow an author.** Turn on coauthors and select a name to isolate their papers across collections. Dashed lines show authorship. Matching uses names, so check the metadata when two people share a name.
+If you use the original author’s plugin, disable it first. Earlier versions from this repository update in place.
 
-**Replay the timeline.** Select **时间线** above the canvas and press **播放**. Papers appear in publication order. A connection appears when both papers are visible. Papers with missing years appear last.
+### 3. Open your first graph
 
-![Timeline with Nova selected and its neighbors listed in the sidebar](assets/nova-timeline.png)
+1. Choose two papers in the same collection. Select the first paper and add the second under **Related** in Zotero’s item pane.
+2. Open the collection and click **文献图谱** beside the search box. You should see a solid line between the two papers. If the graph was already open, click **刷新** (Refresh).
+3. Click either paper to see its neighbors. Choose **PDF** to read an attachment or **定位** (Locate) to return to the item in Zotero.
 
-Both screenshots come from Zotero 10.0.11 with the same fictional library. Select Nova (2023) to see two earlier papers, two later papers and one from the same year. [Try the sample locally](#development).
+The plugin controls are in Chinese. The [English user guide](docs/guide.md) explains each control.
 
-### Set your own reading rules
+A solid line connects two visible papers linked through Zotero’s **Related** field. Arrows show publication order, pointing from the earlier paper to the later one. Papers with the same year or a missing year share a line without an arrow.
 
-Suppose your lab uses a `review` tag for papers to discuss on Friday. In **Settings → 文献图谱 → 阅读状态**, add a state called **Friday discussion**, choose a violet ring and require both the tag and membership in your reading group’s collection. Move the rule above **已读** so a paper you have already read still stands out.
+## Explore Your Library
 
-Enable multiple matches to see overlapping reading states as segments of a ring. Save and refresh the graph. Rules change how papers look without editing your records. [Learn how priorities, fallback states and JSON sharing work](docs/guide.md).
+### Follow a research topic over time
 
-## Research with an agent
+Select a group of papers in Zotero and open **文献图谱** from the context menu. Choose **时间线** (Timeline) and press **播放** (Play). Papers appear in publication order, with undated papers last. Each connection appears when both endpoints are visible.
 
-The graph reads the links you already have. The optional tools below help you find new links and check the evidence behind them.
+![Nova selected in the timeline with related papers grouped by year](assets/nova-timeline.png)
 
-| What you want to do | Download | How it works |
-| --- | --- | --- |
-| Ask an agent about your library | [Zotero MCP Server](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [Connect the server](.agents/mcp/zotero-mcp/README.md) to expose search, metadata, attachments and notes. |
-| Teach an agent how to use those tools | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [The skill](.agents/skills/zotero-mcp/README.md) guides item selection, source checks and authorized edits. |
-| Find direct citations in local PDFs | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/link-paper-0.4.0.zip) | [Preview matches](.agents/skills/link-paper/README.md) before adding reciprocal Related Items links. |
-| Check a scanned page, table or equation | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/mineru-0.4.0.zip) | [Install MinerU separately](.agents/skills/mineru/README.md) to parse documents and return page or block references. |
+In this sample library, Nova (2023) connects to two earlier papers, two later papers and one from the same year. The sidebar groups them under **参考文献**, **引用本文** and **其他**, respectively. Click a neighbor to continue exploring, or click a year in the histogram to narrow the view.
 
-<details>
-<summary><strong>Connect Zotero MCP to your agent</strong></summary>
+### Find an author’s papers
+
+Turn on coauthors and select a name to see that author’s papers in the current graph. Dashed lines connect authors to papers. Names are matched as written, so check the item metadata when two researchers share a name.
+
+### Track your reading
+
+In **Settings → 文献图谱 → 阅读状态**, create rules that color the rings around papers. For example, give papers in your reading group’s collection a violet ring if they also carry the `review` tag. Move the rule above **已读** (Read) to give it priority, or enable multiple matches to display both states as ring segments. Save and refresh the graph. The rules control how the graph displays reading status.
+
+## Work with an Agent
+
+The extracted project contains the [Zotero MCP server](.agents/mcp/zotero-mcp/README.md) and three skills in `.agents/skills/`. Open the project in an agent client that discovers repository skills, or copy the desired skill folders into your client’s skills directory and reload it. Keep each folder’s `SKILL.md` and supporting files together.
+
+### Find citations in your PDFs
+
+Ask the agent to use [Link Paper](.agents/skills/link-paper/README.md) to check a paper against your library.
+
+> Preview papers in the library that cite the selected paper. List the matching references and flag ambiguous matches.
+
+For a preview with Link Paper, enable Zotero’s local API and install Python 3.10+ and Poppler. From the repository root, replace `ABCDEFGH` with a parent item key.
+
+```sh
+python3 -B .agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
+```
+
+This reads other PDFs in the synced personal library to find incoming citations. Review the matches before authorizing any writes. Writing requires Zotero 10+. The evidence report keeps citation direction even though Zotero stores a reciprocal link.
+
+Refresh the graph after adding approved links. To inspect a scanned page, equation or table, follow the [MinerU setup guide](.agents/skills/mineru/README.md) for the required parser.
+
+### Search Zotero through MCP
+
+The [Zotero MCP skill](.agents/skills/zotero-mcp/README.md) helps an agent select items and check sources through the server.
 
 Enable the local API in Zotero’s advanced settings. With [uv](https://docs.astral.sh/uv/) installed, run this from the repository root.
 
@@ -94,36 +117,19 @@ Merge this entry into your client’s MCP configuration. If the client cannot fi
 
 This example disables local writes. Your agent can still receive library content. After restarting the client, try asking it to find a paper by title and list the PDFs attached to its parent item.
 
-</details>
-
-<details>
-<summary><strong>Install skills or preview citations without an MCP server</strong></summary>
-
-Unzip each skill you want into your client’s skills directory and reload the client. Keep the whole folder, including `SKILL.md`. The Zotero MCP Skill needs a connected server. Link Paper and MinerU work separately.
-
-For a preview with Link Paper, enable Zotero’s local API and install Python 3.10+ and Poppler. From the repository root, replace `ABCDEFGH` with a parent item key.
-
-```sh
-python3 -B .agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
-```
-
-This reads other PDFs in the synced personal library to find incoming citations. Review the matches before authorizing any writes. Writing requires Zotero 10+. The evidence report keeps citation direction even though Zotero stores a reciprocal link.
-
-</details>
-
 ## Development
 
-Open `content/graph.html?dev#full` in a browser from a local checkout. It uses fictional papers and needs no Zotero connection. For a build, install Node.js 22, npm, Python 3.10+, zip and unzip.
+Both screenshots use fictional records in Zotero 10.0.11. To explore the sample without connecting to Zotero, open `content/graph.html` in a browser and append `?dev#full` to the address.
+
+For the full verification suite, add Python 3.10+ to the build prerequisites and run
 
 ```sh
 npm ci
 npm run verify
 ```
 
-Packages are written to `build/`. See the [architecture](docs/ARCHITECTURE.md), [contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md).
+See the [contributing guide](CONTRIBUTING.md), [architecture notes](docs/ARCHITECTURE.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
 
-## Roadmap
+## License and Acknowledgments
 
-Areas open for discussion include an English plugin interface and showing verified citation direction alongside publication order. [Suggest a workflow](https://github.com/lgxyc/zotero-citation-graph/issues/new/choose) or [see what shipped](CHANGELOG.md).
-
-Based on [Zotero Citation Graph](https://github.com/julianschelb/zotero-citation-graph).
+Released under the [MIT License](LICENSE). Based on [Zotero Citation Graph](https://github.com/julianschelb/zotero-citation-graph). See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
