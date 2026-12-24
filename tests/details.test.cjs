@@ -12,7 +12,7 @@ function details(fields = {}) {
 		querySelectorAll: () => []
 	};
 	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
-		location: { hash: "" }, neighbors: () => [], compactVenue: () => "Demo", paperPrefix: () => null
+		location: { hash: "" }, neighbors: () => [{ relation: "unknown", other: { id: "2", title: "Other", label: "Lee" } }], compactVenue: () => "Demo", paperPrefix: () => null
 	});
 	const paper = { title: "Example", authors: [], notes: [], group: "Demo", label: "Lee", ...fields };
 	graph.el = { panel: { ...view }, card: { ...view }, paperTab: {} };
@@ -28,7 +28,7 @@ test("preview and details distinguish notes from the original abstract", () => {
 	for (const html of details({ noteSummary: "<sample>" })) assert.match(html, /笔记摘要.*&lt;sample&gt;/s);
 	for (const html of details({ abstract: "Original", noteSummary: "Fallback" })) {
 		assert.match(html, /Original/);
-		assert.doesNotMatch(html, /Fallback/);
+		assert.match(html, /原文摘要.*Original.*笔记摘要.*Fallback/s);
 	}
 });
 
@@ -44,10 +44,11 @@ test("keep the copyable label accessible without a visible caption", () => {
 	assert.match(details()[1], /<label class="short-label"><input aria-label="文献短标签" readonly value="Lee"/);
 });
 
-test("mark reference and citing groups as chronological inferences", () => {
+test("show plain relationship headings", () => {
 	const panel = details()[1];
-	assert.match(panel, /data-relation="earlier"><h3>参考文献<small>按年份推断/);
-	assert.match(panel, /data-relation="later"><h3>引用本文的文献<small>按年份推断/);
+	assert.match(panel, /data-relation="unknown"><h3>其他<\/h3>/);
+	assert.match(panel, /data-relation="earlier"><h3>参考文献<\/h3>/);
+	assert.match(panel, /data-relation="later"><h3>引用本文的文献<\/h3>/);
 });
 
 test("preview actions precede the close button in the header", () => {
@@ -60,11 +61,11 @@ test("long abstracts are fully expanded in both views", () => {
 	const abstract = "Full text. ".repeat(100).trim();
 	for (const html of details({ abstract })) {
 		assert.ok(html.includes(abstract));
-		assert.doesNotMatch(html, /clamped|展开摘要|<details/);
+		assert.doesNotMatch(html, /clamped|展开摘要/);
 	}
 });
 
 test("identify indexed PDF abstracts and preserve the source order", () => {
-	for (const html of details({ pdfAbstract: "<indexed>" })) assert.match(html, /PDF 摘要 · &lt;indexed&gt;/);
-	for (const html of details({ noteSummary: "Note", pdfAbstract: "Indexed" })) assert.doesNotMatch(html, /Indexed/);
+	for (const html of details({ pdfAbstract: "<indexed>" })) assert.match(html, /原文摘要.*&lt;indexed&gt;/);
+	for (const html of details({ noteSummary: "Note", pdfAbstract: "Indexed" })) assert.match(html, /<details open>.*Indexed.*<details open>.*Note/s);
 });

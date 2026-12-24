@@ -25,7 +25,7 @@
 ![Graph view of a sample library with papers, coauthors and reading markers](assets/sample-library.png)
 
 > [!NOTE]
-> **A connection is not proof of a citation.** Solid lines show Zotero relationships. Arrows run from earlier to later publication years. To find out who actually cited whom, check the bibliography or use [Link Paper](.agents/skills/link-paper/README.md).
+> Solid lines show Zotero Related Items. Arrows point from earlier to later papers. If both papers appeared in the same year or either year is missing, the line has no arrow.
 
 ## Quick start
 
@@ -37,11 +37,11 @@
 
 ## Explore a research thread
 
-The paper panel groups earlier and later related items as inferred references and citing papers. Same-year and undated links remain separate.
+The paper panel groups related papers by year. Earlier papers appear under **参考文献** (References), later papers under **引用本文的文献** (Citing papers), and papers with the same or missing years under **其他** (Other).
 
-**Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover over a paper to read its full abstract. The paper panel also shows the abstract. Both views list Zotero tags separately from reading status. If the field is empty, both views use a note paragraph labeled “摘要:” or “Abstract:” and identify its source.
+**Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover previews and the paper panel list Zotero tags separately from reading status. You can expand or collapse the original abstract and note summary independently.
 
-**Start with a paper.** Click a node to bring its neighbors into focus. The sidebar groups them by publication year and lets you open the PDF or locate the item in Zotero.
+**Start with a paper.** Click a node to bring its neighbors into focus. The paper details and the **PDF** and **定位** (Locate) buttons stay at the top of the sidebar as you scroll through abstracts and related papers.
 
 **Follow an author.** Turn on coauthors and select a name to isolate their papers across collections. Dashed lines show authorship. Matching uses names, so check the metadata when two people share a name.
 

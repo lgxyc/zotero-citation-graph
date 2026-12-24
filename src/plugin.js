@@ -400,8 +400,8 @@ var CitationGraph = {
 			let note = Zotero.Items.get(id);
 			if (note) notes.push(this.noteText(note.getNote()));
 		}
-		const abstract = item.getField("abstractNote") || "";
-		const noteSummary = abstract.trim() ? "" : notes.join("\n").match(/^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im)?.[1].trim() || "";
+		const abstract = this.reflowAbstract((item.getField("abstractNote") || "").replace(/^Abstract[ \t]*\r?\n/i, ""));
+		const noteSummary = notes.join("\n").match(/^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im)?.[1].trim() || "";
 		let venue = "";
 		for (let field of ["publicationTitle", "proceedingsTitle", "conferenceName", "bookTitle", "publisher"]) {
 			try {
@@ -434,6 +434,35 @@ var CitationGraph = {
 		};
 	},
 
+	reflowAbstract(body, source = "") {
+		const lower = source.toLowerCase();
+		const words = new Set(lower.match(/[a-z]+/g));
+		const interior = new Set(lower.match(/(?<!\n)\b[a-z]+\b(?!\r?\n)/g));
+		const names = new Set(Array.from(body.matchAll(/(?<=[a-z]\s)([A-Z][a-z]{3,}),\s+an? /g), match => match[1]));
+		// Zotero's index can lose both the hyphen and the space at a PDF line break.
+		return body.replace(/\r\n?/g, "\n").trim().split(/\n[ \t]*\n+/).map(paragraph => {
+			let text = paragraph.replace(/\u00ad[ \t]*\n?/g, "")
+				.replace(/\b([a-z]+)(-?)[ \t]*\n[ \t]*(?=([a-z]+))/gi, (match, left, hyphen, right) => {
+					const word = (left + right).toLowerCase();
+					const attested = words.has(word) || (word.endsWith("ies") && words.has(word.slice(0, -1) + "d"));
+					if (attested && left.length > 1 && right.length > 1 && !(interior.has(left.toLowerCase()) && interior.has(right.toLowerCase()))) return left;
+					return left + (hyphen || " ");
+				})
+				.replace(/(?<=\p{Script=Han})\s*\n\s*(?=\p{Script=Han})/gu, "")
+				.replace(/\s+/g, " ").trim();
+			if (!source) return text;
+			// A change of typeface may erase spaces around a system name.
+			text = text.replace(/\b([a-z]*)([A-Z][a-z]{2,})\b/g, (token, before, name) => {
+				for (const stem of names) {
+					if (name.startsWith(stem) && (name === stem || name.length >= stem.length + 2)) return [before, stem, name.slice(stem.length)].filter(Boolean).join(" ");
+				}
+				return token;
+			});
+			return text.replace(/https?:\/\/\S+|([,;]|[a-z]{2,}\.)(?=[A-Z][a-z])/g,
+				(match, boundary) => boundary ? match + " " : match);
+		}).join("\n\n");
+	},
+
 	indexedAbstract(text) {
 		// PDFWorker can return a page as one line, including section headings.
 		if (!text.trim().includes("\n")) {
@@ -442,13 +471,15 @@ var CitationGraph = {
 		}
 		const heading = /^[^\S\r\n]*(?:abstract\b|【?摘[^\S\r\n]*要】?)[ \t\u3000]*[—–.:：-]?/im.exec(text);
 		if (!heading || heading.index > 4000) return "";
-		const body = text.slice(heading.index + heading[0].length);
+		const body = text.slice(heading.index + heading[0].length)
+			.replace(/([.!?])\s+(?=Index Terms\b|Keywords\b|CCS Concepts\b)/gi, "$1\n");
 		const firstSection = body.search(/^1\.?[ \t]+[A-Z][A-Za-z-]*(?:[ \t]+[A-Z][A-Za-z-]*){2,}[ \t]*$/m);
-		const marker = body.search(/^[^\S\r\n]*(?:index terms\b|key[ -]?words\b|ccs concepts\b|(?:\d{4} )?acm subject class|【?关\s*键\s*词|(?:[I1][.、]?\s*)?(?:i[ \t]*ntroduction\b|motivation\b|引\s*言|绪\s*论))|(?<=[.。])\s+(?=关键词[：:\s])/im);
+		const marker = body.search(/^[^\S\r\n]*(?:\d+\s*\fContents\b|index terms\b|key[ -]?words\b|ccs concepts\b|(?:\d{4} )?acm subject class|【?关\s*键\s*词|(?:[I1][.、]?\s*)?(?:i[ \t]*ntroduction\b|motivation\b|引\s*言|绪\s*论))|(?<=[.。])\s+(?=关键词[：:\s])/im);
 		const end = [marker, firstSection].filter(index => index >= 0).sort((a, b) => a - b)[0] ?? -1;
 		if (end <= 0 || end > 6000) return "";
 		// In two-column PDFs, the publication footnote can interrupt the abstract.
-		return body.slice(0, end).replace(/^(?:Manuscript )?Received \d[\s\S]*?Digital Object Identifier 10\.\S+[ \t]*$/im, "").replace(/\n{2,}/g, "\n").trim();
+		const excerpt = body.slice(0, end).replace(/^(?:Manuscript received |Received \d)[\s\S]*?Digital Object Identifier 10\.\S+[ \t]*\r?\n?/im, "");
+		return this.reflowAbstract(excerpt, text);
 	},
 
 	async pdfAbstract(item) {
@@ -479,7 +510,7 @@ var CitationGraph = {
 		// Bound concurrent attachment lookups even when opening an entire library.
 		for (let i = 0; i < nodes.length; i += 8) {
 			await Promise.all(nodes.slice(i, i + 8).map(async (node, offset) => {
-				if (node.abstract?.trim() || node.noteSummary) return;
+				if (node.abstract?.trim()) return;
 				try {
 					node.pdfAbstract = await this.pdfAbstract(items[i + offset]);
 				}

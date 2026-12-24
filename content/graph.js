@@ -23,16 +23,17 @@
 		</div>`;
 	const groupColor = (graph, name) => (graph.groups.find(g => g.name === name) || { color: "#888" }).color;
 	const visibleReadings = n => (n.reading?.matches || (n.reading ? [n.reading] : [])).filter(r => r.display !== "none");
-	const abstractText = n => {
-		if (n.abstract?.trim()) return n.abstract.trim();
-		if (n.noteSummary) return "笔记摘要 · " + n.noteSummary;
-		return n.pdfAbstract ? "PDF 摘要 · " + n.pdfAbstract : "";
+	const paperAbstracts = n => {
+		const section = (title, text) => text ? `<details open><summary>${title}</summary>${esc(text)}</details>` : "";
+		const original = n.abstract?.trim();
+		return section("原文摘要", original || n.pdfAbstract) + section("笔记摘要", n.noteSummary);
 	};
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
+	const actionIcon = path => `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 	const paperActions = `
-		<button class="btn" data-open-pdf aria-live="polite">打开 PDF</button>
-		<button class="btn" data-select>在 Zotero 中定位</button>`;
+		<button class="btn paper-action" data-open-pdf title="打开 PDF" aria-label="打开 PDF">${actionIcon("M5 3h9l5 5v13H5z M14 3v5h5 M9 12h6 M9 16h4")}<span aria-live="polite">PDF</span></button>
+		<button class="btn paper-action" data-select title="在 Zotero 中定位" aria-label="在 Zotero 中定位">${actionIcon("M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12 2v4 M12 18v4 M2 12h4 M18 12h4 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0")}定位</button>`;
 	const paperTags = n => {
 		const tags = [...new Set(n.tags || [])].filter(Boolean);
 		return tags.length ? `<ul class="paper-tags" aria-label="标签">${tags.map(tag => `<li>${esc(tag)}</li>`).join("")}</ul>` : "";
@@ -459,7 +460,7 @@
 		matches(n, query) {
 			if (!query || n.label.toLowerCase().includes(query)) return true;
 			if (n.papers) return false;
-			return [n.title, abstractText(n), n.venue, n.outlet, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
+			return [n.title, n.abstract, n.pdfAbstract, n.noteSummary, n.venue, n.outlet, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
 				.some(value => String(value || "").toLowerCase().includes(query));
 		},
 
@@ -863,10 +864,10 @@
 			pdf.onclick = async () => {
 				pdf.disabled = true;
 				try {
-					pdf.textContent = await this.host.openPDF(n.id) ? "打开 PDF" : "暂无 PDF";
+					pdf.querySelector("span").textContent = await this.host.openPDF(n.id) ? "PDF" : "暂无 PDF";
 				}
 				catch (error) {
-					pdf.textContent = "重试打开 PDF";
+					pdf.querySelector("span").textContent = "重试";
 					this.host.log(String(error));
 				}
 				finally {
@@ -914,7 +915,7 @@
 			const prefix = paperPrefix(n.title);
 			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
 			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
-			const abstract = abstractText(n);
+			const abstract = paperAbstracts(n);
 			card.innerHTML = `
 				<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
 					<span>${esc(prefix?.[1] || n.group)}</span>
@@ -925,7 +926,7 @@
 					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
 					${readingMarks(n)}
 					${paperTags(n)}
-					${abstract ? `<div id="preview-abstract">${esc(abstract)}</div>` : ""}
+					${abstract ? `<div id="preview-abstract">${abstract}</div>` : ""}
 				</div>`;
 			card.querySelector(".dismiss").onclick = () => this.hideCard();
 			this.bindPaperActions(card, n);
@@ -958,31 +959,37 @@
 				const list = rows.length ? `<ul class="rel">${rows.map(({ other }) =>
 					`<li><span class="dot"></span><button data-id="${esc(other.id)}" title="${esc(other.title)}">${esc(other.label)}</button></li>`
 				).join("")}</ul>` : '<p class="rel-empty">暂无</p>';
-				return `<section data-relation="${key}"><h3>${title}${key === "unknown" ? "" : "<small>按年份推断</small>"}</h3>${list}</section>`;
+				return `<section data-relation="${key}"><h3>${title}</h3>${list}</section>`;
 			};
 			const authors = this.authors.filter(author => author.papers.includes(n));
 			panel.innerHTML = `
-				<button class="btn dismiss" aria-label="关闭详情">×</button><div><span class="badge" style="--c:${groupColor(graph, n.group)}"><span class="dot"></span>${esc(shortTitle(n.group, 40))}</span></div>
-				${readingMarks(n)}
-				<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
-				<h2 class="title">${esc(n.title)}</h2>
-				<div class="authors">${esc(n.authors.join("; "))}</div>
-				<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
-				${paperTags(n)}
-				${abstractText(n) ? `<div class="abstract">${esc(abstractText(n))}</div>` : ""}
-				<div class="links">${paperActions}</div>
-				${section("earlier", "参考文献")}
-				${section("later", "引用本文的文献")}
-				${section("unknown", "同年或年份未知")}
-				${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
-					`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
-				${n.notes.length ? `<details><summary>笔记（${n.notes.length}）</summary>${n.notes.map(t => `<div class="note">${esc(t)}</div>`).join("")}</details>` : ""}`;
+				<div class="paper-info">
+					<header>
+						<span class="badge" style="--c:${groupColor(graph, n.group)}"><span class="dot"></span>${esc(shortTitle(n.group, 40))}</span>
+						${paperActions}
+						<button class="btn dismiss" aria-label="关闭详情">×</button>
+					</header>
+					${readingMarks(n)}
+					<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
+					<h2 class="title">${esc(n.title)}</h2>
+					<div class="authors">${esc(n.authors.join("; "))}</div>
+					<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
+					${paperTags(n)}
+				</div>
+				<div class="paper-body">
+					<div class="abstract">${paperAbstracts(n)}</div>
+					${section("earlier", "参考文献")}
+					${section("later", "引用本文的文献")}
+					${section("unknown", "其他")}
+					${authors.length ? `<h3>共同作者</h3><div class="by-author">${authors.map(author =>
+						`<button class="chip" data-author="${esc(author.id)}">${esc(author.label)} · ${author.papers.length} 篇</button>`).join("")}</div>` : ""}
+					${n.notes.length ? `<details><summary>笔记（${n.notes.length}）</summary>${n.notes.map(t => `<div class="note">${esc(t)}</div>`).join("")}</details>` : ""}
+				</div>`;
 			panel.querySelector(".short-label input").onclick = e => e.target.select();
 			panel.querySelector(".dismiss").onclick = () => this.pin(null);
 			panel.querySelectorAll(".rel button").forEach(b => b.addEventListener("click", () => this.pin(this.byID.get(b.dataset.id))));
 			this.bindPaperActions(panel, n);
 			panel.querySelectorAll("[data-author]").forEach(b => b.onclick = () => this.filterAuthor(b.dataset.author));
-			panel.scrollTop = 0;
 		}
 	};
 

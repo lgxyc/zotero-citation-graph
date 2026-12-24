@@ -46,7 +46,7 @@ label.check { display: inline-flex; align-items: center; gap: var(--space-sm); c
 .tabs button:disabled { color: var(--muted); cursor: default; opacity: .68; }
 .tabs button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); font-weight: 600; color: var(--accent); }
 #options, .panel { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
-.panel { padding: 14px; background: var(--panel); }
+.panel { display: flex; flex-direction: column; overflow: hidden; padding: 14px; background: var(--panel); }
 #options details { padding: 0 14px; border-bottom: 1px solid var(--rule); }
 #options details[open] { padding-bottom: var(--space-lg); }
 #options summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
@@ -136,19 +136,20 @@ svg.graph:active { cursor: grabbing; }
 .notice h2 { margin: 0 0 6px; font-size: 1rem; }
 
 /* ---------- side panel ---------- */
-.panel .dismiss { float: right; margin-left: 8px; }
-.badge { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-caption); letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); }
-.badge .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.paper-info { flex: none; max-height: 65%; overflow: auto; }
+.paper-info header { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.paper-info header button { flex: none; }
+.paper-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.badge { margin-right: auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-caption); letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); }
+.badge .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 .panel h2.title { font-size: 14px; font-weight: 600; line-height: 1.35; margin: 6px 0 4px; }
-.panel .authors, .panel .venue, .panel .links { font-size: var(--text-secondary); }
+.panel .authors, .panel .venue { font-size: var(--text-secondary); }
 .panel .authors { color: var(--ink-soft); }
 .panel .venue { color: var(--muted); margin-top: 2px; }
-.panel .links { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; align-items: center; }
 .panel h3 { font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 5px; }
 .panel p { margin: 0 0 8px; }
-.panel .abstract, .panel .note { font-size: var(--text-body); color: var(--ink-soft); padding-right: 6px; border-left: 2px solid var(--rule); padding-left: 10px; white-space: pre-wrap; }
+.panel .note { font-size: var(--text-body); color: var(--ink-soft); padding-right: 6px; border-left: 2px solid var(--rule); padding-left: 10px; white-space: pre-wrap; }
 .panel .note { max-height: 200px; overflow: auto; }
-.panel .abstract { margin-top: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .panel .note + .note { margin-top: 8px; }
 .panel [data-relation] h3 { color: var(--relation); }
 .rel-empty { color: var(--muted); }
@@ -195,7 +196,7 @@ svg.graph:active { cursor: grabbing; }
 #paper-preview .preview-body { min-height: 48px; overflow: auto; scrollbar-width: none; }
 #paper-preview h2 { margin: 6px 0; font-size: var(--text-body); font-weight: 600; line-height: 1.4; text-wrap: pretty; }
 #paper-preview .byline { color: var(--ink-soft); }
-#preview-abstract { margin-top: 10px; white-space: pre-line; line-height: 1.6; }
+.abstract, #preview-abstract { font-size: var(--text-body); color: var(--ink-soft); white-space: pre-line; line-height: 1.6; overflow-wrap: anywhere; }
 
 .graph .future:not(:hover, .reveal, .highlight) { opacity:.12; filter:grayscale(1); }
 .node.new-year circle.halo { opacity:1; stroke:#e58b2a; }
@@ -233,13 +234,18 @@ svg.graph:active { cursor: grabbing; }
 
 .paper-tags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0; padding: 0; list-style: none; }
 .paper-tags li { min-width: 0; overflow-wrap: anywhere; padding: 2px 7px; border-radius: 5px; background: var(--panel-2); color: var(--accent); font-size: var(--text-secondary); }
-.panel h3 small { margin-left: 8px; font-size: var(--text-caption); color: var(--muted); font-weight: 400; letter-spacing: normal; }
 
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.btn:disabled { opacity: .6; cursor: default; }
 button.btn:enabled:active { box-shadow: inset 0 1px 3px #0002; }
 button.btn.dismiss { border: none; background: transparent; color: var(--ink-soft); width: 28px; min-height: 28px; padding: 0; font: 18px/1 system-ui; }
 #paper-preview header button { flex: none; }
-button.btn[data-open-pdf] { color: var(--paper); background: var(--accent); border-color: transparent; font-weight: 600; }
-button.btn[data-open-pdf]:enabled:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); color: var(--paper); }
-button.btn[data-select]:enabled:hover { border-color: var(--accent); }
+button.btn.paper-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: var(--text-secondary); padding: 4px 8px; border: 0; color: var(--accent);
+  background: transparent;
+}
+
+:is(.abstract, #preview-abstract) summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+:is(.abstract, #preview-abstract) details[open] summary { margin-bottom: 5px; }
+:is(.abstract, #preview-abstract) details { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }

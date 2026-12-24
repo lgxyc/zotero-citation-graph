@@ -29,14 +29,14 @@ async function checkGraph() {
 	if (!Zotero.getMainWindow()) Zotero.openMainWindow();
 	const win = await waitFor(() => Zotero.getMainWindow()?.Zotero_Tabs && Zotero.getMainWindow(), "library window");
 	const items = [];
-	for (const year of [2022, 2024]) {
+	for (const year of [2022, 2024, 2024, 2025, null]) {
 		const item = new Zotero.Item("journalArticle");
 		item.libraryID = Zotero.Libraries.userLibraryID;
 		item.setField("title", "Sample " + year);
-		item.setField("date", String(year));
-		item.setField("abstractNote", "Sample abstract");
+		if (year) item.setField("date", String(year));
+		item.setField("abstractNote", "Sample abstract. ".repeat(400));
 		item.addTag("Demo");
-		if (items.length) item.addRelatedItem(items[0]);
+		if (items.length) item.addRelatedItem(items[1] || items[0]);
 		await item.saveTx();
 		items.push(item);
 	}
@@ -47,8 +47,17 @@ async function checkGraph() {
 	button.click();
 	const doc = await waitFor(() => [...plugin._tabs.values()][0]?.iframe.contentDocument, "graph tab");
 	await waitFor(() => doc.querySelector(".node.pinned") && doc.querySelector(".link.highlight"), "focused network");
-	if (doc.querySelector("#panel .abstract")?.textContent !== "Sample abstract"
+	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
+	const info = doc.querySelector("#panel .paper-info");
+	const scroll = doc.querySelector("#panel .paper-body");
+	const groups = [...scroll.querySelectorAll("[data-relation]")].map(section =>
+		[section.querySelector("h3").textContent, section.querySelectorAll(".rel li").length]);
+	if (JSON.stringify(groups) !== JSON.stringify([["参考文献", 1], ["引用本文的文献", 1], ["其他", 2]])) throw Error(JSON.stringify(groups));
+	const labels = [...info.querySelectorAll("header button")].map(button => button.textContent.trim());
+	const y = info.querySelector(".paper-tags").getBoundingClientRect().top;
+	scroll.scrollTop = scroll.scrollHeight;
+	if (labels.join() !== "PDF,定位,×" || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) throw Error("Paper layout");
 	doc.getElementById("lay-time").click();
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
 }
