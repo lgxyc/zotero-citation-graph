@@ -135,3 +135,25 @@ test("open only an available PDF of a paper in the current graph, in Zotero read
 	assert.equal(await host.openPDF("1"), false);
 	assert.deepEqual(opened, [11]);
 });
+
+test("opening a saved search runs it once and refreshing runs it again", async () => {
+	const instance = Object.create(plugin);
+	const scope = { type: "search", id: 7 };
+	let reads = 0;
+	instance.collectScope = async selected => {
+		reads++;
+		return plugin.collectScope(selected);
+	};
+	instance._tabs = new Map();
+	instance.createFrame = () => ({ setAttribute() {} });
+	instance.whenLoaded = async () => {};
+	instance.attachHost = () => {};
+	await instance.openGraph(scope, {
+		Zotero_Tabs: { add: () => ({ id: 1, container: { appendChild() {} } }) }
+	});
+	const host = instance._tabs.get(1).host;
+	await host.getGraph();
+	assert.equal(reads, 1);
+	await host.getGraph();
+	assert.equal(reads, 2);
+});

@@ -12,6 +12,8 @@ Solid lines come from Zotero Related Items. An arrow points from the earlier pap
 
 Select a library or collection and click **文献图谱** beside the search box. Opening the same collection again returns to its existing graph tab. You can also right-click a collection, saved search or selection of papers. In the item sidebar, click **完整图谱** to select the current paper and highlight its direct neighbors and links in the active collection, saved search or library. This reuses an open graph tab for the same scope.
 
+When opening a network or switching collections, Zotero reads the current records. The plugin keeps the last force simulation in memory for reuse when the starting positions, node types, links, canvas size and force settings match. It measures labels again before displaying the graph.
+
 Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons. The PDF and Locate buttons sit beside the close button at the top. Scroll through long previews with a mouse wheel or trackpad. The scrollbar stays hidden.
 
 Hover previews and the paper panel show all item tags. **原文摘要** (Original abstract) uses the Zotero abstract when available. Otherwise, the plugin extracts the abstract from the local PDF text index or reads the first page of an unindexed PDF. It omits this section if it cannot identify the abstract boundaries. Note paragraphs starting with “摘要:” or “Abstract:” appear separately under **笔记摘要** (Note summary). You can collapse each section independently. The plugin uses nearby text in the PDF to identify words split across lines. Ambiguous breaks may remain. Extraction leaves library records unchanged.
