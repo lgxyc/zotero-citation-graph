@@ -3,7 +3,7 @@ import sonarjs from "eslint-plugin-sonarjs";
 import globals from "globals";
 
 export default [
-	{ ignores: ["content/lib/**", "build/**", ".agents/worktrees/**"] },
+	{ ignores: ["content/lib/**", "build/**", "**/.venv/**", ".agents/worktrees/**", ".agents/skills/**", ".agents/mcp/local/**"] },
 	js.configs.recommended,
 	{
 		plugins: { sonarjs },

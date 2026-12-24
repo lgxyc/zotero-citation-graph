@@ -13,6 +13,9 @@ __pycache__/
 /link-paper/
 .agents/link-paper/
 /.agents/worktrees/
+/.agents/skills/
+/.agents/mcp/local/
+/.codex/config.toml
 
 # Local Zotero data and profiles
 zotero.sqlite*

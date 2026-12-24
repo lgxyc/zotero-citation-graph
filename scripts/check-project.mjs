@@ -8,7 +8,7 @@ if (ignored) {
 }
 
 for (const name of ["link-paper", "mineru", "zotero-mcp"]) {
-	const folder = ".agents/skills/" + name;
+	const folder = "toolkit/.agents/skills/" + name;
 	const skill = readFileSync(folder + "/SKILL.md", "utf8").split(/^---\s*$/m)[1];
 	if (!skill?.includes("name: " + name + "\n") || !/^description: .+/m.test(skill) || !existsSync(folder + "/README.md")) {
 		throw Error("Incomplete skill: " + name);
@@ -18,7 +18,7 @@ function check(dir) {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if ([".git", ".serena", "node_modules", "build", ".venv", "__pycache__"].includes(entry.name)) continue;
 		const file = join(dir, entry.name);
-		if (file === join(".agents", "worktrees")) continue;
+		if ([join(".agents", "worktrees"), join(".agents", "skills"), join(".agents", "mcp", "local")].includes(file)) continue;
 		if (entry.isDirectory()) {
 			check(file);
 			continue;
@@ -35,5 +35,5 @@ function check(dir) {
 	}
 }
 check(".");
-execFileSync("python3", ["-B", "-m", "unittest", "discover", "-s", ".agents/skills/link-paper/tests"], { stdio: "inherit" });
-execFileSync("python3", ["-B", ".agents/skills/link-paper/scripts/link_paper.py", "--help"]);
+execFileSync("python3", ["-B", "-m", "unittest", "discover", "-s", "toolkit/.agents/skills/link-paper/tests"], { stdio: "inherit" });
+execFileSync("python3", ["-B", "toolkit/.agents/skills/link-paper/scripts/link_paper.py", "--help"]);

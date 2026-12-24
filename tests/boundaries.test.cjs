@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
 const { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { dirname, join, resolve } = require("node:path");
 const { ESLint } = require("eslint");
 
 test("graph scripts use the host bridge instead of privileged globals", async () => {
@@ -21,7 +21,9 @@ test("forced additions of ignored library, profile and build files fail the proj
 	execFileSync("git", ["init", "-q"], { cwd });
 	copyFileSync(".gitignore", join(cwd, ".gitignore"));
 	mkdirSync(join(cwd, "sample"));
-	const files = ["zotero.sqlite", "zotero.sqlite-wal", "sample/prefs.js", "profiles.ini", "extensions.json", ".env.local", "demo.xpi", "zotero-mcp-1.0.0.zip"];
+	const localFiles = [".agents/skills/example/SKILL.md", ".agents/mcp/local/module.py", ".codex/config.toml"];
+	for (const file of localFiles) mkdirSync(dirname(join(cwd, file)), { recursive: true });
+	const files = [...localFiles, "zotero.sqlite", "zotero.sqlite-wal", "sample/prefs.js", "profiles.ini", "extensions.json", ".env.local", "demo.xpi", "zotero-mcp-1.0.0.zip"];
 	for (const file of [...files, "prefs.js"]) writeFileSync(join(cwd, file), "");
 	execFileSync("git", ["add", "-f", "."], { cwd });
 	const result = spawnSync(process.execPath, [resolve("scripts/check-project.mjs")], { cwd, encoding: "utf8" });

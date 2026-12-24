@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +21,7 @@ const stage = mkdtempSync("build/.package-");
 const files = [];
 const xpi = `zotero-citation-graph-${version}.xpi`;
 function includeSource(path) {
+	if (lstatSync(path).isSymbolicLink()) throw Error("Unexpected symbolic link in release source: " + path);
 	const name = basename(path);
 	return !name.startsWith(".") && name !== "__pycache__";
 }
@@ -50,7 +51,7 @@ try {
 	writeFileSync(page, readFileSync(page, "utf8").replace(/(src|href)="([^"]+\.(?:js|css))"/g, `$1="$2?v=${version}"`));
 	archive(xpi, ["-r", "manifest.json", ...plugin, "-x", "*/.*", "*.bak", "*~"]);
 	for (const name of ["link-paper", "mineru", "zotero-mcp"]) {
-		cpSync(".agents/skills/" + name, join(stage, name), {
+		cpSync("toolkit/.agents/skills/" + name, join(stage, name), {
 			recursive: true,
 			filter: path => includeSource(path)
 				&& (!extname(path) || /\.(md|py|yaml)$/.test(path))

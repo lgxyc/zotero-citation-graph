@@ -12,7 +12,7 @@ Keep regression tests small and use fictional records. See the [architecture not
 
 ## Optional skills
 
-[zotero-mcp](.agents/skills/zotero-mcp/SKILL.md), [link-paper](.agents/skills/link-paper/SKILL.md) and [mineru](.agents/skills/mineru/SKILL.md) have separate setup and usage instructions. None is required to run the plugin. When editing a skill, update its own instructions and test it independently.
+[zotero-mcp](toolkit/.agents/skills/zotero-mcp/SKILL.md), [link-paper](toolkit/.agents/skills/link-paper/SKILL.md) and [mineru](toolkit/.agents/skills/mineru/SKILL.md) have separate setup and usage instructions. None is required to run the plugin. Builds and tests use the standalone copies in `toolkit/.agents/skills/`. The root `.agents/skills/` directory is reserved for local installations. Keep private settings and workspace dependencies out of the distribution. Test each skill independently.
 
 ## Distribution
 

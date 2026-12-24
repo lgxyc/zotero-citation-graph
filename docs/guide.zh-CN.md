@@ -47,6 +47,10 @@
 
 例如，若希望把读过几页或手动标记过的论文归为“在读”，可选择“任一条件”，设置“附件阅读进度”存在或“标签”等于 `reading`。将该状态放在“已读”下方，这样已经读完且保留阅读位置的论文仍会显示“已读”。
 
+## 可选技能
+
+在支持项目技能的客户端中打开 `toolkit/`，或从 `toolkit/.agents/skills/` 将所需技能的完整文件夹复制到客户端的技能目录。[Link Paper](../toolkit/.agents/skills/link-paper/README.md) 核对 PDF 参考文献，[MinerU](../toolkit/.agents/skills/mineru/README.md) 解析文档，[Zotero MCP](../toolkit/.agents/skills/zotero-mcp/README.md) 通过已连接的服务端查询文库。
+
 ## 常见问题
 
 - **只有节点，没有实线。** 在 Zotero 的“关联”区域核对条目，确认双方都在当前范围内。清除作者筛选，恢复隐藏的分类，再点击“刷新”。共同作者和相同标签不会自动建立文献关联。

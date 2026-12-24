@@ -52,7 +52,7 @@ jobs:
           unzip -q mineru-*.zip
           unzip -q zotero-mcp-[0-9]*.zip
           for skill in link-paper mineru zotero-mcp; do
-            diff -r -x LICENSE "../.agents/skills/$skill" "$skill"
+            diff -r -x LICENSE "../toolkit/.agents/skills/$skill" "$skill"
           done
           unzip -q '*.xpi' -d plugin
           cmp ../content/graph.js plugin/content/graph.js
