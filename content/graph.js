@@ -100,7 +100,7 @@
 	const Full = {
 		host: null,
 		graph: null,
-		state: { authorID: null, hidden: new Set(), query: "", active: null, pinned: null },
+		state: { authorID: null, hidden: new Set(), active: null, pinned: null },
 		el: {},
 		sim: null,
 		zoom: null,
@@ -128,7 +128,7 @@
 					this.state.pinned = null;
 					this.state.hidden.clear();
 					this.state.authorID = null;
-					this.state.query = this.el.search.value = "";
+					this.el.search.value = "";
 				}
 				this.setGraph(graph);
 				if (this.pendingFocus) {
@@ -181,7 +181,7 @@
 						<details open><summary>文献分类</summary>
 							<select id="scopes" aria-label="文献分类"></select>
 							<div id="sub" aria-live="polite"></div>
-							<input id="search" type="search" placeholder="搜索论文、作者或刊会" aria-label="搜索图谱">
+							<input id="search" type="search" placeholder="搜索标题、摘要、作者或刊会" aria-label="搜索标题、摘要、作者或刊会">
 							<div class="legend" id="legend"></div>
 						</details>
 						<div id="tools"><div id="facets"></div>
@@ -303,7 +303,6 @@
 				if (!this.graph) return;
 				this.state.hidden.clear();
 				this.stopPlayback();
-				this.state.query = this.el.search.value = "";
 				this.filters.reset();
 				this.renderLegend();
 				this.filterAuthor(null);
@@ -329,20 +328,12 @@
 			document.getElementById("fit").onclick = () => this.fit();
 			document.getElementById("reload").onclick = () => this.load();
 			this.el.search.addEventListener("input", () => {
-				this.state.query = this.el.search.value;
+				this.filters.updateSearch();
 				if (this.state.pinned) this.pin(null);
-				else this.paint();
 			});
 			this.el.search.addEventListener("keydown", (e) => {
-				if (e.key === "Enter") {
-					const q = this.el.search.value.trim().toLowerCase();
-					if (!q) return;
-					const author = this.authors.find(n => n.label.toLowerCase().includes(q));
-					if (author) return this.filterAuthor(author.id);
-					const hit = this.scope.find(n => this.filters.matches(n) && this.matches(n, q));
-					if (hit) this.pin(hit);
-				}
-				if (e.key === "Escape") { this.el.search.value = ""; this.state.query = ""; this.paint(); }
+				if (e.key === "Enter") this.selectSearchResult();
+				if (e.key === "Escape") { this.el.search.value = ""; this.filters.updateSearch(); }
 			});
 		},
 
@@ -511,11 +502,13 @@
 			this.pin(null);
 		},
 
-		matches(n, query) {
-			if (!query || n.label.toLowerCase().includes(query)) return true;
-			if (n.papers) return false;
-			return [n.title, n.abstract, n.pdfAbstract, n.noteSummary, n.venue, n.outlet, n.year, ...n.authors, ...n.authors.map(name => name.split(", ").reverse().join(" "))]
-				.some(value => String(value || "").toLowerCase().includes(query));
+		selectSearchResult() {
+			const q = this.el.search.value.trim().toLowerCase();
+			if (!q) return;
+			const author = this.authors.find(n => n.label.toLowerCase().includes(q));
+			if (author) return this.filterAuthor(author.id);
+			const hit = this.scope.find(this.filters.matches);
+			if (hit) this.pin(hit);
 		},
 
 		setGraph(graph) {
@@ -535,7 +528,7 @@
 			this.links = viewLinks(graph.edges, this.byID);
 			this.filters?.disconnect();
 			this.filters = PaperFilters.mount(document.getElementById("facets"), this.nodes,
-				() => this.paint(), document.getElementById("year-layout"));
+				() => this.paint(), document.getElementById("year-layout"), this.el.search);
 			this.state.pinned = pinnedID ? this.byID.get(pinnedID) || null : null;
 			this.state.active = this.state.pinned;
 			this.state.hidden = new Set([...this.state.hidden].filter(g => graph.groups.some(x => x.name === g)));
@@ -870,9 +863,9 @@
 
 		paint() {
 			const a = this.state.active || this.state.pinned;
-			const q = this.state.query.trim().toLowerCase();
+			const q = this.el.search.value.trim();
 			const author = this.authors.find(n => n.id === this.state.authorID);
-			const hits = new Set(this.scope.filter(n => this.matches(n, q) && this.filters.matches(n)));
+			const hits = new Set(this.scope.filter(this.filters.matches));
 			document.getElementById("hits").textContent = `命中 ${hits.size} / ${this.papers.length} 篇`;
 			document.getElementById("filters").style.setProperty("--ratio", (100 * hits.size / (this.papers.length || 1)) + "%");
 			for (const n of this.drawAuthors) if ((!author || n === author) && n.papers.some(p => hits.has(p))) hits.add(n);
