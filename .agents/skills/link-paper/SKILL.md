@@ -1,28 +1,31 @@
 ---
 name: link-paper
-description: Find direct citations between papers in a local Zotero personal library. Preview incoming and outgoing references for an item, collection or library. Add reciprocal Related Items links only when explicitly requested.
+description: Find which papers cite or are cited by a paper, collection, or personal library in Zotero. Create or complete Related Items links for direct citations on request.
 ---
 
 # Link Paper
 
-Run commands from the directory containing this file. Check [setup](README.md) first. Use Python 3.10+, Poppler's pdftotext and Zotero Desktop with the local API enabled. No other skill or plugin is required.
+Use each paper’s bibliography to trace direct citations between papers in the user’s Zotero library.
 
-## Choose the scope
+## Find citations
 
-Use the parent item's Zotero key, the collection key for direct members, or the whole personal library only when requested. If the scope is unclear, ask. Never expand a failed lookup to the whole library.
+Run the preview from this directory with the paper’s parent item key.
 
 ```sh
 python3 -B scripts/link_paper.py --item ABCDEFGH
-python3 -B scripts/link_paper.py --collection JKLMNPQR
-python3 -B scripts/link_paper.py --all
 ```
 
-These commands preview changes. Finding incoming citations requires inspecting other papers in the personal library. Only pairs with at least one endpoint in scope qualify.
+For a collection’s direct members, replace `--item ABCDEFGH` with `--collection JKLMNPQR`. Use `--all` for a whole-library request.
 
-## Review and apply
+Each entry in `matches` represents `citing` → `cited`. Identify the cited paper from `reference` by DOI or by full title, first author and year.
 
-Check the JSON report. The paper identified by `citing` cites `cited`. Verify the bibliography text against the proposed target, using DOI or full title, first author and year. Exclude ambiguous references, version conflicts and indirect connections. Do not infer a citation from shared authors or keywords. Report skipped files and extraction errors separately.
+- “What does A cite?” Find A in `citing` and list the `cited` papers.
+- “Who cites A?” Find A in `cited` and list the `citing` papers.
 
-Show the user the proposed changes. Only append `--apply` to the same command when the user authorizes all eligible pairs in that scope. Zotero 10+ asks for local write permission. Never ask for credentials. If authorization is denied or an item changed, stop and run a fresh preview before trying again.
+Use paper titles in the answer. When reporting both directions, group them separately.
 
-Report pending, one-sided, existing, newly linked and repaired pairs separately. If a write is unverified, inspect both items before retrying. The local evidence record preserves citation direction but does not establish that both writes succeeded. Zotero Related Items links are undirected.
+## Link papers in Zotero
+
+Zotero stores Related Items links in both directions. Show which pairs need a new link (`pending`), which need the reverse link (`one-sided`) and which are already linked (`existing`).
+
+Appending `--apply` rescans and writes every eligible pair in scope. Run it only when the user explicitly approves the full scope shown in the preview. Report newly linked, repaired and existing pairs separately.
