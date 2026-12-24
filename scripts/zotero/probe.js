@@ -49,6 +49,12 @@ async function checkGraph() {
 	await waitFor(() => doc.querySelector(".node.pinned") && doc.querySelector(".link.highlight"), "focused network");
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
+	const section = doc.querySelector("#panel .abstract details");
+	for (const open of [false, true]) {
+		section.open = open;
+		const heading = doc.defaultView.getComputedStyle(section.querySelector("summary"));
+		if (doc.defaultView.getComputedStyle(section).borderTopWidth !== "1px" || heading.borderTopWidth !== "0px" || heading.marginTop !== "0px") throw Error("Duplicate abstract divider");
+	}
 	const info = doc.querySelector("#panel .paper-info");
 	const scroll = doc.querySelector("#panel .paper-body");
 	const groups = [...scroll.querySelectorAll("[data-relation]")].map(section =>
