@@ -37,7 +37,7 @@
 
 ## Explore a research thread
 
-The paper panel groups related papers by year. Earlier papers appear under **参考文献** (References), later papers under **引用本文的文献** (Citing papers), and papers with the same or missing years under **其他** (Other).
+The Zotero item pane and the graph’s paper panel group related papers by year. Earlier papers appear under **参考文献** (References), later papers under **引用本文** (Citing papers), and papers with the same or missing years under **其他** (Other).
 
 **Narrow the graph.** Each bar shows the paper count for its year. Click a year or enter a range, then check values to include or use the minus button to exclude them. Counts reflect filters in the other groups. Hover previews and the paper panel list Zotero tags separately from reading status. You can expand or collapse the original abstract and note summary independently.
 

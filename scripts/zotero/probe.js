@@ -44,6 +44,14 @@ async function checkGraph() {
 	win.document.documentElement.appendChild(body);
 	await plugin.renderEgo(body, items[1]);
 	const button = await waitFor(() => body.querySelector("browser")?.contentDocument?.querySelector("#open"), "item pane");
+	const pane = button.ownerDocument;
+	checkRelations(pane);
+	if (pane.querySelectorAll(".entry").length !== 4) throw Error("Unexpected item pane entries");
+	const heading = pane.querySelector("header h3").getBoundingClientRect();
+	const open = button.getBoundingClientRect();
+	if (heading.right > open.left || Math.abs(heading.y + heading.height / 2 - open.y - open.height / 2) > 1) {
+		throw Error("Item pane heading alignment");
+	}
 	button.click();
 	const doc = await waitFor(() => [...plugin._tabs.values()][0]?.iframe.contentDocument, "graph tab");
 	await waitFor(() => doc.querySelector(".node.pinned") && doc.querySelector(".link.highlight"), "focused network");
@@ -57,13 +65,17 @@ async function checkGraph() {
 	}
 	const info = doc.querySelector("#panel .paper-info");
 	const scroll = doc.querySelector("#panel .paper-body");
-	const groups = [...scroll.querySelectorAll("[data-relation]")].map(section =>
-		[section.querySelector("h3").textContent, section.querySelectorAll(".rel li").length]);
-	if (JSON.stringify(groups) !== JSON.stringify([["参考文献", 1], ["引用本文的文献", 1], ["其他", 2]])) throw Error(JSON.stringify(groups));
+	checkRelations(scroll);
 	const labels = [...info.querySelectorAll("header button")].map(button => button.textContent.trim());
 	const y = info.querySelector(".paper-tags").getBoundingClientRect().top;
 	scroll.scrollTop = scroll.scrollHeight;
 	if (labels.join() !== "PDF,定位,×" || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) throw Error("Paper layout");
 	doc.getElementById("lay-time").click();
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
+}
+
+function checkRelations(root) {
+	const groups = [...root.querySelectorAll("section[data-relation]")].map(section =>
+		[section.querySelector("h3").textContent, section.querySelectorAll("button[data-id]").length]);
+	if (JSON.stringify(groups) !== JSON.stringify([["参考文献", 1], ["引用本文", 1], ["其他", 2]])) throw Error(JSON.stringify(groups));
 }

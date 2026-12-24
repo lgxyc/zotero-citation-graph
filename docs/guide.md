@@ -4,7 +4,7 @@
 
 ## Check your first link
 
-After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels.
+After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Use **完整图谱** beside **参考文献** to open the graph. Click a related paper in the item pane to select it in the library.
 
 Solid lines come from Zotero Related Items. An arrow points from the earlier paper to the later one. Ties and missing publication years leave the line undirected.
 
@@ -18,7 +18,7 @@ Hover previews and the paper panel show all item tags. **原文摘要** (Origina
 
 On the **筛选** tab, search for a title, author or venue. Use **关系图** (network) and **时间线** (timeline) above the canvas. The switch stays visible with the sidebar closed or a paper selected. The graph remembers your last layout. Use the top-right button to collapse the sidebar.
 
-- **Select a paper.** The **文献** panel groups related papers by publication year. Earlier papers appear under **参考文献** (orange), later papers under **引用本文的文献** (blue-violet), and papers with the same or missing years under **其他** (gray). Hiding arrows leaves these groups unchanged. Press Esc or click empty space to clear the selection.
+- **Select a paper.** The **文献** panel groups related papers by publication year. Earlier papers appear under **参考文献** (orange), later papers under **引用本文** (blue-violet), and papers with the same or missing years under **其他** (gray). Hiding arrows leaves these groups unchanged. Press Esc or click empty space to clear the selection.
 - **Read the details.** The title, authors, publication details and tags stay above the scrolling abstracts and related papers. In a short window, you can scroll the paper information separately if it exceeds the available space.
 - **Return to the source.** At the top of the panel, click **PDF** to open the local PDF in Zotero or return to its existing reader tab. **定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field. A leading paper number in the title appears in the label, for example `Lee等(sp'2024,06-023)`.
 - **Follow an author.** Dashed lines connect papers to a shared author. Enable author nodes under **筛选 → 共同作者**. Select a name or use the author menu to filter. Hiding author nodes keeps this filter active. Clear it with ×. Names must match across at least two papers, so identical names can merge people and spelling variants can split them.
