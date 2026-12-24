@@ -21,7 +21,7 @@ function neighbors(links, paper) {
 			other: l.target === paper ? l.source : l.target,
 			relation: relationTo(l, paper)
 		}))
-		.sort(({ other: a }, { other: b }) => (a.year || Infinity) - (b.year || Infinity) || a.title.localeCompare(b.title));
+		.sort(({ other: a }, { other: b }) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
 }
 
 function sharedAuthors(papers) {

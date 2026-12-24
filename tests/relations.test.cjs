@@ -50,7 +50,7 @@ test("normalize name order and count distinct paper IDs only", () => {
 	for (const node of nodes) assert.deepEqual(Array.from(node.papers), [a, b]);
 });
 
-test("the selected paper sees earlier, later and undirected neighbours in chronological order", () => {
+test("the selected paper sees earlier, later and undirected neighbours newest first with missing years last", () => {
 	const nodes = new Map([["A", 2017], ["B", 2020], ["C", 2025], ["D", 2020], ["E", null]]
 		.map(([id, year]) => [id, { id, year, title: id }]));
 	const links = viewLinks([
@@ -61,9 +61,9 @@ test("the selected paper sees earlier, later and undirected neighbours in chrono
 		{ source: "A", target: "C", directed: true }
 	], nodes);
 	const details = id => Array.from(neighbors(links, nodes.get(id)), ({ other, relation }) => [other.id, relation]);
-	assert.deepEqual(details("B"), [["A", "earlier"], ["D", "unknown"], ["C", "later"], ["E", "unknown"]]);
-	assert.deepEqual(details("A"), [["B", "later"], ["C", "later"]]);
-	assert.deepEqual(details("C"), [["A", "earlier"], ["B", "earlier"]]);
+	assert.deepEqual(details("B"), [["C", "later"], ["D", "unknown"], ["A", "earlier"], ["E", "unknown"]]);
+	assert.deepEqual(details("A"), [["C", "later"], ["B", "later"]]);
+	assert.deepEqual(details("C"), [["B", "earlier"], ["A", "earlier"]]);
 	assert.deepEqual(details("E"), [["B", "unknown"]]);
 	assert.deepEqual(Array.from(neighbors([], nodes.get("B"))), []);
 });

@@ -37,7 +37,26 @@
 	].map(([a, b]) => ({
 		source: String(a), target: String(b), directed: nodes[a - 1].year < nodes[b - 1].year
 	}));
+	const card = document.createElement("section");
+	let timer;
+	card.id = "paper-preview";
+	card.hidden = true;
+	card.onmouseenter = () => clearTimeout(timer);
+	const leavePreview = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => { card.hidden = true; }, 240);
+	};
+	card.onmouseleave = leavePreview;
+	if (mode === "ego") document.body.append(card);
 	window.CitationGraphPage.start({
+		preview(id, top) {
+			clearTimeout(timer);
+			window.CitationGraphPage.renderPreview(card, nodes.find(n => n.id === id), this, this.closePreview);
+			card.style.right = "8px";
+			card.style.top = Math.max(8, Math.min(top, innerHeight - card.offsetHeight - 8)) + "px";
+		},
+		leavePreview,
+		closePreview: () => { card.hidden = true; },
 		mode,
 		getGraph: async () => JSON.stringify({ mode, name, focus: "2", nodes, edges, groups }),
 		selectItem: console.log,

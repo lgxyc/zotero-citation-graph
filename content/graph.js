@@ -1,7 +1,8 @@
 /* Citation Graph — the page that runs inside the iframe (tab or item pane).
  *
- * Two modes, chosen by the URL hash:
+ * Three modes, chosen by the URL hash:
  *   #full  the graph of a collection / library / selection, with force and timeline layouts
+ *   #preview  floating item-pane preview
  *   #ego   the selected paper with directly related papers (item pane)
  *
  * The plugin talks to the page through postMessage (see the end of this file); the
@@ -51,9 +52,50 @@
 		return tags.length ? `<ul class="paper-tags" aria-label="标签">${tags.map(tag => `<li>${esc(tag)}</li>`).join("")}</ul>` : "";
 	};
 	const readingMarks = n => {
-		const marks = visibleReadings(n).map(r => `<span><i style="background:${esc(r.color)}"></i>${esc([r.icon, r.name].filter(Boolean).join(" "))}</span>`);
+		const marks = visibleReadings(n).map(r => `<span>${esc([r.icon, r.name].filter(Boolean).join(" "))}</span>`);
 		return marks.length ? `<div class="reading-marks" aria-label="阅读状态">${marks.join("")}</div>` : "";
 	};
+	function bindPaperActions(container, n, host) {
+		const pdf = container.querySelector("[data-open-pdf]");
+		pdf.onclick = async () => {
+			pdf.disabled = true;
+			try {
+				pdf.querySelector("span").textContent = await host.openPDF(n.id) ? "PDF" : "暂无 PDF";
+			}
+			catch (error) {
+				pdf.querySelector("span").textContent = "重试";
+				host.log(String(error));
+			}
+			finally {
+				pdf.disabled = false;
+			}
+		};
+		container.querySelector("[data-select]").onclick = () => host.selectItem(n.id);
+	}
+
+	function renderPreview(card, n, host, close) {
+		const prefix = paperPrefix(n.title);
+		const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
+		const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
+		const abstract = paperAbstracts(n);
+		card.innerHTML = `
+			<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
+				<span>${esc(prefix?.[1] || n.group)}</span>
+				${paperActions}
+				<button class="btn dismiss" aria-label="关闭预览">×</button></header>
+			<div class="preview-body">
+				<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
+				<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
+				${readingMarks(n)}
+				${paperTags(n)}
+				${abstract ? `<div id="preview-abstract">${abstract}</div>` : ""}
+			</div>`;
+		card.querySelector(".dismiss").onclick = close;
+		bindPaperActions(card, n, host);
+		card.hidden = false;
+		card.scrollTop = 0;
+	}
+
 	// ================================================================== full graph
 	const Full = {
 		host: null,
@@ -928,24 +970,6 @@
 			this.nodeSel.attr("transform", n => `translate(${n.x},${n.y})`);
 		},
 
-		bindPaperActions(container, n) {
-			const pdf = container.querySelector("[data-open-pdf]");
-			pdf.onclick = async () => {
-				pdf.disabled = true;
-				try {
-					pdf.querySelector("span").textContent = await this.host.openPDF(n.id) ? "PDF" : "暂无 PDF";
-				}
-				catch (error) {
-					pdf.querySelector("span").textContent = "重试";
-					this.host.log(String(error));
-				}
-				finally {
-					pdf.disabled = false;
-				}
-			};
-			container.querySelector("[data-select]").onclick = () => this.host.selectItem(n.id);
-		},
-
 		inCardPath(e) {
 			if (!this.cardAnchor) return false;
 			if (this.cardAnchor.contains(e.target)) return true;
@@ -981,26 +1005,7 @@
 			this.cardAnchor = node;
 			this.cardTimer = null;
 			const anchor = node.querySelector("circle.body").getBoundingClientRect();
-			const prefix = paperPrefix(n.title);
-			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
-			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
-			const abstract = paperAbstracts(n);
-			card.innerHTML = `
-				<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
-					<span>${esc(prefix?.[1] || n.group)}</span>
-					${paperActions}
-					<button class="btn dismiss" aria-label="关闭预览">×</button></header>
-				<div class="preview-body">
-					<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
-					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
-					${readingMarks(n)}
-					${paperTags(n)}
-					${abstract ? `<div id="preview-abstract">${abstract}</div>` : ""}
-				</div>`;
-			card.querySelector(".dismiss").onclick = () => this.hideCard();
-			this.bindPaperActions(card, n);
-			card.hidden = false;
-			card.scrollTop = 0;
+			renderPreview(card, n, this.host, () => this.hideCard());
 			const right = anchor.right - canvas.left + 8;
 			const left = anchor.left - canvas.left - card.offsetWidth - 8;
 			const fitsRight = right + card.offsetWidth <= canvas.width - 8;
@@ -1049,7 +1054,7 @@
 			panel.querySelector(".short-label input").onclick = e => e.target.select();
 			panel.querySelector(".dismiss").onclick = () => this.pin(null);
 			panel.querySelectorAll(".rel button").forEach(b => b.addEventListener("click", () => this.pin(this.byID.get(b.dataset.id))));
-			this.bindPaperActions(panel, n);
+			bindPaperActions(panel, n, this.host);
 			panel.querySelectorAll("[data-author]").forEach(b => b.onclick = () => this.filterAuthor(b.dataset.author));
 		}
 	};
@@ -1066,8 +1071,7 @@
 			document.getElementById("boot").hidden = true;
 			app.className = "ego";
 			try {
-				this.graph = JSON.parse(await host.getGraph());
-				this.render();
+				await this.refresh();
 			}
 			catch (e) {
 				host.log(`ego load failed: ${e}`);
@@ -1077,7 +1081,11 @@
 
 		async refresh() {
 			if (!this.host) return;
-			this.graph = JSON.parse(await this.host.getGraph());
+			clearTimeout(this.timer);
+			const request = this.request = {};
+			const graph = JSON.parse(await this.host.getGraph());
+			if (this.request !== request) return;
+			this.graph = graph;
 			this.render();
 		},
 
@@ -1088,23 +1096,63 @@
 			const links = viewLinks(g.edges, byID);
 			app.innerHTML = relationSections(neighbors(links, focus), rows =>
 				rows.map(({ other: node }) =>
-					`<button class="entry" data-id="${esc(node.id)}" title="${esc(readingTitle(node))}"><span style="--c:${groupColor(g, node.group)}">${esc(withIcon(node, paperLabel(node)))}</span></button>`
+					`<button class="entry" data-id="${esc(node.id)}" aria-label="${esc(readingTitle(node))}"><span style="--c:${groupColor(g, node.group)}">${esc(withIcon(node, paperLabel(node)))}</span></button>`
 				).join(""), '<button class="btn" id="open">完整图谱</button>');
 			app.querySelector("#open").onclick = () => this.host.openFull();
 			app.querySelectorAll(".entry").forEach(button => {
-				button.onclick = () => this.host.selectItem(byID.get(button.dataset.id).id);
+				const node = byID.get(button.dataset.id);
+				button.onmouseenter = () => {
+					clearTimeout(this.timer);
+					this.timer = setTimeout(() => {
+						const rect = button.getBoundingClientRect();
+						if (button.isConnected) this.host.preview(node.id, rect.top);
+					}, 120);
+				};
+				button.onmouseleave = () => {
+					clearTimeout(this.timer);
+					this.host.leavePreview();
+				};
+				button.onclick = () => {
+					clearTimeout(this.timer);
+					this.host.closePreview();
+					this.host.selectItem(node.id);
+				};
 			});
+			app.onscroll = () => {
+				clearTimeout(this.timer);
+				this.host.closePreview();
+			};
 			this.host.setHeight(app.scrollHeight + 4);
 		}
 	};
 
 	// ================================================================== entry point
-	const mode = location.hash.includes("ego") ? "ego" : "full";
-	const page = mode === "ego" ? Ego : Full;
+	const mode = location.hash === "#preview" ? "preview" : location.hash.includes("ego") ? "ego" : "full";
+	const Preview = {
+		start(host) {
+			document.getElementById("boot").hidden = true;
+			document.body.className = "floating";
+			const card = document.getElementById("app");
+			card.id = "paper-preview";
+			card.className = "";
+			card.setAttribute("aria-label", "文献预览");
+			document.onkeydown = e => {
+				if (e.key === "Escape") host.closePreview();
+			};
+			new ResizeObserver(() => host.resizePreview(card.offsetHeight)).observe(card);
+			this.show = (node, serial, maxHeight) => {
+				card.style.maxHeight = Math.min(560, maxHeight) + "px";
+				renderPreview(card, node, host, host.closePreview);
+				host.resizePreview(card.offsetHeight, serial);
+			};
+		}
+	};
+	const page = mode === "ego" ? Ego : mode === "preview" ? Preview : Full;
 	window.CitationGraphPage = {
 		mode,
 		start: host => page.start(host),
-		refresh: () => page.refresh()
+		refresh: () => page.refresh(),
+		renderPreview
 	};
 
 	// Inside Zotero the page runs as content in a <browser> of the privileged main window, so the
@@ -1128,6 +1176,10 @@
 		selectItem: id => call("selectItem", id),
 		openPDF: id => call("openPDF", id),
 		openFull: () => call("openFull"),
+		preview: (id, top) => call("preview", id, top),
+		leavePreview: () => call("leavePreview"),
+		closePreview: () => call("closePreview"),
+		resizePreview: (height, serial) => call("resizePreview", height, serial),
 		setHeight: px => call("setHeight", px),
 		log: msg => call("log", msg)
 	};
@@ -1141,6 +1193,7 @@
 			if (m.ok) p.resolve(m.result);
 			else p.reject(new Error(m.error || "插件请求失败"));
 		}
+		else if (m.cg === "preview" && mode === "preview") Preview.show(m.node, m.serial, m.maxHeight);
 		else if (m.cg === "start") page.start(remoteHost);
 		else if (m.cg === "refresh") page.refresh();
 		else if (m.cg === "focus" && mode === "full") page.focusPaper(m.focusID);
