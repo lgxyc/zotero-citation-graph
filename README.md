@@ -33,7 +33,7 @@
 2. In Zotero Desktop, open **Tools → Plugins → ⚙ → Install Plugin From File** and choose the XPI. If you have a build using the original author’s plugin ID, disable it before installing. Existing installations from this repository update in place.
 3. Select a collection and click **文献图谱** beside the search box. To explore a smaller set, select several papers and open the graph from their context menu.
 
-**Only seeing dots?** Select one paper, add another under **Related**, then click **刷新数据** in the graph. Both papers must be in the current view. The plugin controls are in Chinese. The [English guide](docs/guide.md) explains each control.
+**Only seeing dots?** Select one paper, add another under **Related**, then click **刷新** in the graph. Both papers must be in the current view. The plugin controls are in Chinese. The [English guide](docs/guide.md) explains each control.
 
 ## Explore a research thread
 
@@ -45,7 +45,7 @@ The paper panel groups related papers by year. Earlier papers appear under **参
 
 **Follow an author.** Turn on coauthors and select a name to isolate their papers across collections. Dashed lines show authorship. Matching uses names, so check the metadata when two people share a name.
 
-**Replay the timeline.** Select **时间线** above the canvas and press **播放动画**. Papers appear in publication order. A connection appears when both papers are visible. Papers with missing years appear last.
+**Replay the timeline.** Select **时间线** above the canvas and press **播放**. Papers appear in publication order. A connection appears when both papers are visible. Papers with missing years appear last.
 
 ![Timeline with Nova selected and its neighbors listed in the sidebar](assets/nova-timeline.png)
 

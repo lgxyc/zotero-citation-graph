@@ -14,7 +14,7 @@ Select a library or collection and click **文献图谱** beside the search box.
 
 Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons. The PDF and Locate buttons sit beside the close button at the top. Scroll through long previews with a mouse wheel or trackpad. The scrollbar stays hidden.
 
-Hover previews and the paper panel show all item tags. **原文摘要** (Original abstract) uses the Zotero abstract when available. Otherwise, the plugin extracts the abstract from the local PDF text index or reads the first page of an unindexed PDF. It omits this section if it cannot identify the abstract boundaries. Note paragraphs starting with “摘要:” or “Abstract:” appear separately under **笔记摘要** (Note summary). You can collapse each section independently. Extraction leaves library records unchanged.
+Hover previews and the paper panel show all item tags. **原文摘要** (Original abstract) uses the Zotero abstract when available. Otherwise, the plugin extracts the abstract from the local PDF text index or reads the first page of an unindexed PDF. It omits this section if it cannot identify the abstract boundaries. Note paragraphs starting with “摘要:” or “Abstract:” appear separately under **笔记摘要** (Note summary). You can collapse each section independently. The plugin uses nearby text in the PDF to identify words split across lines. Ambiguous breaks may remain. Extraction leaves library records unchanged.
 
 On the **筛选** tab, search for a title, author or venue. Use **关系图** (network) and **时间线** (timeline) above the canvas. The switch stays visible with the sidebar closed or a paper selected. The graph remembers your last layout. Use the top-right button to collapse the sidebar.
 
@@ -22,12 +22,12 @@ On the **筛选** tab, search for a title, author or venue. Use **关系图** (n
 - **Read the details.** The title, authors, publication details and tags stay above the scrolling abstracts and related papers. In a short window, you can scroll the paper information separately if it exceeds the available space.
 - **Return to the source.** At the top of the panel, click **PDF** to open the local PDF in Zotero or return to its existing reader tab. **定位** selects the item in your library. Click the short label to select it for copying. Abbreviations come from Zotero's Short Title field. A leading paper number in the title appears in the label, for example `Lee等(sp'2024,06-023)`.
 - **Follow an author.** Dashed lines connect papers to a shared author. Enable author nodes under **筛选 → 共同作者**. Select a name or use the author menu to filter. Hiding author nodes keeps this filter active. Clear it with ×. Names must match across at least two papers, so identical names can merge people and spelling variants can split them.
-- **Watch the sequence.** Click **播放动画** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
-- **Adjust the view.** Under **设置 → 外观**, change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认外观和力度** resets these controls.
+- **Watch the sequence.** Click **播放** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
+- **Adjust the view.** Under **设置 → 外观**, change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认** resets these controls.
 
 ## Reading status
 
-Open **Settings → 文献图谱 → 阅读状态**. The initial rules draw a green ring for the tag `已读` and an orange ring for `正在阅读`. All other papers default to `未读` with no marker. Add, remove or reorder states, edit their names, icons and colors, and choose a ring, fill or no marker. Click **保存阅读设置** to save, then **刷新数据** in the graph. The rules stay on this computer and leave Zotero items unchanged.
+Open **Settings → 文献图谱 → 阅读状态**. The initial rules draw a green ring for the tag `已读` and an orange ring for `正在阅读`. All other papers default to `未读` with no marker. Add, remove or reorder states, edit their names, icons and colors, and choose a ring, fill or no marker. Click **保存阅读设置** to save, then **刷新** in the graph. The rules stay on this computer and leave Zotero items unchanged.
 
 For example, click **新增状态** and create **Review** for papers tagged `review` in the collection `This week`. Select **全部条件** (all conditions), add a tag equality test and a collection equality test, and move this state above **已读** if it should take precedence.
 
@@ -39,7 +39,7 @@ To mark a paper as in progress when it has either a saved position or a manual t
 
 ## Troubleshooting
 
-- **Only dots appear.** Check the Related pane in Zotero and include both papers in the current scope. Clear the author filter, restore hidden groups and click **刷新数据**. Shared authors and tags do not create solid links.
+- **Only dots appear.** Check the Related pane in Zotero and include both papers in the current scope. Clear the author filter, restore hidden groups and click **刷新**. Shared authors and tags do not create solid links.
 - **The graph is off screen.** Click **适应窗口** to fit the graph. If only labels are missing, check text transparency under **外观**.
 - **A status looks wrong.** Check higher-priority rules, capitalization and direct collection membership. If the name is right but no color appears, check whether **节点显示** is set to **不标记** (no marker). Save and refresh the graph.
 - **A PDF will not open.** Click **定位** and check that Zotero can open a local PDF attachment for that item. The browser demo cannot open attachments or select items in Zotero.

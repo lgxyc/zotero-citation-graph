@@ -133,7 +133,7 @@
 						<div id="tools"><div id="facets"></div>
 						<div id="year-layout">
 							<div class="playback"><label for="scrub">显示至 <span id="year" aria-live="polite"></span></label>
-								<button type="button" class="btn" id="animate">播放动画</button></div>
+								<button type="button" class="btn" id="animate">播放</button></div>
 							<input id="scrub" type="range" min="0" max="0" disabled>
 						</div>
 						</div>
@@ -161,9 +161,9 @@
 									${slider("distance", "连线长度", 50, 500, 5, 180)}
 								</fieldset>
 							</details>
-							<button type="button" class="btn" id="reset-style">恢复默认外观和力度</button>
+							<button type="button" class="btn" id="reset-style" title="重置外观和布局参数">恢复默认</button>
 						</form>
-						<div class="actions"><button class="btn" id="fit">适应窗口</button><button class="btn" id="reload" title="刷新本地数据">刷新数据</button></div>
+						<div class="actions"><button class="btn" id="fit">适应窗口</button><button class="btn" id="reload" title="刷新本地数据">刷新</button></div>
 					</section>
 					</div>
 					<section class="panel" id="panel" hidden></section>
@@ -393,7 +393,7 @@
 			if (!years || years.length < 2) return;
 			if (this.state.pinned) this.pin(null);
 			this.svg.classed("playing", true);
-			this.el.animate.textContent = "停止动画";
+			this.el.animate.textContent = "停止";
 			let index = 0;
 			const next = () => {
 				if (index === years.length) return this.stopPlayback();
@@ -418,7 +418,7 @@
 			clearTimeout(this.playback);
 			this.playback = null;
 			this.svg.classed("playing", false);
-			this.el.animate.textContent = "播放动画";
+			this.el.animate.textContent = "播放";
 			this.el.year.textContent = "全部年份";
 			this.scrub.value = this.years?.length || 0;
 			this.nodeSel?.classed("future", false).classed("new-year", false);
