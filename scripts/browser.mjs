@@ -19,6 +19,7 @@ try {
 	assert.equal(await card.locator(".paper-tags li").innerText(), "图表示学习");
 	const abstract = await card.locator("#preview-abstract").innerText();
 	assert.ok(abstract.endsWith("需要人工核对的案例。"));
+	await checkCardPath();
 	await atlas.click();
 	const panel = page.locator("#panel");
 	await panel.waitFor();
@@ -32,6 +33,12 @@ try {
 	assert.match(await page.locator(".node.pinned").textContent(), /Atlas/);
 	await panel.locator(".rel button").filter({ hasText: "Nova" }).click();
 	assert.match(await page.locator(".node.pinned").textContent(), /Nova/);
+	await page.keyboard.press("Escape");
+	await panel.waitFor({ state: "hidden" });
+	await atlas.hover();
+	await card.waitFor();
+	await checkCardPath();
+	await page.locator(".node").filter({ hasText: "Nova" }).locator(".hit").click();
 	await page.getByRole("button", { name: "关系图" }).click();
 	assert.equal(await page.locator(".lane").count(), 0);
 	assert.match(await page.locator(".node.pinned").textContent(), /Nova/);
@@ -39,6 +46,30 @@ try {
 	await panel.waitFor({ state: "hidden" });
 	assert.equal(await page.locator(".node.pinned").count(), 0);
 	assert.deepEqual(errors, []);
+
+	async function checkCardPath() {
+		const body = await atlas.locator("..").locator(".body").boundingBox();
+		const preview = await card.boundingBox();
+		const right = preview.x > body.x;
+		const edge = right ? preview.x : preview.x + preview.width;
+		const gap = right ? edge - body.x - body.width : body.x - edge;
+		assert.ok(Math.abs(gap - 8) < 2, `Preview gap: ${gap}px`);
+		const x = edge + (right ? -2 : 2);
+		const y = preview.y + preview.height / 2;
+		await page.mouse.move(x, y, { steps: 12 });
+		// Simulate crossing another node in a dense graph while still inside the corridor.
+		await page.locator(".node").filter({ hasText: "Nova" }).evaluate((node, point) => {
+			node.dispatchEvent(new globalThis.MouseEvent("mouseenter", point));
+		}, { clientX: x, clientY: y });
+		await page.waitForTimeout(350);
+		assert.equal(await card.locator("#preview-abstract").innerText(), abstract);
+		assert.ok(await card.isVisible());
+		await page.mouse.move(preview.x + preview.width / 2, y);
+		await page.waitForTimeout(300);
+		assert.ok(await card.isVisible());
+		await page.mouse.move(1, 1);
+		await card.waitFor({ state: "hidden" });
+	}
 } finally {
 	await browser.close();
 }
