@@ -95,20 +95,24 @@ try {
 		const header = card.locator("header");
 		assert.equal(await header.locator("[data-open-pdf] + [data-select] + .dismiss").count(), 1);
 		const content = card.locator(".preview-body");
-		await content.evaluate(el => { el.style.maxHeight = "120px"; });
+		await header.hover();
+		await content.evaluate(el => {
+			el.style.maxHeight = "120px";
+			el.scrollTop = 0;
+		});
 		assert.equal(await content.evaluate(el => globalThis.getComputedStyle(el).scrollbarWidth), "none");
 		const top = await header.boundingBox();
 		await content.hover();
-		const remaining = () => content.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
-		assert.ok(await remaining() > 1);
-		for (let step = 0; step < 12 && await remaining() > 1; step++) {
-			await page.mouse.wheel(0, await remaining());
-			await content.evaluate(el => new Promise(resolve => {
-				const win = el.ownerDocument.defaultView;
-				win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve()));
-			}));
-		}
-		assert.ok(await remaining() <= 1, `Preview has ${await remaining()}px left to scroll`);
+		const distance = await content.evaluate(el => {
+			el.scrollTop = 0;
+			return el.scrollHeight - el.clientHeight;
+		});
+		assert.ok(distance > 1, `Expected a scrollable preview, got ${distance}px`);
+		await page.mouse.wheel(0, distance);
+		await page.waitForFunction(() => {
+			const el = globalThis.document.querySelector("#paper-preview .preview-body");
+			return el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+		});
 		assert.deepEqual(await header.boundingBox(), top);
 		await header.locator(".dismiss").click();
 		await card.waitFor({ state: "hidden" });
