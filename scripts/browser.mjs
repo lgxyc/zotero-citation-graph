@@ -67,7 +67,20 @@ try {
 		await page.mouse.move(preview.x + preview.width / 2, y);
 		await page.waitForTimeout(300);
 		assert.ok(await card.isVisible());
-		await page.mouse.move(1, 1);
+		const header = card.locator("header");
+		assert.equal(await header.locator("[data-open-pdf] + [data-select] + .dismiss").count(), 1);
+		const content = card.locator(".preview-body");
+		await content.evaluate(el => { el.style.maxHeight = "120px"; });
+		assert.equal(await content.evaluate(el => globalThis.getComputedStyle(el).scrollbarWidth), "none");
+		const top = await header.boundingBox();
+		await content.hover();
+		await page.mouse.wheel(0, 3000);
+		await page.waitForFunction(() => {
+			const el = globalThis.document.querySelector("#paper-preview .preview-body");
+			return el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+		});
+		assert.deepEqual(await header.boundingBox(), top);
+		await header.locator(".dismiss").click();
 		await card.waitFor({ state: "hidden" });
 	}
 } finally {

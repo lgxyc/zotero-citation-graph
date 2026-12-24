@@ -917,16 +917,17 @@
 			const abstract = abstractText(n);
 			card.innerHTML = `
 				<header><strong title="${esc(n.venue || n.outlet)}">${esc(venue || "未知刊会")}</strong>
-					<span>${esc(prefix?.[1] || n.group)}</span><button class="btn dismiss" aria-label="关闭预览">×</button></header>
+					<span>${esc(prefix?.[1] || n.group)}</span>
+					${paperActions}
+					<button class="btn dismiss" aria-label="关闭预览">×</button></header>
 				<div class="preview-body">
 					<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
 					<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
 					${readingMarks(n)}
 					${paperTags(n)}
 					${abstract ? `<div id="preview-abstract">${esc(abstract)}</div>` : ""}
-				</div>
-				<footer>${paperActions}</footer>`;
-			card.querySelector("header button").onclick = () => this.hideCard();
+				</div>`;
+			card.querySelector(".dismiss").onclick = () => this.hideCard();
 			this.bindPaperActions(card, n);
 			card.hidden = false;
 			card.scrollTop = 0;

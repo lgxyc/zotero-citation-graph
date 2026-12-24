@@ -50,12 +50,10 @@ test("mark reference and citing groups as chronological inferences", () => {
 	assert.match(panel, /data-relation="later"><h3>引用本文的文献<small>按年份推断/);
 });
 
-test("reserve the preview footer for the same actions as the panel", () => {
-	const [card, panel] = details({ reading: { name: "Read" } });
-	const footer = card.split("<footer>")[1].split("</footer>")[0];
-	assert.doesNotMatch(footer, /reading-marks/);
-	assert.match(footer, /data-open-pdf.*data-select/s);
-	assert.ok(panel.includes(footer));
+test("preview actions precede the close button in the header", () => {
+	const [card] = details();
+	assert.match(card.split("</header>")[0], /data-open-pdf.*data-select.*关闭预览/s);
+	assert.doesNotMatch(card, /<footer>/);
 });
 
 test("long abstracts are fully expanded in both views", () => {
