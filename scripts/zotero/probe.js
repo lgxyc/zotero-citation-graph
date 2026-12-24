@@ -79,8 +79,10 @@ async function checkGraph() {
 	card.querySelector(".dismiss").click();
 	await waitFor(() => preview.style.visibility === "hidden", "preview dismissal");
 	button.click();
-	const doc = await waitFor(() => [...plugin._tabs.values()][0]?.iframe.contentDocument, "graph tab");
-	await waitFor(() => doc.querySelector(".node.pinned") && doc.querySelector(".link.highlight"), "focused network");
+	const doc = await waitFor(() => {
+		const current = [...plugin._tabs.values()][0]?.iframe.contentDocument;
+		return current?.querySelector(".node.pinned") && current.querySelector(".link.highlight") && current;
+	}, "focused network");
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
 	const section = doc.querySelector("#panel .abstract details");
