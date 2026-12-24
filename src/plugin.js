@@ -309,10 +309,32 @@ var CitationGraph = {
 		return items.filter(it => it && it.isRegularItem() && !it.deleted);
 	},
 
+	scopeInfo(scope) {
+		switch (scope.type) {
+			case "search": {
+				const search = Zotero.Searches.get(scope.id);
+				if (!search || search.deleted) throw new Error("该分类已被删除，请切换分类");
+				return { name: this.searchLabel(search.name), libraryID: search.libraryID, search };
+			}
+			case "collection": {
+				const coll = Zotero.Collections.get(scope.id);
+				if (!coll) throw new Error(`找不到分类（编号 ${scope.id}）`);
+				return { name: coll.name, libraryID: coll.libraryID, coll };
+			}
+			case "library":
+				return { name: Zotero.Libraries.get(scope.libraryID).name, libraryID: scope.libraryID };
+			case "items":
+				return { name: "选中的文献", libraryID: scope.libraryID };
+			default:
+				throw new Error("无法识别所选的文献范围");
+		}
+	},
+
 	/** Items of a scope plus a group (colour) for each: subcollections of a collection,
 	 *  top-level collections of a library. */
 	async collectScope(scope) {
-		let items = [], groupOf = new Map(), groups = [], name = "", libraryID;
+		const { name, libraryID, search, coll } = this.scopeInfo(scope);
+		let items = [], groupOf = new Map(), groups = [];
 		let assign = (colls, fallback) => {
 			for (let c of colls) {
 				let ids = this.descendantItemIDs(c);
@@ -322,37 +344,20 @@ var CitationGraph = {
 			for (let it of items) if (!groupOf.has(it.id)) groupOf.set(it.id, fallback);
 			if (items.some(it => groupOf.get(it.id) === fallback)) groups.push(fallback);
 		};
-		if (scope.type === "search") {
-			let search = Zotero.Searches.get(scope.id);
-			if (!search || search.deleted) throw new Error("该分类已被删除，请切换分类");
-			name = this.searchLabel(search.name);
-			libraryID = search.libraryID;
+		if (search) {
 			let ids = await search.search();
 			items = ids.length ? this.regular(await Zotero.Items.getAsync(ids)).filter(item => item.libraryID === libraryID) : [];
 			assign([], name);
 		}
-		else if (scope.type === "collection") {
-			let coll = Zotero.Collections.get(scope.id);
-			if (!coll) throw new Error(`找不到分类（编号 ${scope.id}）`);
-			libraryID = coll.libraryID;
-			name = coll.name;
+		else if (coll) {
 			items = this.regular(Zotero.Items.get([...this.descendantItemIDs(coll)]));
 			assign(coll.getChildCollections().sort((a, b) => a.name.localeCompare(b.name)), coll.name);
 		}
-		else if (scope.type === "library") {
-			libraryID = scope.libraryID;
-			name = Zotero.Libraries.get(libraryID).name;
-			items = this.regular(await Zotero.Items.getAll(libraryID, true, false));
-			assign(Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name)), "未归入文件夹");
-		}
-		else if (scope.type === "items") {
-			libraryID = scope.libraryID;
-			items = this.regular(Zotero.Items.get(scope.itemIDs));
-			name = "选中的文献";
-			assign(Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name)), "未归入文件夹");
-		}
 		else {
-			throw new Error(`无法识别所选的文献范围`);
+			items = this.regular(scope.type === "library"
+				? await Zotero.Items.getAll(libraryID, true, false)
+				: Zotero.Items.get(scope.itemIDs));
+			assign(Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name)), "未归入文件夹");
 		}
 		await Zotero.Items.loadDataTypes(items);          // creators, tags, notes, relations may be lazy for group libraries
 		let groupList = groups.map((g, i) => ({ name: g, color: this.PALETTE[i % this.PALETTE.length] }));
@@ -604,7 +609,7 @@ var CitationGraph = {
 	async openGraph(scope, win = Zotero.getMainWindow(), focusID) {
 		if (!scope) return;
 		let doc = win.document;
-		let { name, libraryID } = await this.collectScope(scope);
+		const { name, libraryID } = this.scopeInfo(scope);
 		let tab = win.Zotero_Tabs.add({
 			type: this.TAB_TYPE,
 			title: `文献图谱 · ${name}`,
@@ -742,6 +747,12 @@ var CitationGraph = {
 					saved = {};
 				}
 				Zotero.Prefs.set("citationgraph.display", JSON.stringify({ ...saved, ...changes }));
+			},
+			getLayout(key) {
+				return self._layout?.key === key ? self._layout.positions : null;
+			},
+			saveLayout(key, positions) {
+				self._layout = { key, positions };
 			},
 			selectItem(itemID) {
 				return self.selectItem(parseInt(itemID));
