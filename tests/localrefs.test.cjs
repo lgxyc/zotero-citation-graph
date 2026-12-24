@@ -78,7 +78,7 @@ test("use only a labeled note summary when the original abstract is missing", as
 	assert.equal(node.noteSummary, "示例摘要");
 });
 
-test("use a bounded local PDF index only when no item or note abstract is available", async () => {
+test("use a bounded local PDF index only when no item abstract is available", async () => {
 	const reads = [];
 	const item = {
 		...paper(1, "a", 2024, []),
@@ -89,7 +89,7 @@ test("use a bounded local PDF index only when no item or note abstract is availa
 		]
 	};
 	const items = [item, { ...item, id: 2, key: "b", getNotes: () => [4] },
-		{ ...item, id: 3, key: "c", getField: field => field === "abstractNote" ? "Original" : "" }];
+		{ ...item, id: 3, key: "c", getNotes: () => [4], getField: field => field === "abstractNote" ? "Original" : "" }];
 	const plugin = fixture(items, {
 		FullText: { getItemCacheFile: attachment => ({ path: attachment.key }) },
 		File: { getContentsAsync: async (name, charset, limit) => {
@@ -101,7 +101,9 @@ test("use a bounded local PDF index only when no item or note abstract is availa
 		} }
 	});
 	const { nodes } = await plugin.buildGraph();
-	assert.deepEqual(reads, ["missing", "indexed"]);
+	assert.deepEqual(reads.sort(), ["indexed", "indexed", "missing", "missing"]);
+	assert.equal(nodes[1].pdfAbstract, nodes[0].pdfAbstract);
+	assert.equal(nodes[2].noteSummary, "示例摘要");
 	assert.equal(nodes[0].pdfAbstract, "This is a fictional paper with an indexed abstract.");
 	assert.equal(nodes[1].noteSummary, "示例摘要");
 	assert.equal(nodes[2].abstract, "Original");
@@ -109,7 +111,7 @@ test("use a bounded local PDF index only when no item or note abstract is availa
 
 test("require a recognizable end to the PDF abstract", () => {
 	const plugin = fixture([]);
-	assert.equal(plugin.indexedAbstract("Demo\nABSTRACT\nFirst line\nsecond line.\n1. Introduction\nBody"), "First line\nsecond line.");
+	assert.equal(plugin.indexedAbstract("Demo\nABSTRACT\nFirst line\nsecond line.\n1. Introduction\nBody"), "First line second line.");
 	assert.equal(plugin.indexedAbstract("摘　要：示例内容。\n关键词：标签"), "示例内容。");
 	assert.equal(plugin.indexedAbstract("Abstract—Example.\nI. I NTRODUCTION\nText"), "Example.");
 	assert.equal(plugin.indexedAbstract("Abstract\nNo clear ending"), "");
@@ -119,7 +121,7 @@ test("require a recognizable end to the PDF abstract", () => {
 test("remove IEEE publication footnotes interrupting a two-column abstract", () => {
 	const plugin = fixture([]);
 	const text = "Abstract—Our fictional\nReceived 1 May 2024; revised 3 June 2024.\nDigital Object Identifier 10.1109/DEMO.2024.123\npaper.\nIndex Terms—Example";
-	assert.equal(plugin.indexedAbstract(text), "Our fictional\npaper.");
+	assert.equal(plugin.indexedAbstract(text), "Our fictional paper.");
 	assert.equal(plugin.indexedAbstract("【摘 要】示例。\n【关键词】主题"), "示例。");
 });
 
@@ -148,4 +150,24 @@ test("recognize flattened first-page text returned by Zotero PDFWorker", () => {
 	assert.equal(plugin.indexedAbstract("Authors Abstract Example of a local PDF abstract. 1 Introduction"), "Example of a local PDF abstract.");
 	assert.equal(plugin.indexedAbstract("Authors Abstract—Sample text. I. I NTRODUCTION Body"), "Sample text.");
 	assert.equal(plugin.indexedAbstract("This abstract is mentioned in the text. Keywords"), "");
+});
+
+test("reflow PDF lines with evidence from the same paper and preserve paragraphs", () => {
+	const plugin = fixture([]);
+	const text = "Abstract\nWe study communica\ntion with high-\ndimensional data. Our model\nis stable.\n\nWe use Fern, a method.\nHere,Fernimproves accuracy.Fernworks well.\nKeywords\nCommunication via Fern";
+	assert.equal(plugin.indexedAbstract(text), "We study communication with high-dimensional data. Our model is stable.\n\nWe use Fern, a method. Here, Fern improves accuracy. Fern works well.");
+	assert.equal(plugin.indexedAbstract("Abstract\nExample. Index Terms—Demo\nIntroduction"), "Example.");
+	assert.equal(plugin.indexedAbstract("Abstract\nExample.\n1\n\fContents\n1 Introduction"), "Example.");
+	assert.equal(plugin.indexedAbstract("Abstract\nExample.\nManuscript received May 5. Digital Object Identifier 10.1/TEST\nIntroduction"), "Example.");
+	assert.equal(plugin.indexedAbstract("Abstract\nThere is a\nway to work.\nKeywords\nAway"), "There is a way to work.");
+});
+
+test("item abstracts wrap naturally without changing note text or paragraph boundaries", () => {
+	const plugin = fixture([]);
+	const item = { ...paper(1, "a", 2024, []), getNotes: () => [4],
+		getField: field => field === "abstractNote" ? "Abstract\nFirst line\ncontinued.\n\nSecond paragraph." : "" };
+	const node = plugin.nodeOf(item, null, plugin.readingConfig());
+	assert.equal(node.abstract, "First line continued.\n\nSecond paragraph.");
+	assert.equal(node.noteSummary, "示例摘要");
+	assert.equal(plugin.reflowAbstract("多行\n摘要。\n\n下一段。"), "多行摘要。\n\n下一段。");
 });

@@ -18,12 +18,37 @@ try {
 	await card.waitFor();
 	assert.equal(await card.locator(".paper-tags li").innerText(), "图表示学习");
 	const abstract = await card.locator("#preview-abstract").innerText();
-	assert.ok(abstract.endsWith("需要人工核对的案例。"));
+	assert.ok(abstract.includes("需要人工核对的案例。"));
 	await checkCardPath();
 	await atlas.click();
 	const panel = page.locator("#panel");
 	await panel.waitFor();
 	assert.equal(await panel.locator(".abstract").innerText(), abstract);
+	const sections = panel.locator(".abstract details");
+	assert.equal(await sections.count(), 2);
+	assert.equal(await sections.first().locator("summary").innerText(), "原文摘要");
+	const info = panel.locator(".paper-info");
+	const scroll = panel.locator(".paper-body");
+	assert.deepEqual(await info.locator("header button").allInnerTexts(), ["PDF", "定位", "×"]);
+	const bounds = await info.boundingBox();
+	await scroll.evaluate(el => { el.style.maxHeight = "100px"; el.scrollTop = el.scrollHeight; });
+	assert.ok(await scroll.evaluate(el => el.scrollTop > 0));
+	assert.deepEqual(await info.boundingBox(), bounds);
+	await scroll.evaluate(el => { el.style.maxHeight = ""; el.scrollTop = 0; });
+	await sections.first().locator("summary").click();
+	assert.equal(await panel.locator("details[open] summary").innerText(), "笔记摘要");
+	await sections.first().locator("summary").click();
+	const actions = panel.locator(".paper-action");
+	assert.deepEqual(await actions.allInnerTexts(), ["PDF", "定位"]);
+	for (const colorScheme of ["dark", "light"]) {
+		await page.emulateMedia({ colorScheme });
+		const styles = await actions.evaluateAll(buttons => buttons.map(button => {
+			const style = button.ownerDocument.defaultView.getComputedStyle(button);
+			return [style.color, style.backgroundColor, button.offsetHeight];
+		}));
+		assert.deepEqual(styles[0], styles[1]);
+		assert.notEqual(styles[0][0], styles[0][1]);
+	}
 	assert.equal(await panel.locator(".paper-tags li").innerText(), "图表示学习");
 	assert.equal(await page.locator(".link.highlight[data-relation]").count(), 2);
 	assert.ok(await page.locator(".node.dim").count() > 0);
