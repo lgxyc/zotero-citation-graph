@@ -10,7 +10,9 @@
     "lint": "eslint .",
     "test": "node scripts/test.mjs && node --experimental-test-coverage --test-coverage-include=\"content/*.js\" --test-coverage-lines=60 --test-coverage-branches=90 --test-coverage-functions=90 --test tests/*.test.cjs",
     "preview": "echo 'open content/graph.html?dev#full (or #ego) in a browser'",
-    "verify": "npm run check && npm run lint && npm test && node scripts/check-project.mjs && node scripts/check-skills.mjs && npm run build",
+    "feature:deliver": "python3 -B scripts/zotero/deliver.py",
+    "feature:merge": "bash scripts/finish-feature.sh",
+		"verify": "python3 -B -m unittest discover -s tests -p 'test_*.py' && bash tests/finish-feature.sh && npm run check && npm run lint && npm test && node scripts/check-project.mjs && node scripts/check-skills.mjs && npm run build",
     "test:browser": "node scripts/browser.mjs"
   },
   "author": "Zotero Citation Graph contributors",

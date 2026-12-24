@@ -9,7 +9,7 @@ import time
 import zipfile
 
 
-def run(binary, xpi, root):
+def run(binary, xpi, root, probe=None):
     profile = root / "profile"
     extensions = profile / "extensions"
     extensions.mkdir(parents=True)
@@ -37,7 +37,7 @@ def run(binary, xpi, root):
     addon["update_url"] = "https://127.0.0.1:0/probe.json"
     manifest.pop("icons", None)
     manifest["name"] = "Graph integration probe"
-    script = Path(__file__).with_name("probe.js").read_text()
+    script = (probe or Path(__file__).with_name("probe.js")).read_text()
     with zipfile.ZipFile(extensions / (addon["id"] + ".xpi"), "w") as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
         archive.writestr("bootstrap.js", script.replace("PROFILE_DATA", json.dumps(str(data))))
