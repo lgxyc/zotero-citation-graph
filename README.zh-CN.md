@@ -66,9 +66,9 @@ Zotero 条目侧栏和图谱的“文献”页均按发表年份将较早的关�
 | 想做什么 | 下载 | 使用方式 |
 | --- | --- | --- |
 | 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
-| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [操作指南](.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
-| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/link-paper-0.4.0.zip) | 先[预览匹配结果](.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
-| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/mineru-0.4.0.zip) | [另行安装 MinerU](.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
+| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [操作指南](toolkit/.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
+| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/link-paper-0.4.0.zip) | 先[预览匹配结果](toolkit/.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
+| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/mineru-0.4.0.zip) | [另行安装 MinerU](toolkit/.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
 
 <details>
 <summary><strong>连接 Zotero MCP 服务端</strong></summary>
@@ -101,12 +101,12 @@ zotero-mcp --help
 <details>
 <summary><strong>安装 Skill，或不接入 MCP 直接预览引用</strong></summary>
 
-把需要的 Skill 解压到客户端的技能目录，保留包含 `SKILL.md` 的完整文件夹，然后重新加载客户端。Zotero MCP Skill 需要已连接的服务端。Link Paper 和 MinerU 可分别使用。
+克隆仓库后，可在支持项目技能的客户端中打开 `toolkit/`，或从 `toolkit/.agents/skills/` 复制所需目录。使用发布包时，把需要的 Skill 解压到客户端的技能目录，保留包含 `SKILL.md` 的完整文件夹，然后重新加载客户端。Zotero MCP Skill 需要已连接的服务端。Link Paper 和 MinerU 可分别使用。
 
 使用 Link Paper 预览前，启用 Zotero 本地 API，安装 Python 3.10+ 和 Poppler。在项目根目录运行以下命令，将 `ABCDEFGH` 换成论文父条目的键。
 
 ```sh
-python3 -B .agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
+python3 -B toolkit/.agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
 ```
 
 为找出哪些文献引用了目标论文，工具会扫描已同步个人文库中的其他 PDF。请先核对结果，再授权写入。写入需要 Zotero 10 或更高版本。Zotero 保存双向关联，本地证据报告保留实际引用方向。

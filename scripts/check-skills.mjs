@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-const files = execFileSync("git", ["ls-files", "-z", ".agents/*.md"], { encoding: "utf8" });
+const files = execFileSync("git", ["ls-files", "-z", ".agents/*.md", "toolkit/.agents/skills/*.md"], { encoding: "utf8" });
 for (const file of files.split("\0").filter(Boolean)) {
 	const text = readFileSync(file, "utf8");
 	const report = (index, message) => {

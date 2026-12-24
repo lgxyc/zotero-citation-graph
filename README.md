@@ -74,27 +74,27 @@ In **Settings → 文献图谱 → 阅读状态**, create rules that color the r
 
 ## Work with an Agent
 
-The extracted project contains the [Zotero MCP server](.agents/mcp/zotero-mcp/README.md) and three skills in `.agents/skills/`. Open the project in an agent client that discovers repository skills, or copy the desired skill folders into your client’s skills directory and reload it. Keep each folder’s `SKILL.md` and supporting files together.
+The extracted project contains the [Zotero MCP server](.agents/mcp/zotero-mcp/README.md) and three skills in `toolkit/.agents/skills/`. Open the `toolkit/` folder in an agent client that discovers repository skills, or copy the desired skill folders into your client’s skills directory and reload it. Keep each folder’s `SKILL.md` and supporting files together.
 
 ### Find citations in your PDFs
 
-Ask the agent to use [Link Paper](.agents/skills/link-paper/README.md) to check a paper against your library.
+Ask the agent to use [Link Paper](toolkit/.agents/skills/link-paper/README.md) to check a paper against your library.
 
 > Preview papers in the library that cite the selected paper. List the matching references and flag ambiguous matches.
 
 For a preview with Link Paper, enable Zotero’s local API and install Python 3.10+ and Poppler. From the repository root, replace `ABCDEFGH` with a parent item key.
 
 ```sh
-python3 -B .agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
+python3 -B toolkit/.agents/skills/link-paper/scripts/link_paper.py --item ABCDEFGH
 ```
 
 This reads other PDFs in the synced personal library to find incoming citations. Review the matches before authorizing any writes. Writing requires Zotero 10+. The evidence report keeps citation direction even though Zotero stores a reciprocal link.
 
-Refresh the graph after adding approved links. To inspect a scanned page, equation or table, follow the [MinerU setup guide](.agents/skills/mineru/README.md) for the required parser.
+Refresh the graph after adding approved links. To inspect a scanned page, equation or table, follow the [MinerU setup guide](toolkit/.agents/skills/mineru/README.md) for the required parser.
 
 ### Search Zotero through MCP
 
-The [Zotero MCP skill](.agents/skills/zotero-mcp/README.md) helps an agent select items and check sources through the server.
+The [Zotero MCP skill](toolkit/.agents/skills/zotero-mcp/README.md) helps an agent select items and check sources through the server.
 
 Enable the local API in Zotero’s advanced settings. With [uv](https://docs.astral.sh/uv/) installed, run this from the repository root.
 

@@ -41,6 +41,12 @@ Under **导入或导出配置**, export and copy the JSON to share rules. Paste 
 
 To mark a paper as in progress when it has either a saved position or a manual tag, choose **任一条件** (any condition). Set **附件阅读进度** to **存在** and add a **标签** condition equal to `reading`. Place this state below **已读** so a completed paper with a saved position keeps its completed status.
 
+## Optional skills
+
+Open `toolkit/` in a client that discovers project skills or copy a complete skill folder from `toolkit/.agents/skills/` into the client’s skills directory. [Link Paper](../toolkit/.agents/skills/link-paper/README.md) checks PDF bibliographies, [MinerU](../toolkit/.agents/skills/mineru/README.md) reads documents, and [Zotero MCP](../toolkit/.agents/skills/zotero-mcp/README.md) uses a connected server to query the library.
+
+Use `--items ABCDEFGH JKLMNPQR` with Link Paper to select several parent items. The `--metadata titles.json` option maps parent keys to standard titles for matching. The evidence keeps the original Zotero titles. Use `--output-dir` to choose the evidence and cache directory.
+
 ## Troubleshooting
 
 - **Only dots appear.** Check the Related pane in Zotero and include both papers in the current scope. Clear the author filter, restore hidden groups and click **刷新**. Shared authors and tags do not create solid links.
