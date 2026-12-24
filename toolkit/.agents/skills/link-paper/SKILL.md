@@ -1,31 +1,18 @@
 ---
 name: link-paper
-description: Find which papers cite or are cited by a paper, collection, or personal library in Zotero. Create or complete Related Items links for direct citations on request.
+description: 从 PDF 参考文献中识别 Zotero 个人文库内论文的直接引用与被引，按需建立双向关联并保存引用证据。
 ---
 
-# Link Paper
+# 识别论文的直接引用
 
-Use each paper’s bibliography to trace direct citations between papers in the user’s Zotero library.
-
-## Find citations
-
-Run the preview from this directory with the paper’s parent item key.
+在技能目录中运行 [link_paper.py](scripts/link_paper.py)，以父条目键指定目标论文。
 
 ```sh
 python3 -B scripts/link_paper.py --item ABCDEFGH
 ```
 
-For a collection’s direct members, replace `--item ABCDEFGH` with `--collection JKLMNPQR`. Use `--all` for a whole-library request.
+用 `--items ABCDEFGH JKLMNPQR` 指定多篇论文，`--collection STUVWXYZ` 选择分类的直属文献，`--all` 选择整个个人文库。用 `--metadata titles.json` 提供父条目键到标准题名的映射，用 `--output-dir` 指定证据和缓存的存放目录。
 
-Each entry in `matches` represents `citing` → `cited`. Identify the cited paper from `reference` by DOI or by full title, first author and year.
+脚本扫描文库中各篇论文的参考文献，优先按 DOI 匹配，或联合比对完整题名、第一作者姓氏和发表年份。每条 `matches` 记录中，`citing` 引用 `cited`，`reference` 给出参考文献原文。按目标论文在引用关系中的位置，分别列出它引用的论文和引用它的论文。
 
-- “What does A cite?” Find A in `citing` and list the `cited` papers.
-- “Who cites A?” Find A in `cited` and list the `citing` papers.
-
-Use paper titles in the answer. When reporting both directions, group them separately.
-
-## Link papers in Zotero
-
-Zotero stores Related Items links in both directions. Show which pairs need a new link (`pending`), which need the reverse link (`one-sided`) and which are already linked (`existing`).
-
-Appending `--apply` rescans and writes every eligible pair in scope. Run it only when the user explicitly approves the full scope shown in the preview. Report newly linked, repaired and existing pairs separately.
+建立关联时追加 `--apply`，将所选范围内的匹配写入 Zotero「相关条目」。按论文题名报告新增、补齐和已有的双向关联。

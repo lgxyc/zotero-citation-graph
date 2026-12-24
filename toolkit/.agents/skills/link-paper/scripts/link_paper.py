@@ -74,19 +74,31 @@ def select(items, args):
         if not keys:
             raise ValueError("该 Zotero 分类不存在或没有直属文献")
         return keys
-    if args.item not in items:
+    keys = set(args.items)
+    if not keys.issubset(items):
         raise ValueError("请指定个人文库中的 Zotero 父条目键")
-    return {args.item}
+    return keys
+
+
+def load_titles(path):
+    titles = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(titles, dict) or any(
+        not library.KEY.fullmatch(key) or not isinstance(title, str) or not title.strip()
+        for key, title in titles.items()
+    ):
+        raise ValueError("题名映射应为以 Zotero 条目键为键、标准题名为值的 JSON 对象")
+    return titles
 
 
 class Index:
-    def __init__(self, items):
+    def __init__(self, items, titles=None):
+        titles = titles or {}
         self.by_doi = defaultdict(set)
         self.by_title = defaultdict(set)
         self.details = {}
         for key, item in items.items():
             data = item["data"]
-            title = normalized(data.get("title", ""))
+            title = normalized(titles.get(key, data.get("title", "")))
             identifiers = dois(data.get("DOI", ""))
             for doi in identifiers:
                 self.by_doi[doi].add(key)
@@ -171,8 +183,8 @@ def references(item, root, *, fresh=False):
         return None, [], f"{key}: {exc}"
 
 
-def scan(items, scope, root):
-    index = Index(items)
+def scan(items, scope, root, titles=None):
+    index = Index(items, titles)
     matches, review, skipped = {}, [], {}
     count = 0
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -303,16 +315,24 @@ def process(items, report, root, apply):
     return not failed
 
 
-def main():
+def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     scope = parser.add_mutually_exclusive_group(required=True)
-    scope.add_argument("--item", help="Zotero parent item key")
+    scope.add_argument("--item", dest="items", nargs=1, metavar="KEY", help="Zotero parent item key")
+    scope.add_argument("--items", nargs="+", metavar="KEY", help="Zotero parent item keys")
     scope.add_argument("--collection", help="Zotero collection key (direct members)")
     scope.add_argument("--all", action="store_true")
     parser.add_argument("--apply", action="store_true", help="write verified links to local Zotero")
-    args = parser.parse_args()
+    parser.add_argument("--metadata", type=Path, help="JSON object mapping parent keys to titles for matching")
+    parser.add_argument("--output-dir", type=Path, help="directory for cache and evidence")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     if not shutil.which("pdftotext"):
-        parser.error("请安装 Poppler 的 pdftotext")
+        raise ValueError("请安装 Poppler 的 pdftotext")
+    titles = load_titles(args.metadata) if args.metadata else {}
     items = {i["key"]: i for i in library.inventory()}
     libraries = {(i["library"]["type"], i["library"]["id"]) for i in items.values()}
     if len(libraries) != 1 or any(not library.KEY.fullmatch(k) for k in items):
@@ -321,8 +341,8 @@ def main():
     if kind != "user" or not isinstance(user, int) or user <= 0:
         raise ValueError("需要已同步的个人库用户 ID，不能用本地别名 0 建立关联")
     selected = select(items, args)
-    root = Path.home() / ".link-paper" / str(user)
-    report = scan(items, selected, root)
+    root = args.output_dir or Path.home() / ".link-paper" / str(user)
+    report = scan(items, selected, root, titles)
     report.update(scope=sorted(selected), apply=args.apply, directory=str(root))
     ok = process(items, report, root, args.apply)
     print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -51,6 +51,8 @@
 
 在支持项目技能的客户端中打开 `toolkit/`，或从 `toolkit/.agents/skills/` 将所需技能的完整文件夹复制到客户端的技能目录。[Link Paper](../toolkit/.agents/skills/link-paper/README.md) 核对 PDF 参考文献，[MinerU](../toolkit/.agents/skills/mineru/README.md) 解析文档，[Zotero MCP](../toolkit/.agents/skills/zotero-mcp/README.md) 通过已连接的服务端查询文库。
 
+Link Paper 可用 `--items ABCDEFGH JKLMNPQR` 选择多个父条目。用 `--metadata titles.json` 指定条目键与标准题名的对应关系，匹配时使用标准题名，证据中保留 Zotero 原题名。用 `--output-dir` 指定证据和缓存目录。
+
 ## 常见问题
 
 - **只有节点，没有实线。** 在 Zotero 的“关联”区域核对条目，确认双方都在当前范围内。清除作者筛选，恢复隐藏的分类，再点击“刷新”。共同作者和相同标签不会自动建立文献关联。

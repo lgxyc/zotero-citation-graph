@@ -45,6 +45,8 @@ To mark a paper as in progress when it has either a saved position or a manual t
 
 Open `toolkit/` in a client that discovers project skills or copy a complete skill folder from `toolkit/.agents/skills/` into the client’s skills directory. [Link Paper](../toolkit/.agents/skills/link-paper/README.md) checks PDF bibliographies, [MinerU](../toolkit/.agents/skills/mineru/README.md) reads documents, and [Zotero MCP](../toolkit/.agents/skills/zotero-mcp/README.md) uses a connected server to query the library.
 
+Use `--items ABCDEFGH JKLMNPQR` with Link Paper to select several parent items. The `--metadata titles.json` option maps parent keys to standard titles for matching. The evidence keeps the original Zotero titles. Use `--output-dir` to choose the evidence and cache directory.
+
 ## Troubleshooting
 
 - **Only dots appear.** Check the Related pane in Zotero and include both papers in the current scope. Clear the author filter, restore hidden groups and click **刷新**. Shared authors and tags do not create solid links.

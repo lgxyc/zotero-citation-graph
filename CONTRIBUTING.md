@@ -12,7 +12,9 @@ Keep regression tests small and use fictional records. See the [architecture not
 
 ## Optional skills
 
-[zotero-mcp](toolkit/.agents/skills/zotero-mcp/SKILL.md), [link-paper](toolkit/.agents/skills/link-paper/SKILL.md) and [mineru](toolkit/.agents/skills/mineru/SKILL.md) have separate setup and usage instructions. None is required to run the plugin. Builds and tests use the standalone copies in `toolkit/.agents/skills/`. The root `.agents/skills/` directory is reserved for local installations. Keep private settings and workspace dependencies out of the distribution. Test each skill independently.
+The distribution contains standalone folders for [Zotero MCP](toolkit/.agents/skills/zotero-mcp/SKILL.md), [Link Paper](toolkit/.agents/skills/link-paper/SKILL.md) and [MinerU](toolkit/.agents/skills/mineru/SKILL.md). Each folder includes its own instructions and resources.
+
+When `.agents/skills/link-paper` and `.agents/skills/zotero-mcp` are local symlinks, edit their targets. Run `python3 scripts/sync-skills.py --sync` to export the tracked file list into `toolkit/.agents/skills/`. Review the exported diff before committing. The build checks linked sources for changes. A fresh clone builds directly from the tracked files.
 
 ## Distribution
 

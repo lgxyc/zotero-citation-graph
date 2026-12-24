@@ -34,7 +34,7 @@ Wang received the BS degree in 2012."""
         self.assertEqual(parse("References\n[1] First paragraph on a subject.\n[3] Third."), [])
 
     def test_single_ieee_reference_requires_bibliographic_evidence(self):
-        ref = "[1] Z. Zhang and Y. Li, “NSPFL: Secure Machine Learning,” IEEE TIFS, 2024."
+        ref = "[1] R. Snow and B. Pine, “Winds in Imaginary Orchards,” Example Journal, 2024."
         self.assertEqual(parse("References\n" + ref), [ref])
         self.assertEqual(parse("References\n" + ref + "\n[3] Out of order."), [])
         self.assertEqual(parse("References\n[1] describes a system proposed in 2024."), [])

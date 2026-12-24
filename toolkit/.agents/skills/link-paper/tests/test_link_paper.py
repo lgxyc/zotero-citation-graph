@@ -1,8 +1,9 @@
 import json
 import sys
 import unittest
-from argparse import Namespace
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -22,7 +23,7 @@ def paper(key, title, doi="", year="2023"):
             "itemType": "journalArticle",
             "DOI": doi,
             "date": year,
-            "creators": [{"creatorType": "author", "lastName": "Rathee"}],
+            "creators": [{"creatorType": "author", "lastName": "Reed"}],
             "relations": {},
         },
     }
@@ -30,21 +31,21 @@ def paper(key, title, doi="", year="2023"):
 
 A = paper(
     "AAAAAAAA",
-    "Private Analytics via Streaming, Sketching, and Silently Verifiable Proofs",
-    "10.1109/SP54263.2024.00245",
+    "Temperature Measurements in Imaginary Orchards",
+    "10.1234/Orchards.2024",
     "2024",
 )
 B = paper(
     "BBBBBBBB",
-    "ELSA: Secure Aggregation for Federated Learning with Malicious Actors",
-    "10.1109/SP46215.2023.10179468",
+    "ORBIT: Seasonal Patterns in Imaginary Orchards",
+    "10.1234/orbit.2023",
 )
-C = paper("CCCCCCCC", "On the Size of Pairing-Based Non-interactive Arguments")
+C = paper("CCCCCCCC", "Collecting Rainwater on an Imaginary Island")
 REF = (
-    "[99] M. Rathee, C. Shen, S. Wagh, and R. A. Popa, “ELSA: Secure aggregation for "
-    "federated learning with malicious actors,” in IEEE S&P, 2023."
+    "[99] M. Reed, N. Hill, and J. Lake, “ORBIT: Seasonal patterns in imaginary "
+    "orchards,” in Example Journal, 2023."
 )
-DOI_REF = "[2] Private analytics. https://doi.org/10.1109/sp54263.2024.00245."
+DOI_REF = "[2] Temperature measurements. https://doi.org/10.1234/orchards.2024."
 
 
 class MatchingTests(unittest.TestCase):
@@ -55,7 +56,7 @@ class MatchingTests(unittest.TestCase):
     def test_doi_and_metadata(self):
         self.assertEqual(self.index.match(DOI_REF), ([A["key"]], "doi"))
         self.assertEqual(self.index.match(REF), ([B["key"]], "title-author-year"))
-        self.assertIsNone(self.index.match("[37] M. Rathee. Other work in the same field. 2023."))
+        self.assertIsNone(self.index.match("[37] M. Reed. Other work in the same field. 2023."))
 
     def test_joined_author_requires_complete_name(self):
         for first, last in [("Yiping", "Ma"), ("James Henry", "Bell")]:
@@ -63,7 +64,7 @@ class MatchingTests(unittest.TestCase):
             item["data"]["creators"] = [{"creatorType": "author", "firstName": first, "lastName": last}]
             index = link.Index({item["key"]: item})
             joined = first.replace(" ", "") + last
-            ref = REF.replace("M. Rathee", joined)
+            ref = REF.replace("M. Reed", joined)
             self.assertEqual(index.match(ref)[1], "title-author-year")
             self.assertEqual(index.match(ref.replace("[99]", "[XYZ+23]"))[1], "title-author-year")
             for wrong in ("Other" + last, joined + "son", "Van" + joined, "J. Doe, " + joined):
@@ -72,15 +73,15 @@ class MatchingTests(unittest.TestCase):
             self.assertEqual(index.match(ref + " doi:10.1234/other")[1], "doi-conflict")
 
     def test_unnumbered_reference_with_year_suffix(self):
-        ref = "Rathee, M. ELSA: Secure Aggregation for Federated Learning with Malicious Actors. In IEEE S&P, 2023a."
+        ref = "Reed, M. ORBIT: Seasonal Patterns in Imaginary Orchards. In Example Journal, 2023a."
         self.assertEqual(self.index.match(ref), ([B["key"]], "title-author-year"))
 
     def test_review_only(self):
         for ref in (
             REF.replace("2023", "2021"),
-            REF.replace("Rathee", "Doe"),
-            REF.replace("ELSA:", "Further improvements to ELSA:"),
-            REF.replace("ELSA:", "Comments: ELSA:"),
+            REF.replace("Reed", "Doe"),
+            REF.replace("ORBIT:", "Further improvements to ORBIT:"),
+            REF.replace("ORBIT:", "Comments: ORBIT:"),
             REF + " doi:10.1234/different",
         ):
             self.assertIn(self.index.match(ref)[1], ("check-metadata", "doi-conflict"))
@@ -94,16 +95,35 @@ class MatchingTests(unittest.TestCase):
         self.items = deepcopy(self.items)
         for key in ("AAAAAAAA", "BBBBBBBB"):
             self.items[key]["data"]["collections"] = ["ZZZZZZZZ"]
-        for opts, keys in (
-            ({"item": "BBBBBBBB"}, {"BBBBBBBB"}),
-            ({"item": "AAAAAAAA"}, {"AAAAAAAA"}),
-            ({"collection": "ZZZZZZZZ"}, {"AAAAAAAA", "BBBBBBBB"}),
-            ({"all": True}, set(self.items)),
+        for argv, keys in (
+            (["--item", "BBBBBBBB"], {"BBBBBBBB"}),
+            (["--items", "AAAAAAAA", "CCCCCCCC", "AAAAAAAA"], {"AAAAAAAA", "CCCCCCCC"}),
+            (["--collection", "ZZZZZZZZ"], {"AAAAAAAA", "BBBBBBBB"}),
+            (["--all"], set(self.items)),
         ):
-            args = Namespace(**dict({"all": False, "collection": None, "item": None}, **opts))
-            self.assertEqual(link.select(self.items, args), keys)
-        with self.assertRaises(ValueError):
-            link.select(self.items, Namespace(all=False, collection=None, item="XXXXXXXX"))
+            self.assertEqual(link.select(self.items, link.parse_args(argv)), keys)
+        for argv in (["--item", "XXXXXXXX"], ["--items", "AAAAAAAA", "XXXXXXXX"], ["--collection", "CHILD123"]):
+            with self.assertRaises(ValueError):
+                link.select(self.items, link.parse_args(argv))
+
+    def test_metadata_changes_match_only(self):
+        items = deepcopy(self.items)
+        title = B["data"]["title"]
+        items[B["key"]]["data"]["title"] = "1234 [Catalog] " + title
+        original = deepcopy(items)
+        self.assertIsNone(link.Index(items).match(REF))
+        index = link.Index(items, {B["key"]: title})
+        self.assertEqual(index.match(REF), ([B["key"]], "title-author-year"))
+        self.assertEqual(index.match(DOI_REF), ([A["key"]], "doi"))
+        self.assertEqual(items, original)
+
+    def test_invalid_metadata(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "titles.json"
+            for invalid in ([], {"x": "title"}, {"AAAAAAAA": 1}, {"BBBBBBBB": " "}):
+                path.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    link.load_titles(path)
 
     def test_reverse_lookup_and_deduplication(self):
         def lookup(item, root):
@@ -145,6 +165,42 @@ class Library:
 
 
 class WriteTests(unittest.TestCase):
+    def test_cli_matches_incoming_reference_and_keeps_catalog_titles(self):
+        lib = Library()
+        key = B["key"]
+        title = B["data"]["title"]
+        lib.items[key]["data"]["title"] = "1234 [Catalog] " + title
+        snapshot = deepcopy(list(lib.items.values()))
+
+        def lookup(item, root, *, fresh=False):
+            if item["key"] == A["key"]:
+                return {"attachment": "PDF01234", "sha256": "test"}, [REF], None
+            return None, [], "no-pdf"
+
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(link.library, "inventory", return_value=deepcopy(snapshot)),
+            patch.object(link.library, "LocalWriter", return_value=lib),
+            patch.object(link, "references", lookup),
+            patch.object(link.shutil, "which", return_value="pdftotext"),
+            redirect_stdout(StringIO()) as output,
+        ):
+            path = Path(tmp) / "titles.json"
+            path.write_text(json.dumps({key: title}), encoding="utf-8")
+            dest = Path(tmp) / "report"
+            args = ["--items", key, "--metadata", str(path), "--output-dir", str(dest), "--apply"]
+            self.assertEqual(link.main(args), 0)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["scope"], [key])
+            self.assertEqual(report["directory"], str(dest))
+            self.assertEqual(report["matches"][0]["status"], "linked")
+            evidence = json.loads((dest / "evidence/AAAAAAAA-BBBBBBBB.json").read_text(encoding="utf-8"))
+            self.assertEqual(evidence["titles"], [item["data"]["title"] for item in snapshot])
+            self.assertEqual(evidence["reference"], REF)
+            self.assertEqual(len(lib.writes), 2)
+            self.assertTrue(all(set(data) == {"key", "version", "relations"} for data in lib.writes))
+
+
     def test_merge_both_sides_and_rerun(self):
         lib = Library()
         lib.items[A["key"]]["data"]["relations"] = {"dc:relation": link.uri(C), "owl:sameAs": "keep"}
