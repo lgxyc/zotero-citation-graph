@@ -7,7 +7,7 @@ function startup() {
 		const report = text => IOUtils.writeUTF8(data + "/result", text);
 		try {
 			await checkGraph();
-			await report("PASS Zotero " + Zotero.version + ": item pane, network, timeline");
+			await report("PASS Zotero " + Zotero.version + ": item pane, hover preview, network, timeline");
 		}
 		catch (error) {
 			await report("FAIL " + error + "\n" + error.stack);
@@ -52,6 +52,25 @@ async function checkGraph() {
 	if (heading.right > open.left || Math.abs(heading.y + heading.height / 2 - open.y - open.height / 2) > 1) {
 		throw Error("Item pane heading alignment");
 	}
+	const entries = pane.querySelectorAll(".entry");
+	if (pane.querySelector(".entry[title]")) throw Error("Duplicate native tooltip");
+	const hover = entry => entry.dispatchEvent(new pane.defaultView.MouseEvent("mouseenter"));
+	hover(entries[0]);
+	const preview = await waitFor(() => win.document.querySelector(".citation-graph-preview"), "preview browser");
+	const card = await waitFor(() => preview.style.visibility === "visible" && preview.contentDocument.querySelector("#paper-preview"), "floating preview");
+	if (!card.querySelector("h2").textContent.includes("2022") || !card.querySelector(".paper-tags")) throw Error("Wrong preview");
+	entries[0].dispatchEvent(new pane.defaultView.MouseEvent("mouseleave"));
+	card.dispatchEvent(new preview.contentWindow.MouseEvent("mousemove", { bubbles: true }));
+	await Zotero.Promise.delay(350);
+	if (preview.style.visibility !== "visible") throw Error("Preview closed on pointer transfer");
+	card.querySelector("summary").click();
+	if (card.querySelector("details").open) throw Error("Abstract did not collapse");
+	card.querySelector("[data-open-pdf]").click();
+	await waitFor(() => card.textContent.includes("暂无 PDF"), "PDF action");
+	hover(entries[1]);
+	await waitFor(() => card.querySelector("h2").textContent.includes("2025"), "changed preview");
+	card.querySelector(".dismiss").click();
+	await waitFor(() => preview.style.visibility === "hidden", "preview dismissal");
 	button.click();
 	const doc = await waitFor(() => [...plugin._tabs.values()][0]?.iframe.contentDocument, "graph tab");
 	await waitFor(() => doc.querySelector(".node.pinned") && doc.querySelector(".link.highlight"), "focused network");

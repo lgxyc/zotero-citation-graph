@@ -65,6 +65,8 @@ var CitationGraph = {
 			}
 		}
 		this._tabs.clear();
+		for (const frame of this._egoFrames) frame._preview?.destroy();
+		this._egoFrames.clear();
 		for (let menuID of this._menuIDs) Zotero.MenuManager.unregisterMenu(menuID);
 		this._menuIDs = [];
 		if (this._paneID) Zotero.ItemPaneManager.unregisterSection(this._paneID);
@@ -120,7 +122,13 @@ var CitationGraph = {
 
 	frames() {
 		let frames = [...this._tabs.values()].map(t => t.iframe);
-		for (let f of this._egoFrames) frames.push(f);
+		for (const f of this._egoFrames) {
+			if (f.isConnected) frames.push(f, f._preview?.frame);
+			else {
+				f._preview?.destroy();
+				this._egoFrames.delete(f);
+			}
+		}
 		return frames.filter(f => f && f.contentWindow);
 	},
 
@@ -503,10 +511,7 @@ var CitationGraph = {
 		return "";
 	},
 
-	async buildGraph(scope) {
-		let { items, groupOf, groups, name, libraryID } = await this.collectScope(scope);
-		const config = this.readingConfig();
-		let nodes = items.map(it => this.nodeOf(it, groupOf.get(it.id), config));
+	async fillAbstracts(nodes, items) {
 		// Bound concurrent attachment lookups even when opening an entire library.
 		for (let i = 0; i < nodes.length; i += 8) {
 			await Promise.all(nodes.slice(i, i + 8).map(async (node, offset) => {
@@ -519,6 +524,13 @@ var CitationGraph = {
 				}
 			}));
 		}
+	},
+
+	async buildGraph(scope) {
+		let { items, groupOf, groups, name, libraryID } = await this.collectScope(scope);
+		const config = this.readingConfig();
+		let nodes = items.map(it => this.nodeOf(it, groupOf.get(it.id), config));
+		await this.fillAbstracts(nodes, items);
 		let edges = CitationGraphResolver.buildEdges(items);
 		return {
 			mode: "full",
@@ -560,7 +572,9 @@ var CitationGraph = {
 		for (let id of neighbourIDs) if (!groupOf.has(id)) groupOf.set(id, "未归入文件夹");
 		if ([...groupOf.values()].includes("未归入文件夹")) groups.push("未归入文件夹");
 		const config = this.readingConfig();
-		let nodes = [...neighbourIDs].map(id => this.nodeOf(byID.get(id), groupOf.get(id), config));
+		const items = [...neighbourIDs].map(id => byID.get(id));
+		const nodes = items.map(it => this.nodeOf(it, groupOf.get(String(it.id)), config));
+		await this.fillAbstracts(nodes, items);
 		return {
 			mode: "ego",
 			generated: new Date().toISOString(),
@@ -694,6 +708,18 @@ var CitationGraph = {
 	},
 
 	/** Refresh the last successfully selected scope. */
+	async openPDF(itemID, paperIDs, libraryID) {
+		if (!paperIDs.has(itemID)) return false;
+		const item = await Zotero.Items.getAsync(Number(itemID));
+		if (!item || item.deleted || item.libraryID !== libraryID || !item.isRegularItem()) return false;
+		for (const attachment of await item.getBestAttachments()) {
+			if (!attachment.isPDFAttachment() || !await attachment.fileExists()) continue;
+			await Zotero.Reader.open(attachment.id);
+			return true;
+		}
+		return false;
+	},
+
 	makeHost({ scope, libraryID, rename }) {
 		let self = this;
 		const original = scope;
@@ -722,17 +748,7 @@ var CitationGraph = {
 			version: this.version,
 			get scope() { return scope; },
 			getGraph: graph,
-			async openPDF(itemID) {
-				if (!paperIDs.has(itemID)) return false;
-				const item = await Zotero.Items.getAsync(Number(itemID));
-				if (!item || item.deleted || item.libraryID !== libraryID || !item.isRegularItem()) return false;
-				for (const attachment of await item.getBestAttachments()) {
-					if (!attachment.isPDFAttachment() || !await attachment.fileExists()) continue;
-					await Zotero.Reader.open(attachment.id);
-					return true;
-				}
-				return false;
-			},
+			openPDF: id => self.openPDF(id, paperIDs, libraryID),
 			saveDisplay(changes) {
 				let saved;
 				try {
@@ -772,28 +788,129 @@ var CitationGraph = {
 		return iframe;
 	},
 
+	// A separate content browser lets the card extend beyond even a one-row section.
+	createPreview(owner, actions) {
+		const doc = owner.ownerDocument, win = doc.defaultView;
+		const frame = this.createFrame(doc, "preview");
+		frame.className = "citation-graph-preview";
+		frame.style.cssText = "position:fixed;z-index:2147483647;border:0;visibility:hidden;width:min(398px, 95vw);height:1px";
+		doc.documentElement.appendChild(frame);
+		let serial = 0, timer, top, inside = false;
+		const keep = () => win.clearTimeout(timer);
+		const close = () => {
+			keep();
+			serial++;
+			inside = false;
+			frame.style.visibility = "hidden";
+		};
+		const leave = () => {
+			keep();
+			if (inside) return;
+			timer = win.setTimeout(close, 240);
+		};
+		const enter = () => {
+			inside = true;
+			keep();
+		};
+		const exit = () => {
+			inside = false;
+			leave();
+		};
+		frame.addEventListener("mouseenter", enter);
+		frame.addEventListener("mouseleave", exit);
+		const escape = e => { if (e.key === "Escape") close(); };
+		win.addEventListener("keydown", escape, true);
+		let width = win.innerWidth, height = win.innerHeight;
+		const resize = () => {
+			if (width !== win.innerWidth || height !== win.innerHeight) close();
+			width = win.innerWidth;
+			height = win.innerHeight;
+		};
+		win.addEventListener("resize", resize);
+		const scroll = e => {
+			if (e.target.contains?.(owner)) close();
+		};
+		win.addEventListener("scroll", scroll, true);
+		const ready = this.whenLoaded(frame).then(() => {
+			if (!frame.isConnected) return;
+			// Gecko can deliver pointer motion to the nested document without entering the XUL browser.
+			const root = frame.contentDocument.documentElement;
+			root.addEventListener("mousemove", enter);
+			root.addEventListener("mouseleave", exit);
+			this.attachHost(frame, {
+				...actions,
+				closePreview: close,
+				resizePreview(height, revision) {
+					if (revision != null && revision !== serial) return;
+					if (!Number.isFinite(height) || !height) return;
+					frame.style.height = Math.min(height, win.innerHeight - 16) + "px";
+					frame.style.top = Math.max(8, Math.min(top, win.innerHeight - height - 8)) + "px";
+					if (revision != null) frame.style.visibility = "visible";
+				}
+			});
+		});
+		return {
+			frame, leave, close,
+			show: async (node, offset) => {
+				keep();
+				const revision = ++serial;
+				await ready;
+				if (serial !== revision || !owner.isConnected) return;
+				const rect = owner.getBoundingClientRect();
+				top = rect.top + offset - 24;
+				const width = frame.getBoundingClientRect().width;
+				const x = rect.left >= width + 8 ? rect.left - width : rect.right;
+				frame.style.left = Math.max(0, Math.min(x, win.innerWidth - width)) + "px";
+				this.post(frame, { cg: "preview", node, serial: revision, maxHeight: win.innerHeight - 16 });
+			},
+			destroy() {
+				close();
+				win.removeEventListener("keydown", escape, true);
+				win.removeEventListener("resize", resize);
+				win.removeEventListener("scroll", scroll, true);
+				frame.remove();
+			}
+		};
+	},
+
 	async renderEgo(body, item) {
 		let iframe = this.ensureEgoFrame(body, body.ownerDocument);
 		await iframe._cgReady;
 		let self = this;
+		iframe._preview?.destroy();
+		iframe._preview = null;
+		let papers = new Map();
+		const actions = {
+			openPDF: id => self.openPDF(id, papers, item.libraryID),
+			selectItem(id) {
+				if (!papers.has(id)) return;
+				iframe._preview?.close();
+				return self.selectItem(Number(id));
+			},
+			log: msg => self.log("ego: " + msg)
+		};
 		let host = {
+			...actions,
 			mode: "ego",
+			preview(id, top) {
+				if (!papers.has(id) || !Number.isFinite(top)) return;
+				iframe._preview ??= self.createPreview(iframe, actions);
+				return iframe._preview.show(papers.get(id), top);
+			},
+			leavePreview: () => iframe._preview?.leave(),
+			closePreview: () => iframe._preview?.close(),
 			version: this.version,
 			focusID: String(item.id),
 			async getGraph() {
-				return JSON.stringify(await self.buildEgoGraph(item));
-			},
-			selectItem(itemID) {
-				return self.selectItem(parseInt(itemID));
+				const graph = await self.buildEgoGraph(item);
+				papers = new Map(graph.nodes.map(node => [node.id, node]));
+				return JSON.stringify(graph);
 			},
 			openFull() {
 				return self.openGraphForItem(item);
 			},
 			setHeight(px) {
 				iframe.style.height = `${Math.max(120, Math.min(900, parseInt(px) || 260))}px`;
-			},
-			log(msg) {
-				self.log(`ego: ${msg}`);
 			}
 		};
 		this.attachHost(iframe, host);
