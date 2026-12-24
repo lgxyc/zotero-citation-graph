@@ -175,12 +175,18 @@
 				search: document.getElementById("search")
 			};
 			const card = this.el.card = document.getElementById("paper-preview");
-			card.onmouseenter = () => clearTimeout(this.cardTimer);
-			card.onmouseleave = () => { if (!card.querySelector(":focus-visible")) this.hideCard(); };
+			card.onmouseenter = () => this.keepCard();
+			card.onmouseleave = () => { if (!card.querySelector(":focus-visible")) this.scheduleCardClose(); };
 			card.onfocusout = e => {
 				if (!card.contains(e.relatedTarget) && !card.matches(":hover")) this.hideCard();
 			};
-			this.svg = d3.select("#svg");
+			this.svg = d3.select("#svg")
+				.on("mousemove.preview", e => {
+					if (!this.cardAnchor) return;
+					if (this.inCardPath(e)) this.keepCard();
+					else this.scheduleCardClose();
+				})
+				.on("mouseleave.preview", () => this.scheduleCardClose());
 			const defs = this.svg.append("defs");
 			this.arrows = defs.selectAll("marker").data([null, "earlier", "later"]).join("marker")
 				.attr("id", relation => relation ? "arrow-" + relation : "arrow")
@@ -575,6 +581,7 @@
 				.on("drag", (e, d) => { if (this.settings.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
 				.on("end", e => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
 			ne.on("mouseenter", (e, d) => {
+				if (this.inCardPath(e)) return;
 				this.hideCard();
 				if (e.buttons) return;
 				if (!this.state.pinned) { this.state.active = d; this.paint(); }
@@ -583,8 +590,8 @@
 			})
 				.on("mouseleave", () => {
 					if (!this.state.pinned) { this.state.active = null; this.paint(); }
-					clearTimeout(this.cardTimer);
-					if (!this.el.card.hidden) this.cardTimer = setTimeout(() => this.hideCard(), 220);
+					if (this.cardAnchor) this.scheduleCardClose();
+					else clearTimeout(this.cardTimer);
 				})
 				.on("click", (e, d) => {
 					e.stopPropagation();
@@ -869,15 +876,41 @@
 			container.querySelector("[data-select]").onclick = () => this.host.selectItem(n.id);
 		},
 
-		hideCard() {
+		inCardPath(e) {
+			if (!this.cardAnchor) return false;
+			if (this.cardAnchor.contains(e.target)) return true;
+			// Interpolate the safe corridor from the circle's diameter to the facing card edge.
+			const a = this.cardAnchor.querySelector("circle.body").getBoundingClientRect();
+			const b = this.el.card.getBoundingClientRect();
+			const center = a.left + a.width / 2;
+			const edge = b.left > center ? b.left : b.right;
+			const t = (e.clientX - center) / (edge - center);
+			return t >= 0 && t <= 1 &&
+				e.clientY >= a.top + t * (b.top - a.top) - 3 &&
+				e.clientY <= a.bottom + t * (b.bottom - a.bottom) + 3;
+		},
+
+		keepCard() {
 			clearTimeout(this.cardTimer);
+			this.cardTimer = null;
+		},
+
+		scheduleCardClose() {
+			if (this.cardAnchor && !this.cardTimer) this.cardTimer = setTimeout(() => this.hideCard(), 220);
+		},
+
+		hideCard() {
+			this.keepCard();
+			this.cardAnchor = null;
 			this.el.card.hidden = true;
 		},
 
 		showCard(node, n) {
 			const card = this.el.card;
 			const canvas = card.parentElement.getBoundingClientRect();
-			const anchor = node.getBoundingClientRect();
+			this.cardAnchor = node;
+			this.cardTimer = null;
+			const anchor = node.querySelector("circle.body").getBoundingClientRect();
 			const prefix = paperPrefix(n.title);
 			const venue = [compactVenue(n).toUpperCase(), n.year].filter(Boolean).join(" · ");
 			const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));

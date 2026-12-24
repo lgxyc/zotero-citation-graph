@@ -19,7 +19,7 @@ function details(fields = {}) {
 	graph.graph = { groups: [] };
 	graph.authors = [];
 	graph.gNodes = { node: () => ({ querySelector: () => null }) };
-	graph.showCard(box, paper);
+	graph.showCard({ querySelector: () => box }, paper);
 	graph.renderPanel(paper);
 	return [graph.el.card.innerHTML, graph.el.panel.innerHTML];
 }
