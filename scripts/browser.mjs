@@ -99,11 +99,16 @@ try {
 		assert.equal(await content.evaluate(el => globalThis.getComputedStyle(el).scrollbarWidth), "none");
 		const top = await header.boundingBox();
 		await content.hover();
-		await page.mouse.wheel(0, 3000);
-		await page.waitForFunction(() => {
-			const el = globalThis.document.querySelector("#paper-preview .preview-body");
-			return el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-		});
+		const remaining = () => content.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+		assert.ok(await remaining() > 1);
+		for (let step = 0; step < 12 && await remaining() > 1; step++) {
+			await page.mouse.wheel(0, await remaining());
+			await content.evaluate(el => new Promise(resolve => {
+				const win = el.ownerDocument.defaultView;
+				win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve()));
+			}));
+		}
+		assert.ok(await remaining() <= 1, `Preview has ${await remaining()}px left to scroll`);
 		assert.deepEqual(await header.boundingBox(), top);
 		await header.locator(".dismiss").click();
 		await card.waitFor({ state: "hidden" });
