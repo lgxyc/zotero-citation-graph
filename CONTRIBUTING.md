@@ -21,3 +21,7 @@ Local builds default to the public lgxyc/zotero-citation-graph update feed. For 
 Retain the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) when redistributing the plugin.
 
 To check the packaged MCP server, install the server ZIP into a fresh Python environment and run `python scripts/check-mcp.py` in that environment. This lists tools over stdio without reading library records.
+
+## Graph opening benchmark
+
+Run `python3 -B scripts/zotero/benchmark.py <Zotero-binary> <plugin.xpi> 50 250 750` against each build on the same machine. Repeat the sizes for independent runs. Each size starts a disposable profile with two collections of fictional papers with abstracts. The first collection is a chain and the second is a binary tree. The probe opens the toolbar graph, closes and reopens it, then switches collections. It waits for the requested scope, positioned nodes, paths and two animation frames, then clicks a node and checks its details. The output gives elapsed milliseconds and the longest gap between 10 ms main-window timer callbacks, including the final sample. Process startup and fixture creation are outside the interval.
