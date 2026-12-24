@@ -31,7 +31,10 @@ globalThis.PaperFilters = (() => {
 		return (n, except) => {
 			if (except !== "year" && (min || max) && (!n.year || (min && n.year < +min) || (max && n.year > +max))) return false;
 			if (terms.length) {
-				const text = [n.title, n.abstract, n.noteSummary, n.pdfAbstract].join(" ").toLowerCase();
+				const authors = n.authors || [];
+				const text = [n.title, n.abstract, n.noteSummary, n.pdfAbstract, n.label, n.year,
+					n.venue, n.outlet, n.conferenceName, n.journalAbbreviation, ...authors,
+					...authors.map(name => name.split(", ").reverse().join(" "))].join(" ").toLowerCase();
 				if (!terms.every(term => text.includes(term))) return false;
 			}
 			return active.every(({ key, choices, requiresMatch }) => {
@@ -70,10 +73,10 @@ globalThis.PaperFilters = (() => {
 		return el;
 	}
 
-	function mount(container, nodes, onChange, layout) {
+	function mount(container, nodes, onChange, layout, search) {
 		container.replaceChildren();
 		container.classList.add("paper-filters");
-		const state = { keyword: "" }, refreshers = [], resetters = [];
+		const state = { keyword: search.value }, refreshers = [], resetters = [];
 		let scope = nodes, matches = compile(state);
 		const chips = add(container, "div");
 		chips.className = "facet-chips";
@@ -86,13 +89,12 @@ globalThis.PaperFilters = (() => {
 				const index = Array.from(chips.children).indexOf(button);
 				remove();
 				change();
-				(chips.children[Math.min(index, chips.children.length - 1)] || advanced.querySelector("summary")).focus();
+				(chips.children[Math.min(index, chips.children.length - 1)] || search).focus();
 			};
 		}
 		function change() {
 			matches = compile(state);
 			chips.replaceChildren();
-			if (state.keyword.trim()) chip(state.keyword, () => { keyword.value = state.keyword = ""; });
 			if (state.min || state.max) {
 				const range = state.min === state.max ? state.min : (state.min || "…") + "–" + (state.max || "…");
 				chip(range + " 年", () => setYear(""));
@@ -108,9 +110,6 @@ globalThis.PaperFilters = (() => {
 		function refresh() {
 			for (const update of refreshers) update();
 		}
-		const advanced = add(container, "details");
-		add(advanced, "summary", "标题与摘要关键词");
-		const keyword = input(advanced, "标题或摘要关键词", "search", value => { state.keyword = value; change(); });
 		const chart = add(container, "div");
 		chart.className = "distribution";
 		const scroll = input(container, "左右滚动年份图", "range", value => { chart.scrollLeft = +value; });
@@ -237,9 +236,13 @@ globalThis.PaperFilters = (() => {
 		refresh();
 		return {
 			matches: n => matches(n),
+			updateSearch() {
+				state.keyword = search.value;
+				change();
+			},
 			disconnect: () => chartSize.disconnect(),
 			reset() {
-				state.keyword = keyword.value = "";
+				state.keyword = search.value = "";
 				setYear("");
 				for (const reset of resetters) reset();
 				change();

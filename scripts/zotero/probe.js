@@ -36,6 +36,12 @@ async function checkGraph() {
 		item.setField("title", "Sample " + year);
 		if (year) item.setField("date", String(year));
 		item.setField("abstractNote", "Sample abstract. ".repeat(400));
+		if (!items.length) {
+			item.setField("title", "Atlas 2022");
+			item.setField("abstractNote", "Glacier");
+			item.setField("publicationTitle", "Fictional Quarterly");
+			item.setCreators([{ creatorType: "author", firstName: "Robin", lastName: "Vale" }]);
+		}
 		item.addTag("Demo");
 		if (items.length) item.addRelatedItem(items[1] || items[0]);
 		await item.saveTx();
@@ -92,6 +98,20 @@ async function checkGraph() {
 	if (labels.join() !== "PDF,定位,×" || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) throw Error("Paper layout");
 	doc.getElementById("lay-time").click();
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
+	const search = doc.getElementById("search");
+	if (search.placeholder !== "搜索标题、摘要、作者或刊会" || doc.getElementById("facets").textContent.includes("标题与摘要关键词")) throw Error("Search controls");
+	function checkInput(input, value, count) {
+		input.value = value;
+		input.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+		const result = doc.getElementById("hits").textContent;
+		if (result !== "命中 " + count + " / 5 篇") throw Error(value + " returned " + result);
+	}
+	for (const term of ["Atlas", "Glacier", "Vale", "Quarterly"]) checkInput(search, term, 1);
+	const min = doc.querySelector(".facet-years input");
+	checkInput(min, "2024", 0);
+	checkInput(search, "", 3);
+	doc.getElementById("reset-all").click();
+	if (min.value || doc.getElementById("hits").textContent !== "命中 5 / 5 篇") throw Error("Reset filters");
 }
 
 function checkRelations(root) {
