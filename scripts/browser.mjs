@@ -10,7 +10,7 @@ try {
 	await page.goto(new URL("../content/graph.html?dev#ego", import.meta.url).href);
 	assert.deepEqual(await page.locator(".ego section").evaluateAll(groups => groups.map(group =>
 		[group.querySelector("h3").textContent, ...Array.from(group.querySelectorAll(".entry"), b => b.dataset.id)]
-	)), [["参考文献", "1", "12"], ["引用本文", "10", "4"], ["其他", "3"]]);
+	)), [["参考文献", "12", "1"], ["引用本文", "4", "10"], ["其他", "3"]]);
 	assert.equal(await page.locator(".ego .entry").count(), 5);
 	await page.setViewportSize({ width: 260, height: 540 });
 	const heading = await page.locator(".ego header h3").boundingBox();
@@ -19,6 +19,24 @@ try {
 	assert.ok(Math.abs(heading.y + heading.height / 2 - open.y - open.height / 2) < 1);
 	await page.setViewportSize({ width: 1360, height: 900 });
 	await page.locator(".entry").filter({ hasText: "Atlas" }).waitFor();
+	const entry = page.locator(".entry");
+	const preview = page.locator("#paper-preview");
+	assert.equal(await page.locator(".entry[title]").count(), 0);
+	await entry.nth(1).hover({ position: { x: 12, y: 10 } });
+	await preview.waitFor({ timeout: 1000 });
+	assert.match(await preview.locator("h2").innerText(), /Atlas/);
+	assert.equal(await preview.locator(".reading-marks").innerHTML(), "<span>✓ 已读</span>");
+	await preview.hover();
+	await page.waitForTimeout(300);
+	await preview.locator("summary").first().click();
+	assert.equal(await preview.locator("details").first().evaluate(el => el.open), false);
+	await preview.locator("[data-open-pdf]").click();
+	await preview.getByText("暂无 PDF").waitFor();
+	await entry.nth(2).hover({ position: { x: 12, y: 10 } });
+	await entry.last().hover({ position: { x: 12, y: 10 } });
+	await preview.locator("h2").filter({ hasText: "Orbit" }).waitFor();
+	await preview.locator(".dismiss").click();
+	await preview.waitFor({ state: "hidden" });
 	await page.getByRole("button", { name: "完整图谱" }).click();
 
 	const atlas = page.locator(".node").filter({ hasText: "Atlas" }).locator(".hit");
