@@ -96,7 +96,9 @@ async function checkGraph() {
 	for (const open of [false, true]) {
 		section.open = open;
 		const heading = doc.defaultView.getComputedStyle(section.querySelector("summary"));
-		if (doc.defaultView.getComputedStyle(section).borderTopWidth !== "1px" || heading.borderTopWidth !== "0px" || heading.marginTop !== "0px") throw Error("Duplicate abstract divider");
+		const style = doc.defaultView.getComputedStyle(section);
+		if (style.borderTopWidth !== "0px" || parseFloat(style.marginTop) < 10 || heading.borderTopWidth !== "0px"
+			|| heading.marginTop !== "0px") throw Error("Unexpected abstract divider or spacing");
 	}
 	const info = doc.querySelector("#panel .paper-info");
 	const scroll = doc.querySelector("#panel .paper-body");
@@ -121,6 +123,10 @@ async function checkGraph() {
 	checkInput(search, "", 3);
 	doc.getElementById("reset-all").click();
 	if (min.value || doc.getElementById("hits").textContent !== "命中 5 / 5 篇") throw Error("Reset filters");
+	checkInput(search, "Atlas", 1);
+	search.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+	if (doc.getElementById("cursor").textContent !== "1 / 1"
+		|| !doc.querySelector("#panel h2").textContent.includes("Atlas")) throw Error("Keyboard result navigation");
 }
 
 function checkRelations(root) {

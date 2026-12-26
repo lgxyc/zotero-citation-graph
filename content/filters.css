@@ -1,4 +1,5 @@
 .paper-filters { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); font-variant-numeric: tabular-nums; }
+.paper-filters > strong { margin-top: 10px; font-weight: 600; }
 .paper-filters input:not([type=checkbox]) {
   min-width: 0; width: 100%; padding: 5px var(--space-md); background: var(--panel);
   border: 1px solid var(--rule); border-radius: var(--control-radius); font-size: var(--text-secondary);
@@ -32,13 +33,13 @@
 .facet-options button[aria-pressed=true] { color: var(--paper); background: var(--exclude); }
 .distribution { display: flex; gap: 3px; overflow-x: auto; scrollbar-width: thin; }
 .distribution button {
-  flex: 1 0 32px; height: 86px; display: flex; flex-direction: column; align-items: center; justify-content: end;
+  flex: 1 0 32px; height: 82px; display: flex; flex-direction: column; align-items: center; justify-content: end;
   gap: 3px; padding: 3px 0; font-size: var(--text-caption); white-space: nowrap;
 }
 .distribution button span:first-child { order: -1; font-weight: 600; color: var(--ink); }
 .distribution button::before {
-  content: ""; height: var(--height); width: min(80%, 40px);
-  background: color-mix(in srgb, var(--accent) 45%, var(--panel)); border-radius: 3px 3px 0 0;
+  content: ""; height: var(--height); width: min(78%, 42px);
+  background: color-mix(in srgb, var(--accent) 64%, var(--panel)); border-radius: 3px 3px 0 0;
 }
 .distribution button:is(:hover, :focus-visible, [aria-pressed=true])::before { background: var(--accent); }
 .distribution button[aria-pressed=true] { color: var(--accent); font-weight: 600; background: var(--panel-2); }

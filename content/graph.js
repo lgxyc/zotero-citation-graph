@@ -9,13 +9,12 @@
  * development harness injects a `host` object directly. Graph data is JSON.
  */
 
-/* global d3, PaperFilters, compactVenue, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+/* global d3, PaperFilters, compactText, compactVenue, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
 
 (function () {
 	"use strict";
 
 	const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
-	const shortTitle = (t, n = 44) => (t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, "") + "…");
 	const slider = (id, label, min, max, step, value) => `
 		<div class="slider">
 			<label for="${id}">${label}</label>
@@ -43,6 +42,15 @@
 	}
 
 	const withIcon = (n, label) => [...visibleReadings(n).map(r => r.icon).filter(Boolean), label].join(" ");
+	function mapLabel(n) {
+		const title = compactText(n.shortTitle?.trim() || "", 15);
+		const number = paperPrefix(n.title)?.[1];
+		const first = compactText(n.first_author || "", 14);
+		const author = first && n.authors.length > 1 ? first + "等" : first;
+		const name = [title, author, !title && number].filter(Boolean).join(" · ");
+		const meta = [compactVenue(n).toUpperCase(), n.year, title && number].filter(Boolean).join(" · ");
+		return [withIcon(n, name || meta || "未命名"), name && meta];
+	}
 	const actionIcon = path => `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 	const paperActions = `
 		<button class="btn paper-action" data-open-pdf title="打开 PDF" aria-label="打开 PDF">${actionIcon("M5 3h9l5 5v13H5z M14 3v5h5 M9 12h6 M9 16h4")}<span aria-live="polite">PDF</span></button>
@@ -52,7 +60,8 @@
 		return tags.length ? `<ul class="paper-tags" aria-label="标签">${tags.map(tag => `<li>${esc(tag)}</li>`).join("")}</ul>` : "";
 	};
 	const readingMarks = n => {
-		const marks = visibleReadings(n).map(r => `<span>${esc([r.icon, r.name].filter(Boolean).join(" "))}</span>`);
+		const marks = visibleReadings(n).map(r =>
+			`<span style="--mark:${esc(r.color)}">${esc([r.icon, r.name].filter(Boolean).join(" "))}</span>`);
 		return marks.length ? `<div class="reading-marks" aria-label="阅读状态">${marks.join("")}</div>` : "";
 	};
 	function bindPaperActions(container, n, host) {
@@ -73,11 +82,13 @@
 		container.querySelector("[data-select]").onclick = () => host.selectItem(n.id);
 	}
 
+	const authorNames = n => n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
+
 	function renderPreview(card, n, host, close) {
 		const prefix = paperPrefix(n.title);
 		const venue = n.conferenceName || n.venue || n.outlet || compactVenue(n).toUpperCase();
 		const year = n.year ? `<time>${esc(n.year)}</time>` : "";
-		const authors = n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
+		const authors = authorNames(n);
 		const abstract = paperAbstracts(n);
 		card.innerHTML = `
 			<header><strong>${esc(venue || "未知刊会")}</strong>${year}
@@ -159,17 +170,50 @@
 			app.hidden = false;
 			document.getElementById("boot").hidden = true;
 			app.innerHTML = `
+				<header class="workspace">
+					<div class="source">
+						<button id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
+							${actionIcon("M3 5h18v14H3ZM10 5v14M7 10l-2 2 2 2")}
+						</button>
+						<div class="collection">
+							<select id="scopes" aria-label="文献分类"></select>
+							<div id="sub" aria-live="polite"></div>
+						</div>
+						<button id="reload" title="刷新本地数据" aria-label="刷新">${actionIcon("M20 5v6h-6M20 11a8 8 0 1 0-1.8 6")}</button>
+					</div>
+					<div class="seg layout-switch" role="group" aria-label="图谱布局">
+						<button disabled id="lay-force" data-layout="force" aria-pressed="true">${actionIcon("M9 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10 8l-4 6m8-6 4 6M8 17h8")}关系图</button>
+						<button disabled id="lay-time" data-layout="timeline" aria-pressed="false">${actionIcon("M3 4v16h18M7 6h6m-3 5h8m-4 5h7")}时间线</button>
+					</div>
+					<div class="finder" role="search">
+						${actionIcon("M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0m-2 5 6 6")}
+						<input id="search" type="search" disabled placeholder="搜索标题、摘要、作者或刊会" aria-label="搜索标题、摘要、作者或刊会" aria-keyshortcuts="/">
+						<kbd>/</kbd>
+						<div id="matches" hidden>
+							<span id="cursor" aria-live="polite"></span>
+							<button id="prev-match" aria-label="上一条匹配" title="上一条匹配 (↑)">${actionIcon("m6 15 6-6 6 6")}</button>
+							<button id="next-match" aria-label="下一条匹配" title="下一条匹配 (↓)">${actionIcon("m6 9 6 6 6-6")}</button>
+						</div>
+					</div>
+				</header>
 				<div class="canvas">
-					<div class="seg layout-switch" role="group" aria-label="图谱布局"><button disabled id="lay-force" data-layout="force" aria-pressed="true">关系图</button><button disabled id="lay-time" data-layout="timeline" aria-pressed="false">时间线</button></div>
 					<svg class="graph" id="svg" role="img" aria-label="文献关系图"></svg>
+					<footer class="map-footer">
+						<div class="legend" id="legend" role="group" aria-label="按文献分类筛选"></div>
+						<div class="edge-key">
+							<span id="paper-key" title="连线表示 Zotero 相关条目，箭头只表示发表先后">较早 → 较晚</span>
+							<span id="author-key">共同作者</span>
+						</div>
+						<div class="zoom" role="group" aria-label="视图缩放">
+							<button id="zoom-out" aria-label="缩小" title="缩小">${actionIcon("M5 12h14")}</button>
+							<output id="magnification" aria-label="缩放比例" aria-live="off"></output>
+							<button id="zoom-in" aria-label="放大" title="放大">${actionIcon("M5 12h14M12 5v14")}</button>
+							<button id="fit" aria-label="适应窗口" title="适应窗口">${actionIcon("M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5")}</button>
+						</div>
+					</footer>
 					<div class="notice" id="notice" hidden></div>
 					<section id="paper-preview" aria-label="文献预览" hidden></section>
 				</div>
-				<button id="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
-					<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-						<rect x="2" y="3" width="16" height="14" rx="1.5"/><path d="M12 3v14M6 7l3 3-3 3"/>
-					</svg>
-				</button>
 				<aside id="sidebar" aria-label="文献图谱">
 					<div class="tabs" role="group" aria-label="侧栏内容">
 						<button id="graph-tab" aria-controls="filters" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14l-5.5 6v5l-3 1v-6Z"/></svg>筛选</button>
@@ -179,12 +223,6 @@
 					<div id="options">
 					<section id="filters">
 						<div class="results"><span id="hits" aria-live="polite"></span><button class="btn" id="reset-all">清空筛选</button></div>
-						<details open><summary>文献分类</summary>
-							<select id="scopes" aria-label="文献分类"></select>
-							<div id="sub" aria-live="polite"></div>
-							<input id="search" type="search" placeholder="搜索标题、摘要、作者或刊会" aria-label="搜索标题、摘要、作者或刊会">
-							<div class="legend" id="legend"></div>
-						</details>
 						<div id="tools"><div id="facets"></div>
 						<div id="year-layout">
 							<div class="playback"><label for="scrub">显示至 <span id="year" aria-live="polite"></span></label>
@@ -218,7 +256,6 @@
 							</details>
 							<button type="button" class="btn" id="reset-style" title="重置外观和布局参数">恢复默认</button>
 						</form>
-						<div class="actions"><button class="btn" id="fit">适应窗口</button><button class="btn" id="reload" title="刷新本地数据">刷新</button></div>
 					</section>
 					</div>
 					<section class="panel" id="panel" hidden></section>
@@ -260,6 +297,9 @@
 				this.root.attr("transform", e.transform);
 				if (this.scale !== e.transform.k) {
 					this.scale = e.transform.k;
+					document.getElementById("magnification").value = Math.round(this.scale * 100) + "%";
+					this.svg.classed("overview", this.scale < 0.7).classed("distant", this.scale < 0.6)
+						.style("--focus-scale", this.scale < 0.7 ? Math.min(4, 1 / this.scale) : null);
 					this.drawEdges();
 				}
 			});
@@ -319,7 +359,12 @@
 			document.getElementById("author-filter").onchange = e => this.filterAuthor(e.target.value);
 			document.getElementById("clear-author").onclick = () => this.filterAuthor(null);
 			document.addEventListener("keydown", e => {
-				if (e.key !== "Escape") return;
+				if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !e.target.matches?.("input,select,textarea")) {
+					e.preventDefault();
+					this.el.search.focus();
+					this.el.search.select();
+				}
+				if (e.key !== "Escape" || e.isComposing) return;
 				if (!this.el.card.hidden) return this.hideCard();
 				clearTimeout(this.cardTimer);
 				if (this.playback) this.stopPlayback();
@@ -327,14 +372,28 @@
 				else if (this.state.authorID) this.filterAuthor(null);
 			});
 			document.getElementById("fit").onclick = () => this.fit();
+			document.getElementById("zoom-in").onclick = () => this.svg.interrupt().call(this.zoom.scaleBy, 1.25);
+			document.getElementById("zoom-out").onclick = () => this.svg.interrupt().call(this.zoom.scaleBy, 0.8);
+			document.getElementById("prev-match").onclick = () => this.stepMatch(-1);
+			document.getElementById("next-match").onclick = () => this.stepMatch(1);
 			document.getElementById("reload").onclick = () => this.load();
 			this.el.search.addEventListener("input", () => {
 				this.filters.updateSearch();
 				if (this.state.pinned) this.pin(null);
 			});
 			this.el.search.addEventListener("keydown", (e) => {
+				if (e.isComposing) return;
 				if (e.key === "Enter") this.selectSearchResult();
-				if (e.key === "Escape") { this.el.search.value = ""; this.filters.updateSearch(); }
+				if ((e.key === "ArrowDown" || e.key === "ArrowUp") && this.el.search.value.trim()) {
+					e.preventDefault();
+					this.stepMatch(e.key === "ArrowDown" ? 1 : -1);
+				}
+				if (e.key === "Escape" && this.el.search.value) {
+					e.preventDefault();
+					e.stopPropagation();
+					this.el.search.value = "";
+					this.filters.updateSearch();
+				}
 			});
 		},
 
@@ -426,6 +485,9 @@
 
 		appearance() {
 			const { arrows, opacity, width } = this.settings;
+			const key = document.getElementById("paper-key");
+			const caption = arrows && this.paperLinks.some(link => link.directed) ? "较早 → 较晚" : "关联文献";
+			if (key.textContent !== caption) key.textContent = caption;
 			this.svg.style("--text-opacity", 1 - opacity / 100).style("--line-width", width + "px");
 			this.linkSel.attr("marker-end", function (link) {
 				if (!arrows || !link.directed) return null;
@@ -503,13 +565,32 @@
 			this.pin(null);
 		},
 
+		stepMatch(step) {
+			const matches = this.searchResults;
+			if (!matches.length) return;
+			const current = matches.indexOf(this.state.pinned);
+			const start = current < 0 && step < 0 ? 0 : current;
+			this.showMatch(matches[(start + matches.length + step) % matches.length]);
+		},
+
 		selectSearchResult() {
 			const q = this.el.search.value.trim().toLowerCase();
 			if (!q) return;
 			const author = this.authors.find(n => n.label.toLowerCase().includes(q));
 			if (author) return this.filterAuthor(author.id);
-			const hit = this.scope.find(this.filters.matches);
-			if (hit) this.pin(hit);
+			const [hit] = this.searchResults;
+			if (hit) this.showMatch(hit);
+		},
+
+		showMatch(node) {
+			this.pin(node);
+			const view = this.svg.node().getBoundingClientRect();
+			const result = this.gNodes.node().querySelector(".pinned").getBoundingClientRect();
+			if (result.left >= view.left && result.right <= view.right
+				&& result.top >= view.top && result.bottom <= view.bottom) return;
+			this.svg.interrupt().call(this.zoom.translateBy,
+				(view.left + view.right - result.left - result.right) / (2 * this.scale),
+				(view.top + view.bottom - result.top - result.bottom) / (2 * this.scale));
 		},
 
 		async setGraph(graph) {
@@ -528,6 +609,7 @@
 			this.byID = new Map(this.nodes.map(n => [n.id, n]));
 			this.links = viewLinks(graph.edges, this.byID);
 			this.filters?.disconnect();
+			this.el.search.disabled = false;
 			this.filters = PaperFilters.mount(document.getElementById("facets"), this.nodes,
 				() => this.paint(), document.getElementById("year-layout"), this.el.search);
 			this.state.pinned = pinnedID ? this.byID.get(pinnedID) || null : null;
@@ -537,11 +619,13 @@
 			this.renderLegend();
 			this.measure();
 			await this.rebuild();
-			if (!this.nodes.length) this.showNotice("当前分类没有文献", "请在侧栏切换分类，或在 Zotero 中检查已保存搜索的条件。");
+			if (!this.nodes.length) this.showNotice("当前分类没有文献", "请在左上角切换分类，或在 Zotero 中检查已保存搜索的条件。");
 		},
 
 		renderHeader() {
 			const g = this.graph;
+			document.getElementById("author-key").hidden = !this.drawAuthors.length;
+			document.getElementById("paper-key").hidden = !this.paperLinks.length;
 			const scopes = this.el.scopes;
 			scopes.replaceChildren(...(g.choices || [{ name: g.name }]).map(option => new Option(option.name, option.key)));
 			if (g.current) scopes.value = g.current;
@@ -558,7 +642,7 @@
 				const n = this.nodes.filter(x => x.group === c.name).length;
 				if (!n) continue;
 				legend.append("button").attr("class", "chip").attr("aria-pressed", this.state.hidden.has(c.name) ? "false" : "true").style("--c", c.color).attr("title", c.name)
-					.html(`<span class="dot"></span>${esc(shortTitle(c.name, 28))} <span class="n">${n}</span>`)
+					.html(`<span class="dot"></span><span class="legend-name">${esc(c.name)}</span><span class="n">${n}</span>`)
 					.on("click", (event) => {
 						const el = event.currentTarget;
 						const on = el.getAttribute("aria-pressed") === "true";
@@ -596,7 +680,8 @@
 			if (chosen) clear.textContent = chosen.label + "\u2003×";
 			this.papers = papers;
 			this.years = [...new Set(this.papers.map(n => n.year || Infinity))].sort((a, b) => a - b);
-			this.scrub.max = this.scrub.value = this.years.length;
+			this.scrub.max = this.years.length;
+			this.scrub.value = this.years.length;
 			this.scrub.disabled = !this.years.length;
 			this.drawAuthors = enabled ? this.authors : [];
 			this.el.animate.disabled = this.years.length < 2;
@@ -688,6 +773,7 @@
 			const vn = this.drawNodes, vl = this.drawLinks;
 			if (!vn.length) {
 				this.sim.stop();
+				this.svg.call(this.zoom.transform, d3.zoomIdentity);
 				this.gLanes.selectAll("*").remove();
 				this.gAxis.selectAll("*").remove();
 				return;
@@ -835,7 +921,7 @@
 					rowEnd[row] = x1;
 					n._row = row;
 				});
-				const rh = Math.max(32, 14 * this.settings.size + 12);
+				const rh = Math.max(44, 14 * this.settings.size + 12);
 				const h = Math.max(48, rowEnd.length * rh + 18);
 				ps.forEach((n) => { n.x = x(n.year); n.y = top + 9 + rh * n._row + rh / 2; n.fx = null; n.fy = null; n.vx = 0; n.vy = 0; });
 				lanePos.push({ c, top, h });
@@ -865,7 +951,7 @@
 			this.gLanes.selectAll("g.lane").each(function (d, i) {
 				const g = d3.select(this);
 				g.select("rect").attr("x", 0).attr("y", d.top + 2).attr("width", totalW).attr("height", d.h - 4).attr("rx", 6).attr("fill-opacity", i % 2 ? 0.55 : 0.95);
-				g.select("text").attr("x", 12).attr("y", d.top + 18).attr("fill", d.c.color).attr("font-weight", 600).text(shortTitle(d.c.name, 26));
+				g.select("text").attr("x", 12).attr("y", d.top + 18).attr("fill", d.c.color).attr("font-weight", 600).text(compactText(d.c.name, 10));
 			});
 			this.gAxis.selectAll("*").remove();
 			const ax = this.gAxis.selectAll("g").data(yrs).enter().append("g").attr("transform", y => `translate(${x(y)},0)`);
@@ -876,8 +962,7 @@
 		},
 
 		fit(immediate) {
-			const vn = this.drawNodes;
-			if (!vn.length) return;
+			if (!this.drawNodes?.length) return;
 			let x0, x1, y0, y1;
 			if (this.settings.layout === "timeline" && this.timelineBox) ({ x0, x1, y0, y1 } = this.timelineBox);
 			else {
@@ -887,7 +972,9 @@
 			}
 			const k = Math.min(1.35, 0.96 * Math.min(this.W / (x1 - x0), this.H / (y1 - y0)));
 			const t = d3.zoomIdentity.translate(this.W / 2 - k * (x0 + x1) / 2, this.H / 2 - k * (y0 + y1) / 2).scale(k);
-			if (immediate) this.svg.call(this.zoom.transform, t);
+			this.zoom.scaleExtent([Math.min(0.2, k), 4]);
+			this.svg.interrupt();
+			if (immediate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) this.svg.call(this.zoom.transform, t);
 			else this.svg.transition().duration(500).call(this.zoom.transform, t);
 		},
 
@@ -908,9 +995,14 @@
 					g.select("circle.hit").attr("r", r + 8);
 					g.select("circle.halo").attr("r", r + linkGeometry.haloOffset).attr("stroke-width", linkGeometry.haloStroke);
 					// Leave room below the ring for arrows coming up from lower papers.
-					const gap = n.papers ? 4 : tl ? 11 : 24;
-					const lx = tl ? r + gap : 0, anchor = tl ? "start" : "middle";
-					g.select("text.t").attr("text-anchor", anchor).attr("x", lx).attr("y", tl ? 4 : r + gap + 10).text(withIcon(n, n.label));
+					const label = g.select("text.t").attr("text-anchor", tl ? "start" : "middle")
+						.attr("x", tl ? r + 11 : 0).attr("y", tl ? 4 : r + (n.papers ? 15 : 23));
+					const [name, meta] = n.papers ? [compactText(n.label, 22)] : mapLabel(n);
+					label.text(name);
+					if (meta) {
+						if (tl) label.attr("y", -3);
+						label.append("tspan").attr("x", tl ? r + 11 : 0).attr("dy", 15).text(meta);
+					}
 				})
 				.each(function (n) {
 					n.labelWidth = Math.max(2 * self.radius(n), Math.ceil(this.querySelector("text.t").getBBox().width));
@@ -923,9 +1015,18 @@
 			const a = this.state.active || this.state.pinned;
 			const q = this.el.search.value.trim();
 			const author = this.authors.find(n => n.id === this.state.authorID);
-			const hits = new Set(this.scope.filter(this.filters.matches));
+			const papers = this.scope.filter(this.filters.matches);
+			this.searchResults = papers;
+			const hits = new Set(papers);
+			document.getElementById("matches").hidden = !q;
+			if (q) {
+				const current = papers.indexOf(this.state.pinned);
+				document.getElementById("cursor").textContent = current < 0 ? papers.length + " 篇" : (current + 1) + " / " + papers.length;
+				document.getElementById("prev-match").disabled = document.getElementById("next-match").disabled = !papers.length;
+			}
 			document.getElementById("hits").textContent = `命中 ${hits.size} / ${this.papers.length} 篇`;
 			document.getElementById("filters").style.setProperty("--ratio", (100 * hits.size / (this.papers.length || 1)) + "%");
+			const focused = a || (q && papers.length === 1 ? papers[0] : null);
 			for (const n of this.drawAuthors) if ((!author || n === author) && n.papers.some(p => hits.has(p))) hits.add(n);
 			const match = n => hits.has(n);
 			const nb = new Map([[a, null]]);
@@ -937,6 +1038,7 @@
 			this.nodeSel.classed("active", n => n === a).classed("pinned", n => n === this.state.pinned)
 				.attr("data-relation", n => nb.get(n))
 				.classed("reveal", n => a ? nb.has(n) : !!q && match(n))
+				.classed("focus-label", n => n === focused)
 				.classed("excluded", n => !match(n))
 				.classed("dim", n => !!a && !nb.has(n));
 			const dim = l => a ? l.source !== a && l.target !== a : !match(l.source) && !match(l.target);
@@ -1024,14 +1126,14 @@
 			panel.innerHTML = `
 				<div class="paper-info">
 					<header>
-						<span class="badge" style="--c:${groupColor(graph, n.group)}"><span class="dot"></span>${esc(shortTitle(n.group, 40))}</span>
+						<span class="badge" style="--c:${groupColor(graph, n.group)}" title="${esc(n.group)}"><span class="dot"></span><span>${esc(n.group)}</span></span>
 						${paperActions}
 						<button class="btn dismiss" aria-label="关闭详情">×</button>
 					</header>
 					${readingMarks(n)}
 					<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
 					<h2 class="title">${esc(n.title)}</h2>
-					<div class="authors">${esc(n.authors.join("; "))}</div>
+					<div class="authors">${esc(authorNames(n).join(" · "))}</div>
 					<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
 					${paperTags(n)}
 				</div>
@@ -1090,7 +1192,7 @@
 			const links = viewLinks(g.edges, byID);
 			app.innerHTML = relationSections(neighbors(links, focus), rows =>
 				rows.map(({ other: node }) =>
-					`<button class="entry" data-id="${esc(node.id)}" aria-label="${esc(readingTitle(node))}"><span style="--c:${groupColor(g, node.group)}">${esc(withIcon(node, paperLabel(node)))}</span></button>`
+					`<button class="entry" data-id="${esc(node.id)}" aria-label="${esc(readingTitle(node))}"><span>${esc(withIcon(node, paperLabel(node)))}</span></button>`
 				).join(""), '<button class="btn" id="open">完整图谱</button>');
 			app.querySelector("#open").onclick = () => this.host.openFull();
 			app.querySelectorAll(".entry").forEach(button => {

@@ -110,6 +110,7 @@ globalThis.PaperFilters = (() => {
 		function refresh() {
 			for (const update of refreshers) update();
 		}
+		const heading = add(container, "strong", "发表年份");
 		const chart = add(container, "div");
 		chart.className = "distribution";
 		const scroll = input(container, "左右滚动年份图", "range", value => { chart.scrollLeft = +value; });
@@ -143,7 +144,7 @@ globalThis.PaperFilters = (() => {
 			};
 			bars.set(year, { bar, count });
 		}
-		chart.hidden = years.hidden = !bars.size;
+		heading.hidden = chart.hidden = years.hidden = !bars.size;
 		refreshers.push(() => {
 			const counts = paperCounts(scope, "year", matches);
 			const peak = Math.max(1, ...counts.values());
