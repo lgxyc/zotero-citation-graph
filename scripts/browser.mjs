@@ -12,6 +12,7 @@ try {
 		[group.querySelector("h3").textContent, ...Array.from(group.querySelectorAll(".entry"), b => b.dataset.id)]
 	)), [["参考文献", "12", "1"], ["引用本文", "4", "10"], ["其他", "3"]]);
 	assert.equal(await page.locator(".ego .entry").count(), 5);
+	const itemColors = await relationColors(".ego .entry span", "::before");
 	await page.setViewportSize({ width: 260, height: 540 });
 	const heading = await page.locator(".ego header h3").boundingBox();
 	const open = await page.locator("#open").boundingBox();
@@ -25,7 +26,7 @@ try {
 	await entry.nth(1).hover({ position: { x: 12, y: 10 } });
 	await preview.waitFor({ timeout: 1000 });
 	assert.match(await preview.locator("h2").innerText(), /Atlas/);
-	assert.equal(await preview.locator(".reading-marks").innerHTML(), "<span>✓ 已读</span>");
+	assert.deepEqual(await preview.locator(".reading-marks > *").allTextContents(), ["✓ 已读"]);
 	await preview.hover();
 	await page.waitForTimeout(300);
 	await preview.locator("summary").first().click();
@@ -72,6 +73,31 @@ try {
 		const style = group.ownerDocument.defaultView.getComputedStyle(group);
 		return style.borderTopWidth !== "0px" || style.borderBottomWidth !== "0px";
 	}).map(group => group.id || group.querySelector("summary").textContent)), []);
+	await atlas.waitFor();
+	assert.match(await page.locator("#sub").innerText(), /12 篇文献/);
+	await checkWorkspace();
+	const category = page.locator("#legend button").first();
+	await category.click();
+	assert.equal(await page.locator("#hits").innerText(), "命中 8 / 12 篇");
+	await category.click();
+	assert.equal(await page.locator("#hits").innerText(), "命中 12 / 12 篇");
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	const scale = () => page.locator("#magnification").evaluate(node => parseInt(node.value));
+	const fitted = await scale();
+	await page.locator("#zoom-in").click();
+	assert.ok(await scale() > fitted);
+	for (let i = 0; i < 4; i++) await page.locator("#zoom-out").click();
+	assert.ok(await scale() < 70);
+	const meta = atlas.locator("..").locator("tspan");
+	assert.ok(await meta.isHidden());
+	await page.locator("#search").fill("Atlas");
+	assert.ok(await meta.isVisible());
+	assert.ok((await meta.boundingBox()).height >= 10);
+	await page.locator("#search").press("Escape");
+	await page.locator("#fit").click();
+	assert.equal(await scale(), fitted);
+	assert.ok(await meta.isVisible());
+	await page.emulateMedia({ reducedMotion: "no-preference" });
 	await atlas.hover();
 	const card = page.locator("#paper-preview");
 	await card.waitFor();
@@ -117,6 +143,7 @@ try {
 	assert.match(await page.locator(".node.pinned").textContent(), /Atlas/);
 	await panel.locator(".rel button").filter({ hasText: "Nova" }).click();
 	assert.match(await page.locator(".node.pinned").textContent(), /Nova/);
+	assert.deepEqual(await relationColors("#panel .rel .dot"), itemColors);
 	await page.keyboard.press("Escape");
 	await panel.waitFor({ state: "hidden" });
 	await atlas.hover();
@@ -129,7 +156,86 @@ try {
 	await page.keyboard.press("Escape");
 	await panel.waitFor({ state: "hidden" });
 	assert.equal(await page.locator(".node.pinned").count(), 0);
+	assert.equal(await page.locator('input[type="search"]:visible').count(), 1);
+	await page.locator("#sidebar-toggle").click();
+	assert.ok(await page.locator("#sidebar").isHidden());
+	assert.equal((await page.locator(".canvas").boundingBox()).width, page.viewportSize().width);
+	await page.keyboard.press("/");
+	const query = page.locator("#search");
+	assert.ok(await query.isVisible());
+	assert.ok(await query.evaluate(input => input === input.ownerDocument.activeElement));
+	await query.fill("2022");
+	assert.equal(await page.locator("#cursor").innerText(), "3 篇");
+	await query.press("ArrowUp");
+	assert.equal(await page.locator("#cursor").innerText(), "3 / 3");
+	assert.match(await page.locator(".node.pinned").textContent(), /Wave/);
+	assert.ok(await panel.isVisible());
+	await page.locator("#next-match").click();
+	assert.equal(await page.locator("#cursor").innerText(), "1 / 3");
+	assert.match(await page.locator(".node.pinned").textContent(), /Echo/);
+	await query.press("ArrowDown");
+	assert.equal(await page.locator("#cursor").innerText(), "2 / 3");
+	assert.match(await page.locator(".node.pinned").textContent(), /Iris/);
+	await query.press("Escape");
+	assert.equal(await query.inputValue(), "");
+	assert.ok(await panel.isVisible());
+	for (let i = 0; i < 6; i++) await page.locator("#zoom-in").click();
+	const zoomed = await scale();
+	await query.fill("2022");
+	for (let i = 0; i < 3; i++) {
+		await query.press("ArrowDown");
+		const selected = await page.locator(".node.pinned").boundingBox();
+		const view = await page.locator("#svg").boundingBox();
+		assert.ok(selected.x >= view.x && selected.x + selected.width <= view.x + view.width
+			&& selected.y >= view.y && selected.y + selected.height <= view.y + view.height,
+			"Selected search result must stay inside the zoomed view");
+		assert.equal(await scale(), zoomed);
+	}
+	await query.fill("Unknown term");
+	assert.ok(await page.locator("#next-match").isDisabled());
+	assert.ok(await page.locator("#prev-match").isDisabled());
+	await query.fill("");
+	await page.setViewportSize({ width: 900, height: 780 });
+	await checkWorkspace();
+	await page.setViewportSize({ width: 420, height: 690 });
+	for (const selector of [".workspace", "#sidebar", ".tabs"]) {
+		assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth), selector);
+	}
+	await page.goto(new URL("../content/graph.html#full", import.meta.url).href);
+	await page.evaluate(() => globalThis.CitationGraphPage.start({
+		getGraph: async () => { throw Error("Unavailable"); }, log() {}
+	}));
+	await page.locator("#notice").waitFor();
+	assert.ok(await query.isDisabled());
+	await page.locator("#fit").click();
 	assert.deepEqual(errors, []);
+
+	async function relationColors(selector, pseudo) {
+		const bars = await page.locator(selector).evaluateAll((elements, pseudo) => elements.map(element => {
+			const style = globalThis.getComputedStyle(element, pseudo);
+			return { color: style.backgroundColor, width: parseFloat(style.width), height: parseFloat(style.height) };
+		}), pseudo);
+		assert.equal(bars.length, 5);
+		assert.ok(bars.every(bar => bar.width > 0 && bar.height >= 3 * bar.width));
+		const colors = bars.map(bar => bar.color);
+		assert.equal(new Set(colors).size, 3);
+		return colors;
+	}
+
+	async function checkWorkspace() {
+		const rect = selector => page.locator(selector).boundingBox();
+		const [source, sidebar, reload, layout, legend, finder, zoom] = await Promise.all([
+			".source", "#sidebar", "#reload", ".layout-switch", ".legend", ".finder", ".zoom"
+		].map(rect));
+		const right = box => box.x + box.width;
+		assert.equal(sidebar.x, 0);
+		assert.equal(right(source), right(sidebar));
+		assert.equal(right(sidebar) - right(reload), layout.x - right(sidebar));
+		assert.equal(layout.x, legend.x);
+		assert.equal(right(finder), right(zoom));
+		assert.equal(layout.y, finder.y);
+		assert.equal(layout.height, finder.height);
+	}
 
 	async function checkCardPath() {
 		const body = await atlas.locator("..").locator(".body").boundingBox();
