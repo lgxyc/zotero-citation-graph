@@ -8,6 +8,10 @@ globalThis.PaperFilters = (() => {
 		return n.reading?.matches || (n.reading ? [n.reading] : []);
 	}
 
+	function venueTerms(n) {
+		return [n.venue, n.outlet, n.conferenceName, n.journalAbbreviation, n.venueInfo?.label, n.venueInfo?.fullName];
+	}
+
 	function values(n, key) {
 		switch (key) {
 			case "year": return n.year ? [n.year] : [];
@@ -16,7 +20,7 @@ globalThis.PaperFilters = (() => {
 				if (!marks.length) return ["未标记"];
 				return marks.filter(mark => !mark.soloFilter || marks.length === 1).map(mark => mark.name);
 			}
-			case "outlet": return [n.venue || n.conferenceName || n.journalAbbreviation || "未知"];
+			case "outlet": return [n.venue || n.outlet || n.conferenceName || n.journalAbbreviation || n.venueInfo?.fullName || "未知"];
 			case "kind": return [kinds[n.itemType] || n.itemType || "未知类型"];
 			default: return n[key] || [];
 		}
@@ -33,7 +37,7 @@ globalThis.PaperFilters = (() => {
 			if (terms.length) {
 				const authors = n.authors || [];
 				const text = [n.title, n.abstract, n.noteSummary, n.pdfAbstract, n.label, n.year,
-					n.venue, n.outlet, n.conferenceName, n.journalAbbreviation, ...authors,
+					...venueTerms(n), ...authors,
 					...authors.map(name => name.split(", ").reverse().join(" "))].join(" ").toLowerCase();
 				if (!terms.every(term => text.includes(term))) return false;
 			}
@@ -54,6 +58,27 @@ globalThis.PaperFilters = (() => {
 			for (const v of new Set(values(n, key))) counts.set(v, (counts.get(v) || 0) + 1);
 		}
 		return counts;
+	}
+
+	function venueOptions(nodes) {
+		const groups = new Map();
+		for (const n of nodes) {
+			const [value] = values(n, "outlet");
+			if (!groups.has(value)) groups.set(value, []);
+			groups.get(value).push(n);
+		}
+		const options = new Map();
+		for (const [value, papers] of groups) {
+			const labels = new Set(papers.map(n => n.venueInfo?.label || value));
+			const names = new Set(papers.map(n => n.venueInfo?.fullName || value));
+			const terms = new Set([value, ...papers.flatMap(venueTerms)]);
+			options.set(value, {
+				label: [...labels].sort().join(" / "),
+				fullName: [...names].sort().join(" / "),
+				search: [...terms].join("\n").toLowerCase()
+			});
+		}
+		return options;
 	}
 
 	function add(parent, tag, text = "") {
@@ -80,10 +105,17 @@ globalThis.PaperFilters = (() => {
 		let scope = nodes, matches = compile(state);
 		const chips = add(container, "div");
 		chips.className = "facet-chips";
-		function chip(label, remove, mode = "") {
+		const venues = venueOptions(nodes);
+		function caption(key, value) {
+			return key === "outlet" ? venues.get(value).label : value;
+		}
+		function fullName(key, value) {
+			return key === "outlet" ? venues.get(value).fullName : value;
+		}
+		function chip(label, remove, mode = "", title = label) {
 			const button = add(chips, "button", label);
 			button.dataset.mode = mode;
-			button.title = "移除筛选：" + label;
+			button.title = "移除筛选：" + title;
 			button.setAttribute("aria-label", button.title);
 			button.onclick = () => {
 				const index = Array.from(chips.children).indexOf(button);
@@ -101,7 +133,8 @@ globalThis.PaperFilters = (() => {
 			}
 			for (const [key, label] of Object.entries(facets)) {
 				for (const [value, mode] of state[key]) {
-					chip((mode === "exclude" ? "− " : "") + label + " · " + value, () => state[key].delete(value), mode);
+					const prefix = (mode === "exclude" ? "− " : "") + label + " · ";
+					chip(prefix + caption(key, value), () => state[key].delete(value), mode, prefix + fullName(key, value));
 				}
 			}
 			refresh();
@@ -166,7 +199,7 @@ globalThis.PaperFilters = (() => {
 			if (key === "progress") {
 				for (const name of marks.keys()) if (!options.has(name)) options.set(name, 0);
 			}
-			const items = [...options.keys()].sort((a, b) => a.localeCompare(b, "zh"));
+			const items = [...options.keys()].sort((a, b) => caption(key, a).localeCompare(caption(key, b), "zh"));
 			if (!items.length) continue;
 			const details = add(container, "details");
 			const title = add(details, "summary", label);
@@ -187,15 +220,16 @@ globalThis.PaperFilters = (() => {
 					check.checked = mode === "include";
 					count.textContent = counts.get(value) || 0;
 					omit.setAttribute("aria-pressed", mode === "exclude");
-					omit.title = (mode === "exclude" ? "取消排除 " : "排除 ") + value;
+					omit.title = (mode === "exclude" ? "取消排除 " : "排除 ") + fullName(key, value);
 				}
 			}
 			function render() {
 				rows.clear();
 				list.replaceChildren();
-				const query = search.value.toLowerCase();
+				const query = search.value.trim().toLowerCase();
 				for (const value of items) {
-					if (!value.toLowerCase().includes(query)) continue;
+					const terms = key === "outlet" ? venues.get(value).search : value.toLowerCase();
+					if (!terms.includes(query)) continue;
 					const row = add(list, "div");
 					const name = add(row, "label");
 					const check = add(name, "input");
@@ -206,12 +240,12 @@ globalThis.PaperFilters = (() => {
 						swatch.className = "status-swatch";
 						swatch.style.backgroundColor = mark.color;
 					}
-					const caption = mark?.soloFilter ? "仅 " + value : value;
-					name.append(mark?.icon ? mark.icon + " " + caption : caption);
+					if (key === "outlet") name.title = fullName(key, value);
+					name.append((mark?.icon ? mark.icon + " " : "") + (mark?.soloFilter ? "仅 " : "") + caption(key, value));
 					const count = add(row, "span");
 					count.className = "status-count";
 					const omit = add(row, "button", "−");
-					omit.setAttribute("aria-label", "排除 " + value);
+					omit.setAttribute("aria-label", "排除 " + fullName(key, value));
 					function toggle(mode) {
 						if (selected.get(value) === mode) selected.delete(value);
 						else selected.set(value, mode);

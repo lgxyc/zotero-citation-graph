@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const script = path.resolve(__dirname, "../content/labels.js");
-const paperLabel = vm.runInNewContext(fs.readFileSync(script, "utf8") + "\npaperLabel", {}, { filename: path.resolve(__dirname, "../content/labels.js") });
+const { paperLabel, venueInfo } = vm.runInNewContext(fs.readFileSync(script, "utf8") + "\n({ paperLabel, venueInfo })", {}, { filename: script });
 
 test("only an explicit Zotero short title supplies the paper name", () => {
 	const paper = {
@@ -23,7 +23,48 @@ test("only an explicit Zotero short title supplies the paper name", () => {
 test("short titles and journal abbreviations", () => {
 	assert.equal(paperLabel({ first_author: "Li", authors: ["Li"], shortTitle: "Demo", title: "Long title",
 		venue: "IEEE Transactions on Information Forensics and Security", year: 2019 }), "Li(Demo, tifs'2019)");
+	assert.equal(paperLabel({ venue: "IEEE Transactions on Dependable and Secure Computing" }), "tdsc");
 	assert.equal(paperLabel({ title: "01-21-标题：副标题", journalAbbreviation: "ABC" }), "abc,01-21");
+});
+
+test("graph labels and previews share abbreviations while preserving the full venue", () => {
+	for (const [venue, expected] of [
+		["IEEE Transactions on Neural Networks and Learning Systems", "TNNLS"],
+		["IEEE Transactions on Dependable & Secure Computing", "TDSC"],
+		["IEEE Transactions on Knowledge and Data Engineering", "TKDE"],
+		["IEEE/ACM Transactions on Networking", "TON"],
+		["ACM Transactions on Example Systems", "TES"],
+		["Proceedings of the 19th International Conference on Example Systems", "ICES"],
+		["2025 IEEE Symposium on Example Systems (SES)", "SES"],
+		["Neural Information Processing Systems (NeurIPS)", "NeurIPS"],
+		["International Conference on Machine Learning and Applications (ICMLA)", "ICMLA"],
+		["Proceedings of Example Systems (EXS '24)", "EXS"],
+		["IACR Cryptology ePrint Archive", "EPRINT"],
+		["IEEE Symposium on Security & Privacy", "SP"]
+	]) {
+		assert.equal(venueInfo({ venue }).label, expected);
+		assert.equal(venueInfo({ venue }).fullName, venue);
+		assert.equal(paperLabel({ venue }), expected.toLowerCase());
+	}
+});
+
+test("use explicit abbreviations and ignore ordinary words and edition markers", () => {
+	const journal = "IEEE Transactions on Information Forensics & Security (TIFS)";
+	const proceedings = "Proceedings of the International Conference on Machine Learning";
+	const unknown = "Journal of Fast Measurements (Online)";
+	assert.equal(venueInfo({ venue: journal }).label, "TIFS");
+	assert.equal(venueInfo({ venue: journal }).fullName, journal);
+	assert.equal(venueInfo({ conferenceName: "ICML", venue: proceedings }).fullName, proceedings);
+	assert.equal(venueInfo({ venue: unknown }).label, "JFM");
+	assert.equal(venueInfo({ venue: unknown.toUpperCase() }).label, "JFM");
+	assert.equal(venueInfo({ venue: unknown, journalAbbreviation: unknown }).label, "JFM");
+	assert.equal(venueInfo({ venue: "IEEE Transactions on Dependable and Secure Computing", journalAbbreviation: "IEEE Trans. Dependable Secure Comput." }).label, "TDSC");
+	assert.equal(venueInfo({ venue: "ACM Transactions on Sensor Networks", journalAbbreviation: "TOSN" }).label, "TOSN");
+	assert.equal(venueInfo({ outlet: "Proceedings of Example Systems (EXS)", conferenceName: "Example Systems" }).label, "EXS");
+	assert.equal(venueInfo({ venue: "计算机学报" }).label, "计算机学报");
+	assert.equal(venueInfo({ venue: unknown, journalAbbreviation: "J. Fast Meas." }).label, "J. Fast Meas.");
+	assert.equal(venueInfo({}).label, "");
+	assert.equal(venueInfo({ url: "https://arxiv.org/abs/example" }).label, "ARXIV");
 });
 
 test("missing metadata leaves no empty parentheses or separators", () => {

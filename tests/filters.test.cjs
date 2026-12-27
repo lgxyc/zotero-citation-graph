@@ -61,6 +61,16 @@ test("date bounds reject unknown years and venue metadata falls back to the conf
 	assert.deepEqual(docs.filter(compile({ max: "2025" })), docs.slice(0, 2));
 });
 
+test("matching abbreviations are searchable without merging distinct venues", () => {
+	const papers = ["Journal of Example Systems", "Journal of Example Studies"].map(venue => ({
+		venue, venueInfo: { label: "JES", fullName: venue }
+	}));
+	const documents = [...papers, { venueInfo: { label: "ARXIV", fullName: "ARXIV" } }, {}];
+	assert.deepEqual(documents.filter(compile({ keyword: "jes" })), papers);
+	assert.deepEqual(documents.filter(compile({ outlet: new Map([[papers[0].venue, "include"]]) })), [papers[0]]);
+	assert.deepEqual([...paperCounts(documents, "outlet").keys()], [...papers.map(p => p.venue), "ARXIV", "未知"]);
+});
+
 test("keyword filters include the displayed note or PDF fallback", () => {
 	const matches = compile({ keyword: "example" });
 	assert.ok(matches({ title: "Demo", pdfAbstract: "Example" }));

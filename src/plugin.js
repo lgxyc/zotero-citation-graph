@@ -3,6 +3,11 @@
 
 "use strict";
 
+// Symbols stay on the host when a node is serialized or sent to a preview.
+const noteSource = Symbol("noteSource");
+const noteEntities = { "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+const summaryPattern = /^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im;
+
 var CitationGraph = {
 	TAB_TYPE: "citationgraph",          // no "-" allowed: Zotero splits tab types on it
 	PALETTE: ["#2563a8", "#b45309", "#0d9488", "#7c3aed", "#be185d", "#4d7c0f", "#c2410c", "#a16207", "#0e7490", "#9333ea", "#dc2626", "#6b7280"],
@@ -136,7 +141,7 @@ var CitationGraph = {
 		let m = event.data;
 		if (!m || typeof m !== "object" || (m.cg !== "call" && m.cg !== "ready")) return;
 		let iframe = this.frames().find(f => f._cgWin === event.currentTarget || f.contentWindow === event.currentTarget);
-		if (!iframe) return;
+		if (!iframe || event.source !== event.currentTarget) return;
 		if (m.cg === "ready") {
 			if (iframe._cgHost) this.post(iframe, { cg: "start" });
 			return;
@@ -144,7 +149,7 @@ var CitationGraph = {
 		let host = iframe._cgHost;
 		let reply = { cgReply: m.id, ok: false };
 		try {
-			if (!host || typeof host[m.method] !== "function") throw new Error(`unknown host method ${m.method}`);
+			if (!host || !Object.hasOwn(host, m.method) || typeof host[m.method] !== "function") throw new Error(`unknown host method ${m.method}`);
 			let result = await host[m.method](...(m.args || []));
 			reply = { cgReply: m.id, ok: true, result: result === undefined ? null : result };
 		}
@@ -379,8 +384,95 @@ var CitationGraph = {
 			.replace(/<\/(p|div|h\d|li|tr|br)>/gi, "\n")
 			.replace(/<br\s*\/?>/gi, "\n")
 			.replace(/<[^>]+>/g, "")
-			.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'")
+			.replace(/&(?:#(?:x[\da-f]+|\d+)|[a-z][a-z\d]+);/gi, entity => noteEntities[entity] ?? Zotero.Utilities.unescapeHTML(entity))
 			.replace(/\n\s*\n+/g, "\n").trim();
+	},
+
+	// Only replace a single text run. Never reserialize the rest of a rich-text note.
+	summaryRange(html, summary) {
+		let line = "";
+		for (const match of html.matchAll(/<!--[^]*?-->|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<\r\n]+|[\r\n]+/gy)) {
+			const token = match[0];
+			if (/^[\r\n]|^<\/?(?:p|div|h\d|li|tr|br)\b/i.test(token)) {
+				line = "";
+				continue;
+			}
+			if (token.startsWith("<")) {
+				if (!/^<\/?(?:strong|b|em|i|u|s|sub|sup)>$/i.test(token)) line = null;
+				continue;
+			}
+			if (line === null) continue;
+			line += token;
+			const body = line.match(/^(?:[ \t]|&nbsp;)*(?:摘要|abstract)(?:[ \t]|&nbsp;)*[:：](?:[ \t]|&nbsp;)*(.*?)(?:[ \t]|&nbsp;)*$/i)?.[1];
+			if (!body) continue;
+			if (!token.includes(body) || this.noteText(body) !== summary) return;
+			const start = match.index + token.lastIndexOf(body);
+			const end = start + body.length;
+			const marker = summary === "_" ? "+" : "_";
+			const marked = html.slice(0, start) + marker + html.slice(end);
+			if (this.noteText(marked).match(summaryPattern)?.[1].trim() === marker) return { start, end };
+			return;
+		}
+	},
+
+	noteData(item) {
+		const data = { notes: [], noteSummary: "" };
+		for (const id of item.getNotes()) {
+			const note = Zotero.Items.get(id);
+			if (!note) continue;
+			const html = note.getNote();
+			const text = this.noteText(html);
+			data.notes.push(text);
+			if (data.noteSummary) continue;
+			data.noteSummary = text.match(summaryPattern)?.[1].trim() || "";
+			if (!data.noteSummary || !note.isEditable?.() || note.deleted || note.parentID !== item.id) continue;
+			const range = this.summaryRange(html, data.noteSummary);
+			if (!range) continue;
+			data.summarySource = note.key;
+			data[noteSource] = { id, html, ...range };
+		}
+		return data;
+	},
+
+	async saveNoteSummary(node, libraryID, key, previous, value) {
+		const source = node?.[noteSource];
+		if (!source || !key || key !== node.summarySource || previous !== node.noteSummary) {
+			throw Error("笔记摘要已变化，请刷新后重试");
+		}
+		const text = typeof value === "string" ? value.trim().replace(/[\r\n\u2028\u2029]+/g, " ") : "";
+		if (!text) throw Error("笔记摘要不能为空");
+		const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+		const updated = source.html.slice(0, source.start) + escaped + source.html.slice(source.end);
+		let pending, item;
+		try {
+			await Zotero.DB.executeTransaction(async () => {
+				item = Zotero.Items.get(Number(node.id));
+				const note = Zotero.Items.get(source.id);
+				if (!item || item.deleted || !item.isRegularItem() || item.key !== node.key || item.libraryID !== libraryID
+					|| !note || !note.isNote() || note.deleted || note.key !== key || note.libraryID !== libraryID
+					|| note.parentID !== item.id || !item.getNotes().includes(source.id)) {
+					throw Error("来源笔记已不可用，请刷新后重试");
+				}
+				if (!note.isEditable()) throw Error("来源笔记为只读");
+				if (note.hasChanged() || note.getNote() !== source.html || this.noteData(item).summarySource !== key) {
+					throw Error("来源笔记已变化，请刷新后重试");
+				}
+				if (Zotero.Notes?._editorInstances?.some(editor => editor.itemID === note.id)) {
+					throw Error("请先关闭 Zotero 中打开的来源笔记，再保存摘要");
+				}
+				note.setNote(updated);
+				pending = { note, html: note.getNote() };
+				if (pending.html !== updated) throw Error("笔记摘要包含无法保存的字符");
+				await note.save({ skipSelect: true });
+			});
+		}
+		catch (error) {
+			if (pending && pending.note.getNote() === pending.html) await pending.note.reload(["note"], true);
+			throw error;
+		}
+		const data = this.noteData(item);
+		Object.assign(node, data);
+		return { notes: data.notes, noteSummary: data.noteSummary, summarySource: data.summarySource };
 	},
 
 	readingConfig() {
@@ -408,13 +500,7 @@ var CitationGraph = {
 		let authors = creators.filter(c => primary === null || c.creatorTypeID === primary);
 		if (!authors.length) authors = creators;
 		let names = authors.map(c => c.fieldMode === 1 ? c.lastName : [c.lastName, c.firstName].filter(Boolean).join(", "));
-		let notes = [];
-		for (let id of item.getNotes()) {
-			let note = Zotero.Items.get(id);
-			if (note) notes.push(this.noteText(note.getNote()));
-		}
 		const abstract = this.reflowAbstract((item.getField("abstractNote") || "").replace(/^Abstract[ \t]*\r?\n/i, ""));
-		const noteSummary = notes.join("\n").match(/^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im)?.[1].trim() || "";
 		let venue = "";
 		for (let field of ["publicationTitle", "proceedingsTitle", "conferenceName", "bookTitle", "publisher"]) {
 			try {
@@ -440,8 +526,8 @@ var CitationGraph = {
 			year: CitationGraphResolver.yearOf(item),
 			venue,
 			url: item.getField("url") || "",
-			abstract, noteSummary,
-			notes,
+			abstract,
+			...this.noteData(item),
 			reading: CGReading.resolve(config, item, Zotero),
 			group
 		};
@@ -728,7 +814,7 @@ var CitationGraph = {
 	makeHost({ scope, libraryID, rename }) {
 		let self = this;
 		const original = scope;
-		let paperIDs = new Set();
+		let papers = new Map();
 		async function graph(key) {
 			let choices = await self.scopeOptions(libraryID, original);
 			let next = scope;
@@ -742,7 +828,7 @@ var CitationGraph = {
 				scope = next;
 				await rename(data.name);
 			}
-			paperIDs = new Set(data.nodes.map(node => node.id));
+			papers = new Map(data.nodes.map(node => [node.id, node]));
 			data.display = self.pref("display", "{}");
 			data.choices = choices.map(({ key, name }) => ({ key, name }));
 			data.current = next.id ? next.type + ":" + next.id : next.type;
@@ -753,7 +839,8 @@ var CitationGraph = {
 			version: this.version,
 			get scope() { return scope; },
 			getGraph: graph,
-			openPDF: id => self.openPDF(id, paperIDs, libraryID),
+			openPDF: id => self.openPDF(id, papers, libraryID),
+			saveNoteSummary: (id, ...args) => self.saveNoteSummary(papers.get(id), libraryID, ...args),
 			saveDisplay(changes) {
 				let saved;
 				try {
@@ -801,14 +888,16 @@ var CitationGraph = {
 
 	// A separate content browser lets the card extend beyond even a one-row section.
 	createPreview(owner, actions) {
+		const origin = owner._cgHost;
 		const doc = owner.ownerDocument, win = doc.defaultView;
 		const frame = this.createFrame(doc, "preview");
 		frame.className = "citation-graph-preview";
 		frame.style.cssText = "position:fixed;z-index:2147483647;border:0;visibility:hidden;width:min(398px, 95vw);height:1px";
 		doc.documentElement.appendChild(frame);
-		let serial = 0, timer, top, inside = false;
+		let serial = 0, timer, top, inside = false, editing = false;
 		const keep = () => win.clearTimeout(timer);
 		const close = () => {
+			if (editing) return;
 			keep();
 			serial++;
 			inside = false;
@@ -816,7 +905,7 @@ var CitationGraph = {
 		};
 		const leave = () => {
 			keep();
-			if (inside) return;
+			if (inside || editing) return;
 			timer = win.setTimeout(close, 240);
 		};
 		const enter = () => {
@@ -851,6 +940,15 @@ var CitationGraph = {
 			this.attachHost(frame, {
 				...actions,
 				closePreview: close,
+				setPreviewEditing(value) {
+					editing = value === true;
+					keep();
+					if (!editing && owner._cgHost !== origin && owner._preview?.frame === frame) {
+						const retired = owner._preview;
+						owner._preview = null;
+						win.setTimeout(() => retired.destroy(), 0);
+					}
+				},
 				resizePreview(height, revision) {
 					if (revision != null && revision !== serial) return;
 					if (!Number.isFinite(height) || !height) return;
@@ -862,11 +960,13 @@ var CitationGraph = {
 		});
 		return {
 			frame, leave, close,
+			get editing() { return editing; },
 			show: async (node, offset) => {
+				if (editing) return;
 				keep();
 				const revision = ++serial;
 				await ready;
-				if (serial !== revision || !owner.isConnected) return;
+				if (editing || serial !== revision || !owner.isConnected) return;
 				const rect = owner.getBoundingClientRect();
 				top = rect.top + offset - 24;
 				const width = frame.getBoundingClientRect().width;
@@ -888,11 +988,15 @@ var CitationGraph = {
 		let iframe = this.ensureEgoFrame(body, body.ownerDocument);
 		await iframe._cgReady;
 		let self = this;
-		iframe._preview?.destroy();
-		iframe._preview = null;
+		// Keep an active editor bound to its original paper until save or cancellation.
+		if (!iframe._preview?.editing) {
+			iframe._preview?.destroy();
+			iframe._preview = null;
+		}
 		let papers = new Map();
 		const actions = {
 			openPDF: id => self.openPDF(id, papers, item.libraryID),
+			saveNoteSummary: (id, ...args) => self.saveNoteSummary(papers.get(id), item.libraryID, ...args),
 			selectItem(id) {
 				if (!papers.has(id)) return;
 				iframe._preview?.close();
