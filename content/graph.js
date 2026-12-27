@@ -9,7 +9,7 @@
  * development harness injects a `host` object directly. Graph data is JSON.
  */
 
-/* global d3, PaperFilters, compactText, compactVenue, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+/* global d3, PaperFilters, compactText, venueInfo, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
 
 (function () {
 	"use strict";
@@ -24,9 +24,11 @@
 	const groupColor = (graph, name) => (graph.groups.find(g => g.name === name) || { color: "#888" }).color;
 	const visibleReadings = n => (n.reading?.matches || (n.reading ? [n.reading] : [])).filter(r => r.display !== "none");
 	const paperAbstracts = n => {
-		const section = (title, text) => text ? `<details open><summary>${title}</summary>${esc(text)}</details>` : "";
+		const section = (title, body) => body ? `<details open><summary>${title}</summary>${body}</details>` : "";
 		const original = n.abstract?.trim();
-		return section("原文摘要", original || n.pdfAbstract) + section("笔记摘要", n.noteSummary);
+		const note = esc(n.noteSummary);
+		return section("原文摘要", esc(original || n.pdfAbstract)) + section("笔记摘要", note && n.summarySource
+			? `<div data-note-summary tabindex="0" aria-keyshortcuts="Enter" title="双击或按 Enter 编辑笔记摘要">${note}</div>` : note);
 	};
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	function relationSections(related, renderList, action = "") {
@@ -48,7 +50,7 @@
 		const first = compactText(n.first_author || "", 14);
 		const author = first && n.authors.length > 1 ? first + "等" : first;
 		const name = [title, author, !title && number].filter(Boolean).join(" · ");
-		const meta = [compactVenue(n).toUpperCase(), n.year, title && number].filter(Boolean).join(" · ");
+		const meta = [compactText(n.venueInfo.label, 16), n.year, title && number].filter(Boolean).join(" · ");
 		return [withIcon(n, name || meta || "未命名"), name && meta];
 	}
 	const actionIcon = path => `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
@@ -80,19 +82,109 @@
 			}
 		};
 		container.querySelector("[data-select]").onclick = () => host.selectItem(n.id);
+		const summary = container.querySelector("[data-note-summary]");
+		if (!summary) return;
+		summary.ondblclick = () => editSummary(container, summary, n, host);
+		summary.onkeydown = event => {
+			if (event.key === "Enter" && !event.isComposing) {
+				event.preventDefault();
+				summary.ondblclick();
+			}
+		};
+	}
+
+	let editing = null;
+	async function editSummary(container, summary, n, host) {
+		if (editing || Full.loading) return;
+		editing = container;
+		const form = document.createElement("form");
+		form.className = "summary-editor";
+		form.innerHTML = `
+			<textarea aria-label="笔记摘要" rows="4"></textarea>
+			<div role="alert"></div>
+			<div class="summary-actions">
+				<button class="btn" type="button" data-cancel-summary>取消</button>
+				<button class="btn" type="submit" data-save-summary title="Ctrl / ⌘ + Enter 保存">保存</button>
+			</div>`;
+		const input = form.querySelector("textarea");
+		const error = form.querySelector("[role=alert]");
+		const save = form.querySelector("[data-save-summary]");
+		const cancel = form.querySelector("[data-cancel-summary]");
+		const actions = container.querySelectorAll(".dismiss, [data-select], [data-open-pdf]");
+		const adjustCard = () => {
+			if (container.id !== "paper-preview" || mode === "preview") return;
+			const bottom = container.parentElement.clientHeight - container.offsetHeight - 8;
+			container.style.top = Math.max(8, Math.min(container.offsetTop, bottom)) + "px";
+		};
+		const focusEditor = () => {
+			adjustCard();
+			input.focus();
+			save.scrollIntoView({ block: "nearest" });
+		};
+		const finish = async () => {
+			form.remove();
+			summary.hidden = false;
+			actions.forEach(button => { button.inert = false; });
+			editing = null;
+			adjustCard();
+			summary.focus();
+			if (mode !== "full") await host.setPreviewEditing(false);
+		};
+		cancel.onclick = finish;
+		form.onkeydown = event => {
+			if (event.isComposing) return;
+			if (event.key === "Escape") cancel.click();
+			else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save.click();
+			else return;
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		form.onsubmit = async event => {
+			event.preventDefault();
+			if (save.disabled) return;
+			const text = input.value.trim();
+			if (text === n.noteSummary) return finish();
+			if (!text) {
+				error.textContent = "笔记摘要不能为空。";
+				focusEditor();
+				return;
+			}
+			input.readOnly = save.disabled = cancel.disabled = true;
+			save.textContent = "保存中…";
+			try {
+				Object.assign(n, await host.saveNoteSummary(n.id, n.summarySource, n.noteSummary, text));
+			}
+			catch (e) {
+				error.textContent = e.message || "未能保存笔记摘要。";
+				input.readOnly = save.disabled = cancel.disabled = false;
+				save.textContent = "重试";
+				focusEditor();
+				return;
+			}
+			summary.textContent = n.noteSummary;
+			container.querySelectorAll(".note").forEach((node, i) => { node.textContent = n.notes[i]; });
+			await finish();
+		};
+		actions.forEach(button => { button.inert = true; });
+		input.value = n.noteSummary;
+		summary.hidden = true;
+		summary.after(form);
+		input.style.height = input.scrollHeight + 2 + "px";
+		focusEditor();
+		if (mode !== "full") await host.setPreviewEditing(true);
 	}
 
 	const authorNames = n => n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
 
 	function renderPreview(card, n, host, close) {
 		const prefix = paperPrefix(n.title);
-		const venue = n.conferenceName || n.venue || n.outlet || compactVenue(n).toUpperCase();
+		const { label, fullName } = n.venueInfo || venueInfo(n);
 		const year = n.year ? `<time>${esc(n.year)}</time>` : "";
 		const authors = authorNames(n);
 		const abstract = paperAbstracts(n);
 		card.innerHTML = `
-			<header><strong>${esc(venue || "未知刊会")}</strong>${year}
-				<span>${esc(prefix?.[1] || n.group)}</span>
+			<header><strong title="${esc(fullName)}">${esc(label || "未知刊会")}</strong>${year}
+				${prefix ? `<span>${esc(prefix[1])}</span>` : `<span class="preview-group" title="${esc(n.group)}">${esc(n.group)}</span>`}
 				${paperActions}
 				<button class="btn dismiss" aria-label="关闭预览">×</button></header>
 			<div class="preview-body">
@@ -131,6 +223,10 @@
 
 		async load(key) {
 			if (this.loading) return;
+			if (this.keepDraft()) {
+				this.el.scopes.value = this.graph.current;
+				return;
+			}
 			this.loading = true;
 			this.el.scopes.inert = true;
 			this.el.panel.inert = true;
@@ -365,6 +461,7 @@
 					this.el.search.select();
 				}
 				if (e.key !== "Escape" || e.isComposing) return;
+				if (editing) return editing.querySelector("[data-cancel-summary]").click();
 				if (!this.el.card.hidden) return this.hideCard();
 				clearTimeout(this.cardTimer);
 				if (this.playback) this.stopPlayback();
@@ -583,6 +680,7 @@
 		},
 
 		showMatch(node) {
+			if (this.keepDraft()) return;
 			this.pin(node);
 			const view = this.svg.node().getBoundingClientRect();
 			const result = this.gNodes.node().querySelector(".pinned").getBoundingClientRect();
@@ -605,7 +703,10 @@
 				document.getElementById("shared").checked = saved?.shared !== false;
 			}
 			this.graph = graph;
-			this.nodes = graph.nodes.map(n => ({ ...n, label: paperLabel(n), ...oldPos.get(n.id) }));
+			this.nodes = graph.nodes.map(n => {
+				const venue = venueInfo(n);
+				return { ...n, venueInfo: venue, label: paperLabel(n, venue.label), ...oldPos.get(n.id) };
+			});
 			this.byID = new Map(this.nodes.map(n => [n.id, n]));
 			this.links = viewLinks(graph.edges, this.byID);
 			this.filters?.disconnect();
@@ -694,7 +795,7 @@
 			if (!visible.has(this.state.pinned)) this.state.pinned = null;
 			this.state.active = this.state.pinned;
 			this.renderHeader();
-			this.renderPanel(this.state.pinned);
+			if (editing !== this.el.panel) this.renderPanel(this.state.pinned);
 			this.measure();
 			this.linkSel = this.gLinks.selectAll("path.link").data(vl, l => l.source.id + "|" + l.target.id);
 			this.linkSel.exit().remove();
@@ -715,7 +816,7 @@
 				.on("drag", (e, d) => { if (this.settings.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
 				.on("end", e => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
 			ne.on("mouseenter", (e, d) => {
-				if (this.inCardPath(e)) return;
+				if (editing || this.inCardPath(e)) return;
 				this.hideCard();
 				if (e.buttons) return;
 				if (!this.state.pinned) { this.state.active = d; this.paint(); }
@@ -751,7 +852,21 @@
 			else if (this.byID.has(focusID)) this.pin(this.byID.get(focusID));
 		},
 
+		keepDraft() {
+			if (!editing) return false;
+			if (editing === this.el.panel) {
+				if (this.el.sidebar.hidden) this.setSidebar(true);
+				this.showPage("panel");
+			}
+			const input = editing.querySelector("textarea");
+			input.closest("details").open = true;
+			input.focus();
+			editing.querySelector("[role=alert]").textContent = "请先保存或取消编辑。";
+			return true;
+		},
+
 		pin(node) {
+			if (this.keepDraft()) return;
 			this.hideCard();
 			if (this.playback) this.stopPlayback();
 			this.state.pinned = node;
@@ -1091,11 +1206,13 @@
 
 		hideCard() {
 			this.keepCard();
+			if (editing === this.el.card) return;
 			this.cardAnchor = null;
 			this.el.card.hidden = true;
 		},
 
 		showCard(node, n) {
+			if (editing) return;
 			const card = this.el.card;
 			const canvas = card.parentElement.getBoundingClientRect();
 			this.cardAnchor = node;
@@ -1123,6 +1240,7 @@
 				return;
 			}
 			const authors = this.authors.filter(author => author.papers.includes(n));
+			const venue = n.venueInfo || venueInfo(n);
 			panel.innerHTML = `
 				<div class="paper-info">
 					<header>
@@ -1134,7 +1252,7 @@
 					<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
 					<h2 class="title">${esc(n.title)}</h2>
 					<div class="authors">${esc(authorNames(n).join(" · "))}</div>
-					<div class="venue">${esc([n.venue || n.outlet, n.year].filter(Boolean).join(" · "))}</div>
+					<div class="venue" title="${esc(venue.fullName)}">${esc([venue.label, n.year].filter(Boolean).join(" · "))}</div>
 					${paperTags(n)}
 				</div>
 				<div class="paper-body">
@@ -1233,7 +1351,9 @@
 			card.className = "";
 			card.setAttribute("aria-label", "文献预览");
 			document.onkeydown = e => {
-				if (e.key === "Escape") host.closePreview();
+				if (e.key !== "Escape" || e.isComposing) return;
+				if (editing) editing.querySelector("[data-cancel-summary]").click();
+				else host.closePreview();
 			};
 			new ResizeObserver(() => host.resizePreview(card.offsetHeight)).observe(card);
 			this.show = (node, serial, maxHeight) => {
@@ -1269,6 +1389,8 @@
 		saveLayout: (key, positions) => call("saveLayout", key, JSON.stringify(positions)),
 		getGraph: key => call("getGraph", key),
 		saveDisplay: settings => call("saveDisplay", settings),
+		saveNoteSummary: (...args) => call("saveNoteSummary", ...args),
+		setPreviewEditing: value => call("setPreviewEditing", value),
 		selectItem: id => call("selectItem", id),
 		openPDF: id => call("openPDF", id),
 		openFull: () => call("openFull"),

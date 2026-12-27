@@ -14,9 +14,17 @@ Select a library or collection and click **文献图谱** beside the search box.
 
 When opening a network or switching collections, Zotero reads the current records. The plugin keeps the last force simulation in memory for reuse when the starting positions, node types, links, canvas size and force settings match. It measures labels again before displaying the graph.
 
-Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons. The PDF and Locate buttons sit beside the close button at the top. Scroll through long previews with a mouse wheel or trackpad. The scrollbar stays hidden.
+Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons. The top row shows the abbreviated venue, year and paper number on the left, with PDF, Locate and Close on the right. If the title has no number, the card shows the collection name in its place. As space runs out, the card shortens the collection name first. Hover over it to see the full name. Scroll through long previews with a mouse wheel or trackpad. The scrollbar stays hidden.
+
+The network, timeline, previews, paper details and filters use the same venue abbreviations. Narrow cards shorten long venue names with an ellipsis. Hover over an abbreviation in the preview or sidebar to see the full name. Search accepts either form. The plugin uses the venue name and Zotero’s Journal Abbr field. For unrecognized multiword English names, it uses the initials of the main words, which may differ from the official abbreviation. The original Zotero fields stay unchanged.
+
+The **期刊与会议** filter lists abbreviations for the same publication together. Search the list by any of its abbreviations, the full journal or conference name, or the proceedings title. Publications that share an abbreviation remain separate options.
 
 Hover previews and the paper panel show all item tags. **原文摘要** (Original abstract) uses the Zotero abstract when available. Otherwise, the plugin extracts the abstract from the local PDF text index or reads the first page of an unindexed PDF. It omits this section if it cannot identify the abstract boundaries. Note paragraphs starting with “摘要:” or “Abstract:” appear separately under **笔记摘要** (Note summary). You can collapse each section independently. The plugin uses nearby text in the PDF to identify words split across lines. Ambiguous breaks may remain. Extraction leaves library records unchanged.
+
+**Edit a note summary.** In a hover preview or the paper panel, double-click the text under **笔记摘要**, or focus it with Tab and press Enter. Click **保存** or press ⌘+Enter on macOS or Ctrl+Enter on Windows and Linux. Only the summary text in the original child note changes. Pasted lines become a single paragraph. Press Esc to cancel.
+
+Read-only notes and summaries with mixed formatting that cannot be safely replaced remain view-only. If the source changes during editing, the editor keeps the draft and stops the save. Copy the draft before cancelling, then refresh the graph to review the latest text.
 
 Use the top toolbar to choose a collection or click **刷新** (Refresh) beside its name to reload links from Zotero. The far-left button toggles the left sidebar. Switching between **关系图** (network) and **时间线** (timeline) keeps the selected paper. The graph remembers your last layout.
 

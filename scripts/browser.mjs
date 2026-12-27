@@ -31,6 +31,19 @@ try {
 	await page.waitForTimeout(300);
 	await preview.locator("summary").first().click();
 	assert.equal(await preview.locator("details").first().evaluate(el => el.open), false);
+	const previewSummary = preview.locator("[data-note-summary]");
+	await previewSummary.dblclick();
+	const draft = preview.getByRole("textbox", { name: "笔记摘要" });
+	const previous = await draft.inputValue();
+	assert.ok(await preview.locator("[data-select]").evaluate(button => button.inert));
+	await draft.fill("未保存");
+	await entry.last().hover({ position: { x: 12, y: 10 } });
+	await page.waitForTimeout(400);
+	assert.equal(await draft.inputValue(), "未保存");
+	assert.ok(await draft.isVisible());
+	await draft.press("Escape");
+	assert.equal(await previewSummary.innerText(), previous);
+	assert.equal(await preview.locator("[data-select]").evaluate(button => button.inert), false);
 	await preview.locator("[data-open-pdf]").click();
 	await preview.getByText("暂无 PDF").waitFor();
 	await entry.nth(2).hover({ position: { x: 12, y: 10 } });
@@ -38,33 +51,71 @@ try {
 	await preview.locator("h2").filter({ hasText: "Orbit" }).waitFor();
 	await preview.locator(".dismiss").click();
 	await preview.waitFor({ state: "hidden" });
-	const venue = "International Symposium on Fictional Distributed Data Systems";
-	await preview.evaluate((card, venue) => {
-		globalThis.CitationGraphPage.renderPreview(card, {
-			title: "01-003-Example", venue, year: 2022, group: "01-003", authors: [], abstract: "Example"
-		}, { openPDF: async () => false }, () => { card.hidden = true; });
-	}, venue);
-	assert.equal(await preview.locator("strong").textContent(), venue);
-	for (const width of [398, 340, 280, 260]) {
-		if (width === 280) {
-			await preview.locator("[data-open-pdf]").click();
-			await preview.getByText("暂无 PDF").waitFor();
+	for (const [venue, abbreviation, group] of [
+		["IEEE Transactions on Information Forensics and Security", "TIFS"],
+		["IEEE Transactions on Neural Networks and Learning Systems", "TNNLS"],
+		["IEEE Transactions on Dependable and Secure Computing", "TDSC"],
+		["Neural Information Processing Systems (NeurIPS)", "NeurIPS"],
+		["IEEE INFOCOM", "INFOCOM"],
+		["ASIACRYPT", "ASIACRYPT"],
+		["ASIACRYPT", "ASIACRYPT", "未归入文件夹"],
+		["International Symposium on Fictional Distributed Data Systems", "ISFDDS"],
+		["示例文献管理与知识组织研究学报", null]
+	]) {
+		await preview.evaluate((card, { venue, group }) => {
+			globalThis.CitationGraphPage.renderPreview(card, {
+				title: group ? "Example" : "01-003-Example", venue, group, year: 2022, authors: [], abstract: "Example"
+			}, { openPDF: async () => false }, () => { card.hidden = true; });
+		}, { venue, group });
+		const name = preview.locator("header strong");
+		if (abbreviation) assert.equal(await name.textContent(), abbreviation);
+		assert.deepEqual(await preview.locator("header button").allInnerTexts(), ["PDF", "定位", "×"]);
+		for (const missing of [false, true]) {
+			if (missing) {
+				await preview.locator("[data-open-pdf]").click();
+				await preview.getByText("暂无 PDF").waitFor();
+			}
+			const clippedAt = await preview.evaluate((card, { abbreviation, group }) => {
+				const header = card.querySelector("header");
+				const [name, year, id, ...buttons] = header.children;
+				if (year.textContent !== "2022" || id.textContent !== (group || "01-003")) throw Error("Missing preview metadata");
+				if (group && id.title !== group) throw Error("Missing full collection name");
+				for (let width = 398; width >= 244; width--) {
+					card.style.width = width + "px";
+					const row = id.getBoundingClientRect();
+					const center = row.top + row.height / 2;
+					if (header.scrollWidth > header.clientWidth || name.clientHeight > id.clientHeight + 1
+						|| (abbreviation && name.scrollWidth > name.clientWidth)
+						|| (!group && id.scrollWidth > id.clientWidth)
+						|| [year, ...buttons].some(el => el.scrollWidth > el.clientWidth)) return width;
+					for (const el of header.children) {
+						const rect = el.getBoundingClientRect();
+						if (!rect.width || !el.contains(header.ownerDocument.elementFromPoint(rect.left + rect.width / 2, center))) return width;
+					}
+				}
+				return null;
+			}, { abbreviation, group });
+			assert.equal(clippedAt, null, `Preview header at ${clippedAt}px for ${venue} (${missing ? "暂无 PDF" : "PDF"})`);
 		}
-		await preview.evaluate((card, width) => { card.style.width = width + "px"; }, width);
-		assert.ok(await preview.locator("header").evaluate(header => {
-			const name = header.querySelector("strong");
-			const id = header.querySelector("span");
-			return name.scrollWidth <= name.clientWidth && header.scrollWidth <= header.clientWidth
-				&& id.textContent === "01-003" && id.scrollWidth <= id.clientWidth
-				&& name.getBoundingClientRect().bottom <= id.getBoundingClientRect().top
-				&& header.querySelector("time").textContent.includes("2022")
-				&& [...header.querySelectorAll("button")].every(button => {
-					const rect = button.getBoundingClientRect();
-					return button.contains(header.ownerDocument.elementFromPoint(rect.left + rect.width / 2,
-						id.getBoundingClientRect().top + id.clientHeight / 2));
-				});
-		}), "Preview header at " + width);
+		await name.hover();
+		assert.equal(await name.getAttribute("title"), venue);
+		await preview.locator(".dismiss").click();
 	}
+	await preview.evaluate(card => {
+		globalThis.CitationGraphPage.renderPreview(card, {
+			title: "Example", authors: [], noteSummary: "此前的内容", summarySource: "source"
+		}, {
+			setPreviewEditing() {},
+			async saveNoteSummary() { throw Error("来源笔记已更改"); }
+		}, () => { card.hidden = true; });
+	});
+	await previewSummary.dblclick();
+	await draft.fill("保留我的输入");
+	await preview.locator("[data-save-summary]").click();
+	assert.equal(await preview.getByRole("alert").innerText(), "来源笔记已更改");
+	assert.equal(await draft.inputValue(), "保留我的输入");
+	await preview.locator("[data-cancel-summary]").click();
+	assert.equal(await previewSummary.innerText(), "此前的内容");
 	await preview.locator(".dismiss").click();
 	await page.getByRole("button", { name: "完整图谱" }).click();
 
@@ -102,13 +153,23 @@ try {
 	const card = page.locator("#paper-preview");
 	await card.waitFor();
 	assert.equal(await card.locator(".paper-tags li").innerText(), "图表示学习");
-	const abstract = await card.locator("#preview-abstract").innerText();
+	let abstract = await card.locator("#preview-abstract").innerText();
 	assert.ok(abstract.includes("需要人工核对的案例。"));
 	await checkCardPath();
+	await atlas.hover();
+	await card.locator("[data-note-summary]").dblclick();
+	const cardDraft = card.getByRole("textbox", { name: "笔记摘要" });
+	await cardDraft.fill("保留 <标签> & 引号");
+	await page.mouse.move(2, 2);
+	await page.waitForTimeout(350);
+	await card.locator("[data-save-summary]").click();
+	await cardDraft.waitFor({ state: "hidden" });
+	assert.equal(await card.locator("[data-note-summary]").textContent(), "保留 <标签> & 引号");
+	await card.locator(".dismiss").click();
 	await atlas.click();
 	const panel = page.locator("#panel");
 	await panel.waitFor();
-	assert.equal(await panel.locator(".abstract").innerText(), abstract);
+	assert.equal(await panel.locator(".abstract").innerText(), abstract.replace(previous, "保留 <标签> & 引号"));
 	const sections = panel.locator(".abstract details");
 	assert.equal(await sections.count(), 2);
 	assert.equal(await sections.first().locator("summary").innerText(), "原文摘要");
@@ -122,6 +183,20 @@ try {
 	await scroll.evaluate(el => { el.style.maxHeight = ""; el.scrollTop = 0; });
 	await sections.first().locator("summary").click();
 	assert.equal(await panel.locator("details[open] summary").innerText(), "笔记摘要");
+	const summary = panel.locator("[data-note-summary]");
+	await summary.press("Enter");
+	const editor = panel.getByRole("textbox", { name: "笔记摘要" });
+	assert.equal(await editor.inputValue(), "保留 <标签> & 引号");
+	await editor.fill("  ");
+	await editor.press("Control+Enter");
+	await panel.getByRole("alert").waitFor();
+	await editor.fill("比较时间窗口 / 地区");
+	await editor.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true, bubbles: true });
+	assert.ok(await editor.isVisible());
+	await editor.press("Meta+Enter");
+	await editor.waitFor({ state: "hidden" });
+	assert.equal(await summary.textContent(), "比较时间窗口 / 地区");
+	assert.equal(await panel.locator(".note").textContent(), "摘要：比较时间窗口 / 地区");
 	await sections.first().locator("summary").click();
 	const actions = panel.locator(".paper-action");
 	assert.deepEqual(await actions.allInnerTexts(), ["PDF", "定位"]);
@@ -146,6 +221,7 @@ try {
 	assert.deepEqual(await relationColors("#panel .rel .dot"), itemColors);
 	await page.keyboard.press("Escape");
 	await panel.waitFor({ state: "hidden" });
+	abstract = abstract.replace(previous, "比较时间窗口 / 地区");
 	await atlas.hover();
 	await card.waitFor();
 	await checkCardPath();
@@ -208,7 +284,44 @@ try {
 	await page.locator("#notice").waitFor();
 	assert.ok(await query.isDisabled());
 	await page.locator("#fit").click();
+	await checkVenueFilters();
 	assert.deepEqual(errors, []);
+
+	async function checkVenueFilters() {
+		const journal = "Journal of Example Systems";
+		const conference = "Conference on Sample Design (CSD)";
+		const records = [
+			{ venue: journal, journalAbbreviation: "JEX" }, { venue: journal },
+			{ venue: "Journal of Example Studies" },
+			{ venue: "Example Proceedings", conferenceName: conference },
+			...Array.from({ length: 6 }, (_, i) => ({ venue: "Sample " + i }))
+		];
+		await page.evaluate(records => globalThis.CitationGraphPage.start({
+			getGraph: async () => JSON.stringify({
+				name: "Demo", groups: [], edges: [],
+				nodes: records.map((record, i) => ({ ...record, id: String(i), title: "Demo " + i, authors: [], notes: [] }))
+			}), log() {}
+		}), records);
+		assert.ok(await query.isEnabled());
+		await page.getByText("期刊与会议", { exact: true }).click();
+		const search = page.getByPlaceholder("搜索期刊与会议");
+		const labels = page.locator(".facet-options label[title]");
+		await search.fill("JEX");
+		assert.deepEqual(await labels.allTextContents(), ["JES / JEX"]);
+		assert.equal(await labels.getAttribute("title"), journal);
+		await labels.click();
+		assert.equal(await page.locator("#hits").innerText(), "命中 2 / 10 篇");
+		await page.locator(".facet-chips button").click();
+		await search.fill("JES");
+		assert.deepEqual(await labels.evaluateAll(items => items.map(item => item.title).sort()), ["Journal of Example Studies", journal]);
+		for (const term of [conference, "Example Proceedings", "csd"]) {
+			await search.fill(term);
+			assert.deepEqual(await labels.allTextContents(), ["CSD"]);
+			assert.equal(await labels.getAttribute("title"), conference);
+		}
+		await labels.click();
+		assert.ok((await page.locator(".facet-chips button").getAttribute("title")).endsWith(conference));
+	}
 
 	async function relationColors(selector, pseudo) {
 		const bars = await page.locator(selector).evaluateAll((elements, pseudo) => elements.map(element => {

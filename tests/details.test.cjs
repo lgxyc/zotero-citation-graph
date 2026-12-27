@@ -5,14 +5,15 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 function details(fields = {}) {
+	const labels = fs.readFileSync(path.join(__dirname, "../content/labels.js"), "utf8");
 	const source = fs.readFileSync(path.join(__dirname, "../content/graph.js"), "utf8");
 	const box = { getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, right: 20 }) };
 	const view = {
 		...box, parentElement: box, style: {}, querySelector: () => ({ nextElementSibling: {} }),
 		querySelectorAll: () => []
 	};
-	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
-		location: { hash: "" }, neighbors: () => [{ relation: "unknown", other: { id: "2", title: "Other", label: "Lee" } }], compactVenue: () => "Demo", paperPrefix: () => null
+	const graph = vm.runInNewContext(labels + source.replace("const page = mode", "return Full; const page = mode"), {
+		location: { hash: "" }, neighbors: () => [{ relation: "unknown", other: { id: "2", title: "Other", label: "Lee" } }]
 	});
 	const paper = { title: "Example", authors: [], notes: [], group: "Demo", label: "Lee", ...fields };
 	graph.el = { panel: { ...view }, card: { ...view }, paperTab: {} };
@@ -55,6 +56,15 @@ test("preview actions precede the close button in the header", () => {
 	const [card] = details();
 	assert.match(card.split("</header>")[0], /data-open-pdf.*data-select.*关闭预览/s);
 	assert.doesNotMatch(card, /<footer>/);
+});
+
+test("preview displays the short venue and escapes the full name in its tooltip", () => {
+	const venue = "IEEE Transactions on Information Forensics and Security";
+	assert.ok(details()[0].includes("未知刊会"));
+	assert.ok(details({ venue })[0].includes(`<strong title="${venue}">TIFS</strong>`));
+	assert.ok(details({ venue, year: 2024 })[1].includes(`title="${venue}">TIFS · 2024</div>`));
+	const journal = { venue: 'Journal of "Examples" & Tests', journalAbbreviation: "J. Examples" };
+	assert.ok(details(journal)[0].includes('<strong title="Journal of &quot;Examples&quot; &amp; Tests">J. Examples</strong>'));
 });
 
 test("long abstracts are fully expanded in both views", () => {

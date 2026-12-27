@@ -8,7 +8,7 @@ function startup() {
 		try {
 			await checkGraph();
 			await checkPreferences();
-			await report("PASS Zotero " + Zotero.version + ": item pane, hover preview, network, timeline, preferences");
+			await report("PASS Zotero " + Zotero.version + ": item pane, hover preview, note summary writeback, network, timeline, preferences");
 		}
 		catch (error) {
 			await report("FAIL " + error + "\n" + error.stack);
@@ -34,13 +34,17 @@ async function checkGraph() {
 		const item = new Zotero.Item("journalArticle");
 		item.libraryID = Zotero.Libraries.userLibraryID;
 		item.setField("title", "Sample " + year);
-		if (year === 2025) item.setField("publicationTitle", "International Symposium on Fictional Distributed Data Systems");
+		if (year === 2024) {
+			item.setField("publicationTitle", "Journal of Example Systems");
+			if (items.length === 1) item.setField("journalAbbreviation", "JEX");
+		}
+		if (year === 2025) item.setField("publicationTitle", "IEEE Transactions on Dependable and Secure Computing");
 		if (year) item.setField("date", String(year));
 		item.setField("abstractNote", "Sample abstract. ".repeat(400));
 		if (!items.length) {
 			item.setField("title", "Atlas 2022");
 			item.setField("abstractNote", "Glacier");
-			item.setField("publicationTitle", "Fictional Quarterly");
+			item.setField("publicationTitle", "IEEE Transactions on Neural Networks and Learning Systems");
 			item.setCreators([{ creatorType: "author", firstName: "Robin", lastName: "Vale" }]);
 		}
 		item.addTag("Demo");
@@ -48,6 +52,11 @@ async function checkGraph() {
 		await item.saveTx();
 		items.push(item);
 	}
+	const source = new Zotero.Item("note");
+	source.libraryID = items[0].libraryID;
+	source.parentID = items[0].id;
+	source.setNote('<div data-schema-version="9"><p><strong>摘要：</strong>初稿 &#x26; &alpha;</p><p>核对 <a href="https://example.org/data">数据</a></p></div>');
+	await source.saveTx();
 	const body = win.document.createXULElement("vbox");
 	win.document.documentElement.appendChild(body);
 	await plugin.renderEgo(body, items[1]);
@@ -66,7 +75,13 @@ async function checkGraph() {
 	hover(entries[0]);
 	const preview = await waitFor(() => win.document.querySelector(".citation-graph-preview"), "preview browser");
 	const card = await waitFor(() => preview.style.visibility === "visible" && preview.contentDocument.querySelector("#paper-preview"), "floating preview");
+	function checkVenue(item, abbreviation) {
+		const venue = card.querySelector("header strong");
+		if (venue.textContent !== abbreviation || venue.title !== item.getField("publicationTitle")
+			|| venue.scrollWidth > venue.clientWidth) throw Error("Incorrect preview venue for " + abbreviation);
+	}
 	if (!card.querySelector("h2").textContent.includes("2022") || !card.querySelector(".paper-tags")) throw Error("Wrong preview");
+	checkVenue(items[0], "TNNLS");
 	entries[0].dispatchEvent(new pane.defaultView.MouseEvent("mouseleave"));
 	card.dispatchEvent(new preview.contentWindow.MouseEvent("mousemove", { bubbles: true }));
 	await Zotero.Promise.delay(350);
@@ -75,12 +90,24 @@ async function checkGraph() {
 	if (card.querySelector("details").open) throw Error("Abstract did not collapse");
 	card.querySelector("[data-open-pdf]").click();
 	await waitFor(() => card.textContent.includes("暂无 PDF"), "PDF action");
+	const originalWidth = preview.style.width;
+	const group = card.querySelector("header > span");
+	if (!group.title || group.title !== group.textContent) throw Error("Missing preview collection name");
+	for (const width of [307, 269, 244]) {
+		preview.style.width = width + "px";
+		await waitFor(() => card.offsetWidth === width, "preview width " + width);
+		checkVenue(items[0], "TNNLS");
+	}
+	preview.style.width = originalWidth;
+	await checkSummary(card, source, items[0]);
 	hover(entries[1]);
 	await waitFor(() => card.querySelector("h2").textContent.includes("2025"), "changed preview");
+	checkVenue(items[3], "TDSC");
 	const header = card.querySelector("header");
 	const actions = [...header.querySelectorAll("button")];
-	if (header.querySelector("strong").textContent !== items[3].getField("publicationTitle")
-		|| header.querySelector("strong").getBoundingClientRect().bottom > actions[0].getBoundingClientRect().top
+	const name = header.querySelector("strong").getBoundingClientRect();
+	const pdf = actions[0].getBoundingClientRect();
+	if (!name.width || name.right > pdf.left || Math.abs(name.y + name.height / 2 - pdf.y - pdf.height / 2) > 1
 		|| header.scrollWidth > header.clientWidth || actions.some(action =>
 		Math.abs(action.offsetTop - actions[0].offsetTop) > 2)) throw Error("Preview header overflow");
 	card.querySelector(".dismiss").click();
@@ -90,6 +117,10 @@ async function checkGraph() {
 		const current = [...plugin._tabs.values()][0]?.iframe.contentDocument;
 		return current?.querySelector(".node.pinned") && current.querySelector(".link.highlight") && current;
 	}, "focused network");
+	for (const [title, expected] of [["Atlas 2022", "TNNLS · 2022"], ["Sample 2025", "TDSC · 2025"]]) {
+		const label = doc.querySelector(`.node[aria-label^="${title}"] text.t`);
+		if (!label?.textContent.endsWith(expected)) throw Error("Incorrect graph venue for " + title);
+	}
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
 	const section = doc.querySelector("#panel .abstract details");
@@ -109,6 +140,20 @@ async function checkGraph() {
 	if (labels.join() !== "PDF,定位,×" || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) throw Error("Paper layout");
 	doc.getElementById("lay-time").click();
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
+	const outlets = [...doc.querySelectorAll("#facets details")].find(el => el.querySelector("summary").textContent === "期刊与会议");
+	outlets.open = true;
+	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el => el.textContent === "TDSC"), "venue filter");
+	const aliases = [...outlets.querySelectorAll("label")].find(el => el.title === "Journal of Example Systems");
+	if (aliases?.textContent !== "JES / JEX") throw Error("Missing venue abbreviation");
+	aliases.querySelector("input").click();
+	if (doc.getElementById("hits").textContent !== "命中 2 / 5 篇") throw Error("Incorrect venue group");
+	doc.querySelector(".facet-chips button").click();
+	if (option.title !== items[3].getField("publicationTitle")) throw Error("Missing filter venue name");
+	option.querySelector("input").click();
+	if (doc.getElementById("hits").textContent !== "命中 1 / 5 篇"
+		|| !doc.querySelector(".facet-chips button").textContent.endsWith("TDSC")) throw Error("Incorrect venue filter");
+	doc.querySelector(".facet-chips button").click();
+	outlets.open = false;
 	const search = doc.getElementById("search");
 	if (search.placeholder !== "搜索标题、摘要、作者或刊会" || doc.getElementById("facets").textContent.includes("标题与摘要关键词")) throw Error("Search controls");
 	function checkInput(input, value, count) {
@@ -117,7 +162,7 @@ async function checkGraph() {
 		const result = doc.getElementById("hits").textContent;
 		if (result !== "命中 " + count + " / 5 篇") throw Error(value + " returned " + result);
 	}
-	for (const term of ["Atlas", "Glacier", "Vale", "Quarterly"]) checkInput(search, term, 1);
+	for (const term of ["Atlas", "Glacier", "Vale", "TDSC", "TNNLS", "Neural Networks"]) checkInput(search, term, 1);
 	const min = doc.querySelector(".facet-years input");
 	checkInput(min, "2024", 0);
 	checkInput(search, "", 3);
@@ -127,6 +172,43 @@ async function checkGraph() {
 	search.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
 	if (doc.getElementById("cursor").textContent !== "1 / 1"
 		|| !doc.querySelector("#panel h2").textContent.includes("Atlas")) throw Error("Keyboard result navigation");
+	const panel = doc.getElementById("panel");
+	panel.querySelector("[data-note-summary]").dispatchEvent(new doc.defaultView.MouseEvent("dblclick", { bubbles: true }));
+	const draft = panel.querySelector("textarea");
+	draft.value = "保留草稿";
+	source.setNote(source.getNote().replace("修订", "外部编辑"));
+	await source.saveTx({ skipSelect: true });
+	panel.querySelector("[data-save-summary]").click();
+	await waitFor(() => panel.querySelector("[role=alert]")?.textContent, "conflict warning");
+	if (draft.value !== "保留草稿" || !draft.isConnected || !source.getNote().includes("外部编辑")) {
+		throw Error("Concurrent edit overwritten or draft lost");
+	}
+	panel.querySelector("[data-cancel-summary]").click();
+}
+
+async function checkSummary(card, source, parent) {
+	const stored = () => Zotero.DB.valueQueryAsync("SELECT note FROM itemNotes WHERE itemID=?", [source.id]);
+	const before = await stored();
+	const edit = () => {
+		const text = card.querySelector("[data-note-summary]");
+		text.dispatchEvent(new card.ownerDocument.defaultView.MouseEvent("dblclick", { bubbles: true }));
+		return card.querySelector("textarea");
+	};
+	const editor = edit();
+	if (editor.value !== "初稿 & α") throw Error("Wrong note in editor");
+	editor.value = "修订 <A> & B";
+	card.querySelector("[data-save-summary]").click();
+	await waitFor(() => !card.querySelector("textarea") || card.querySelector("[role=alert]")?.textContent, "save note");
+	if (card.querySelector("textarea")) throw Error(card.querySelector("[role=alert]").textContent);
+	const expected = before.replace("初稿 &#x26; &alpha;", "修订 &lt;A&gt; &amp; B");
+	if (await stored() !== expected || parent.getNotes().length !== 1 || parent.getField("abstractNote") !== "Glacier") {
+		throw Error("Expected only the original summary text to change");
+	}
+	const again = edit();
+	if (again.value !== "修订 <A> & B") throw Error("Stale summary");
+	again.value = "已取消";
+	card.querySelector("[data-cancel-summary]").click();
+	if (card.querySelector("textarea") || await stored() !== expected) throw Error("Cancel changed the note");
 }
 
 function checkRelations(root) {
