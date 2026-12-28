@@ -294,6 +294,10 @@ try {
 			{ venue: journal, journalAbbreviation: "JEX" }, { venue: journal },
 			{ venue: "Journal of Example Studies" },
 			{ venue: "Example Proceedings", conferenceName: conference },
+			...Array.from({ length: 5 }, (_, i) => ({
+				itemType: "conferencePaper",
+				venue: i ? "Proceedings of the " + (2020 + i) + " ACM SIGSAC Conference on Computer and Communications Security" : "CCS"
+			})),
 			...Array.from({ length: 6 }, (_, i) => ({ venue: "Sample " + i }))
 		];
 		await page.evaluate(records => globalThis.CitationGraphPage.start({
@@ -306,11 +310,17 @@ try {
 		await page.getByText("期刊与会议", { exact: true }).click();
 		const search = page.getByPlaceholder("搜索期刊与会议");
 		const labels = page.locator(".facet-options label[title]");
+		await search.fill("CCS");
+		assert.deepEqual(await labels.allTextContents(), ["CCS"]);
+		assert.equal(await labels.locator("..").locator(".status-count").innerText(), "5");
+		await labels.click();
+		assert.equal(await page.locator("#hits").innerText(), "命中 5 / 15 篇");
+		await page.locator(".facet-chips button").click();
 		await search.fill("JEX");
 		assert.deepEqual(await labels.allTextContents(), ["JES / JEX"]);
 		assert.equal(await labels.getAttribute("title"), journal);
 		await labels.click();
-		assert.equal(await page.locator("#hits").innerText(), "命中 2 / 10 篇");
+		assert.equal(await page.locator("#hits").innerText(), "命中 2 / 15 篇");
 		await page.locator(".facet-chips button").click();
 		await search.fill("JES");
 		assert.deepEqual(await labels.evaluateAll(items => items.map(item => item.title).sort()), ["Journal of Example Studies", journal]);

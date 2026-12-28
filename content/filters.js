@@ -20,7 +20,7 @@ globalThis.PaperFilters = (() => {
 				if (!marks.length) return ["未标记"];
 				return marks.filter(mark => !mark.soloFilter || marks.length === 1).map(mark => mark.name);
 			}
-			case "outlet": return [n.venue || n.outlet || n.conferenceName || n.journalAbbreviation || n.venueInfo?.fullName || "未知"];
+			case "outlet": return [n.venueGroup || n.venue || n.outlet || n.conferenceName || n.journalAbbreviation || n.venueInfo?.fullName || "未知"];
 			case "kind": return [kinds[n.itemType] || n.itemType || "未知类型"];
 			default: return n[key] || [];
 		}
@@ -60,10 +60,42 @@ globalThis.PaperFilters = (() => {
 		return counts;
 	}
 
+	function normalizeVenue(name) {
+		return name.normalize("NFKC").toLowerCase().replace(/&/g, " and ")
+			.replace(/[^\p{L}\p{N}+]+/gu, " ").trim();
+	}
+
 	function venueOptions(nodes) {
+		const aliases = new Map();
+		const records = nodes.map(n => {
+			const type = n.itemType || (n.conferenceName ? "conferencePaper" : "");
+			const full = n.venueInfo?.fullName || n.venue || n.outlet || n.conferenceName || n.journalAbbreviation || "未知";
+			let name = normalizeVenue(full.replace(/[’']\d{2}\b/g, ""));
+			const label = normalizeVenue(n.venueInfo?.label || "");
+			if (type === "conferencePaper") {
+				name = name.replace(/\b(?:(?:19|20)\d{2}|\d+(?:st|nd|rd|th))\b/g, "")
+					.replace(/\s+/g, " ").trim().replace(/^proceedings of (?:the )?/, "")
+					.replace(/^acm sigsac /, "acm ");
+				if (label && name.endsWith(" " + label) && name.split(" ").length > 2) name = name.slice(0, -label.length).trim();
+				if (name === "acm ccs") name = "ccs";
+				if (/^(?:acm )?(?:conference on )?computer and communications security$/.test(name)) name = "acm conference on computer and communications security";
+			}
+			const key = full === "未知" ? full : type + ":" + (name || normalizeVenue(full));
+			// A short form can resolve to one full name, but cannot join two different full names.
+			if (name.includes(" ") && !/\bworkshops?\b/.test(name)) {
+				for (const short of [label, normalizeVenue(n.journalAbbreviation || "")]) {
+					if (!short || short.includes(" ")) continue;
+					const alias = type + ":" + short;
+					if (!aliases.has(alias)) aliases.set(alias, key);
+					else if (aliases.get(alias) !== key) aliases.set(alias, null);
+				}
+			}
+			return { n, key };
+		});
 		const groups = new Map();
-		for (const n of nodes) {
-			const [value] = values(n, "outlet");
+		for (const { n, key } of records) {
+			const value = aliases.get(key) || key;
+			n.venueGroup = value;
 			if (!groups.has(value)) groups.set(value, []);
 			groups.get(value).push(n);
 		}
@@ -77,6 +109,14 @@ globalThis.PaperFilters = (() => {
 				fullName: [...names].sort().join(" / "),
 				search: [...terms].join("\n").toLowerCase()
 			});
+		}
+		const labels = new Set(), repeated = new Set();
+		for (const { label } of options.values()) {
+			if (labels.has(label)) repeated.add(label);
+			labels.add(label);
+		}
+		for (const option of options.values()) {
+			if (repeated.has(option.label) && option.label !== option.fullName) option.label += " · " + option.fullName;
 		}
 		return options;
 	}
@@ -289,5 +329,5 @@ globalThis.PaperFilters = (() => {
 			}
 		};
 	}
-	return { compile, paperCounts, mount };
+	return { compile, paperCounts, venueOptions, mount };
 })();

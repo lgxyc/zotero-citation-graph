@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const { compile, paperCounts } = vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../content/filters.js"), "utf8") + "\nPaperFilters", { Map }, { filename: path.resolve(__dirname, "../content/filters.js") });
+const { compile, paperCounts, venueOptions } = vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../content/filters.js"), "utf8") + "\nPaperFilters", { Map }, { filename: path.resolve(__dirname, "../content/filters.js") });
 const papers = [
 	{ year: 2026, authors: ["A", "A"], title: "One", abstract: "Study", reading: { name: "精读" } },
 	{ year: 2026, authors: ["A", "B"], title: "Two", reading: { name: "浏览" } },
@@ -86,4 +86,35 @@ test("search combines terms across fields and updates year counts", () => {
 	}
 	assert.ok(compile({ keyword: "Forum" })({ conferenceName: "Forum" }));
 	assert.ok(compile({ keyword: "JXL" })({ journalAbbreviation: "JXL" }));
+});
+
+test("conference editions share counts, inclusion and exclusion without absorbing workshops", () => {
+	const full = "Conference on Computer and Communications Security";
+	const papers = ["2021 ACM SIGSAC " + full, "Proceedings of the 30th ACM " + full + " (CCS)",
+		full.replace("and", "&"), "CCS", "ACM CCS", "CCS Workshop on Privacy"].map(venue => ({
+		itemType: "conferencePaper", venue, venueInfo: { label: "CCS", fullName: venue }
+	}));
+	const options = venueOptions(papers);
+	assert.equal(options.size, 2);
+	const key = papers[0].venueGroup;
+	assert.match(options.get(key).search, /30th/);
+	assert.equal(paperCounts(papers, "outlet").get(key), 5);
+	for (const mode of ["include", "exclude"]) {
+		const matches = compile({ outlet: new Map([[key, mode]]) });
+		assert.deepEqual(papers.filter(matches), mode === "include" ? papers.slice(0, 5) : papers.slice(5));
+	}
+});
+
+test("only unambiguous short forms join a journal, independently of input order", () => {
+	const record = (fullName, label) => ({ itemType: "journalArticle", venueInfo: { fullName, label } });
+	const docs = [record("JES", "JES"), record("Journal of Example Systems", "JES"),
+		record("Journal of Example Studies", "JES"), record("JDS", "JDS"), record("Journal of Data Science", "JDS"),
+		{ itemType: "conferencePaper", venue: "JDS" }, {}];
+	for (const order of [docs, [...docs].reverse()]) {
+		const options = venueOptions(order);
+		assert.equal(options.size, 6);
+		assert.equal(docs[3].venueGroup, docs[4].venueGroup);
+		assert.equal(new Set(docs.slice(0, 3).map(n => options.get(n.venueGroup).label)).size, 3);
+		assert.equal(options.get("未知").label, "未知");
+	}
 });
