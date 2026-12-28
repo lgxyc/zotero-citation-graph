@@ -119,7 +119,8 @@ async function checkGraph() {
 	}, "focused network");
 	for (const [title, expected] of [["Atlas 2022", "TNNLS · 2022"], ["Sample 2025", "TDSC · 2025"]]) {
 		const label = doc.querySelector(`.node[aria-label^="${title}"] text.t`);
-		if (!label?.textContent.endsWith(expected)) throw Error("Incorrect graph venue for " + title);
+		const metadata = label?.querySelector("tspan[x]") || label?.firstChild;
+		if (metadata?.textContent !== expected) throw Error("Incorrect graph venue for " + title);
 	}
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
@@ -137,12 +138,15 @@ async function checkGraph() {
 	const labels = [...info.querySelectorAll("header button")].map(button => button.textContent.trim());
 	const y = info.querySelector(".paper-tags").getBoundingClientRect().top;
 	scroll.scrollTop = scroll.scrollHeight;
-	if (labels.join() !== "PDF,定位,×" || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) throw Error("Paper layout");
+	const expectedActions = plugin.renderChatButton ? "PDF,定位,Codex,×" : "PDF,定位,×";
+	if (labels.join() !== expectedActions || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) {
+		throw Error("Paper layout: " + labels.join());
+	}
 	doc.getElementById("lay-time").click();
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
 	const outlets = [...doc.querySelectorAll("#facets details")].find(el => el.querySelector("summary").textContent === "期刊与会议");
 	outlets.open = true;
-	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el => el.textContent === "TDSC"), "venue filter");
+	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el => el.querySelector("input")?.nextSibling?.textContent === "TDSC"), "venue filter");
 	const aliases = [...outlets.querySelectorAll("label")].find(el => el.title === "Journal of Example Systems");
 	if (aliases?.textContent !== "JES / JEX") throw Error("Missing venue abbreviation");
 	aliases.querySelector("input").click();
