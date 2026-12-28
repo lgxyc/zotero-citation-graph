@@ -17,6 +17,7 @@ function details(fields = {}) {
 	});
 	const paper = { title: "Example", authors: [], notes: [], group: "Demo", label: "Lee", ...fields };
 	graph.el = { panel: { ...view }, card: { ...view }, paperTab: {} };
+	graph.host = { openChat() {} };
 	graph.graph = { groups: [] };
 	graph.authors = [];
 	graph.gNodes = { node: () => ({ querySelector: () => null }) };
@@ -56,6 +57,10 @@ test("preview actions precede the close button in the header", () => {
 	const [card] = details();
 	assert.match(card.split("</header>")[0], /data-open-pdf.*data-select.*关闭预览/s);
 	assert.doesNotMatch(card, /<footer>/);
+});
+
+test("the paper details header offers a dedicated Codex action", () => {
+	assert.match(details()[1].split("</header>")[0], /data-open-chat.*Codex/s);
 });
 
 test("preview displays the short venue and escapes the full name in its tooltip", () => {

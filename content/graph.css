@@ -226,7 +226,7 @@ svg.graph:active { cursor: grabbing; }
 
 /* ---------- side panel ---------- */
 .paper-info { flex: none; max-height: 65%; overflow: auto; }
-.paper-info header { display: flex; align-items: center; gap: 6px; }
+.paper-info header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .paper-info header button.dismiss { width: var(--control); border-radius: 7px; }
 .paper-info header button { flex: none; }
 .paper-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }

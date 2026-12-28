@@ -13,7 +13,7 @@
     "feature:deliver": "python3 -B scripts/zotero/deliver.py",
     "feature:merge": "bash scripts/finish-feature.sh",
 		"verify": "python3 -B -m unittest discover -s tests -p 'test_*.py' && bash tests/finish-feature.sh && npm run check && npm run lint && npm test && node scripts/check-project.mjs && node scripts/check-skills.mjs && npm run build",
-    "test:browser": "node scripts/browser.mjs"
+    "test:browser": "node scripts/browser.mjs && node tests/chat.browser.cjs"
   },
   "author": "Zotero Citation Graph contributors",
   "license": "MIT",

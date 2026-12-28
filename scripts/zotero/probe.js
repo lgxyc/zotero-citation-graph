@@ -138,8 +138,7 @@ async function checkGraph() {
 	const labels = [...info.querySelectorAll("header button")].map(button => button.textContent.trim());
 	const y = info.querySelector(".paper-tags").getBoundingClientRect().top;
 	scroll.scrollTop = scroll.scrollHeight;
-	const expectedActions = plugin.renderChatButton ? "PDF,定位,Codex,×" : "PDF,定位,×";
-	if (labels.join() !== expectedActions || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) {
+	if (labels.join() !== "PDF,定位,Codex,×" || !scroll.scrollTop || y !== info.querySelector(".paper-tags").getBoundingClientRect().top) {
 		throw Error("Paper layout: " + labels.join());
 	}
 	doc.getElementById("lay-time").click();

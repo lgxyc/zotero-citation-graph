@@ -33,7 +33,7 @@ test("toolbar opens the current scope, reuses matching tabs and unloads cleanly"
 	};
 	const Zotero = { logError(e) { throw e; }, getMainWindow: () => win, getActiveZoteroPane: () => win.ZoteroPane };
 	const src = fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8");
-	const plugin = vm.runInNewContext(src + "\nCitationGraph", { Zotero });
+	const plugin = vm.runInNewContext(src + "\nCitationGraph", { Zotero, ChatDock: { register() {}, unregister() {} } });
 	plugin.openGraph = async (scope, window) => {
 		assert.equal(window, win);
 		opened.push({ ...scope });
