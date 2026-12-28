@@ -1,5 +1,5 @@
 /* exported CitationGraph */
-/* global Zotero, CitationGraphResolver, CGReading */
+/* global Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock */
 
 "use strict";
 
@@ -54,6 +54,11 @@ var CitationGraph = {
 		await step("menus", () => this.registerMenus());
 		await step("section", () => this.registerSection());
 		await step("preferences", () => this.registerPrefPane());
+		await step("reader chat", () => {
+			for (const type of ["renderToolbar", "renderTextSelectionPopup"]) {
+				Zotero.Reader.registerEventListener(type, this.renderChatButton, this.id);
+			}
+		});
 		for (let win of Zotero.getMainWindows()) {
 			this.onMainWindowLoad(win);
 		}
@@ -61,6 +66,7 @@ var CitationGraph = {
 	},
 
 	shutdown() {
+		PaperChat.shutdown();
 		for (let [tabID, tab] of this._tabs) {
 			try {
 				tab.win.Zotero_Tabs.close(tabID);
@@ -96,6 +102,7 @@ var CitationGraph = {
 
 		try {
 			this.addToolbarButton(win);
+			ChatDock.register(win, this);
 		}
 		catch (e) {
 			Zotero.logError(e);
@@ -114,6 +121,7 @@ var CitationGraph = {
 	},
 
 	onMainWindowUnload(win) {
+		ChatDock.unregister(win);
 		for (let [tabID, tab] of [...this._tabs]) {
 			if (tab.win === win) this._tabs.delete(tabID);
 		}
@@ -798,23 +806,57 @@ var CitationGraph = {
 		return choices;
 	},
 
-	/** Refresh the last successfully selected scope. */
-	async openPDF(itemID, paperIDs, libraryID) {
+	renderChatButton({ reader, doc, params, append }) {
+		const attachment = reader.itemID && Zotero.Items.get(reader.itemID);
+		if (!attachment || attachment.deleted || !attachment.isPDFAttachment()) return;
+		const selection = params?.annotation?.text?.trim() || "";
+		const button = doc.createElement("button");
+		button.type = "button";
+		button.textContent = selection ? "询问 Codex" : "Codex";
+		button.title = selection ? "就选中文字提问" : "询问当前论文";
+		button.style.cssText = "width:auto;padding:2px 7px;white-space:nowrap;color:inherit;font:inherit;cursor:pointer";
+		button.addEventListener("click", async () => {
+			const win = Zotero.getMainWindow();
+			try {
+				if (attachment.deleted || !await attachment.fileExists()) {
+					win.alert("本地未找到这篇论文的 PDF。");
+					return;
+				}
+				await PaperChat.open(win, attachment, selection);
+			}
+			catch (error) {
+				Zotero.logError(error);
+				win.alert("无法打开 Codex 论文问答。");
+			}
+		});
+		append(button);
+	},
+
+	async localPDF(item) {
+		if (!item || item.deleted) return null;
+		const attachments = item.isRegularItem() ? await item.getBestAttachments() : [item];
+		for (const pdf of attachments) {
+			if (!pdf.deleted && pdf.isPDFAttachment() && await pdf.fileExists()) return pdf;
+		}
+		return null;
+	},
+
+	async openPDF(itemID, paperIDs, libraryID, chat = false) {
 		if (!paperIDs.has(itemID)) return false;
 		const item = await Zotero.Items.getAsync(Number(itemID));
 		if (!item || item.deleted || item.libraryID !== libraryID || !item.isRegularItem()) return false;
-		for (const attachment of await item.getBestAttachments()) {
-			if (!attachment.isPDFAttachment() || !await attachment.fileExists()) continue;
-			await Zotero.Reader.open(attachment.id);
-			return true;
-		}
-		return false;
+		const attachment = await this.localPDF(item);
+		if (!attachment) return false;
+		if (chat) await PaperChat.open(Zotero.getMainWindow(), attachment, "");
+		else await Zotero.Reader.open(attachment.id);
+		return true;
 	},
 
 	makeHost({ scope, libraryID, rename }) {
 		let self = this;
 		const original = scope;
 		let papers = new Map();
+		let chatItemID = null;
 		async function graph(key) {
 			let choices = await self.scopeOptions(libraryID, original);
 			let next = scope;
@@ -839,7 +881,16 @@ var CitationGraph = {
 			version: this.version,
 			get scope() { return scope; },
 			getGraph: graph,
+			get chatItemID() { return papers.has(chatItemID) ? chatItemID : null; },
+			focusChatItem(id) {
+				const next = papers.has(id) ? id : null;
+				if (next === chatItemID) return;
+				chatItemID = next;
+				const win = PaperChat.panel?.frame.ownerGlobal;
+				if (win && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this) PaperChat.shutdown();
+			},
 			openPDF: id => self.openPDF(id, papers, libraryID),
+			openChat: id => self.openPDF(id, papers, libraryID, true),
 			saveNoteSummary: (id, ...args) => self.saveNoteSummary(papers.get(id), libraryID, ...args),
 			saveDisplay(changes) {
 				let saved;

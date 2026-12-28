@@ -67,20 +67,23 @@
 		return marks.length ? `<div class="reading-marks" aria-label="阅读状态">${marks.join("")}</div>` : "";
 	};
 	function bindPaperActions(container, n, host) {
-		const pdf = container.querySelector("[data-open-pdf]");
-		pdf.onclick = async () => {
-			pdf.disabled = true;
-			try {
-				pdf.querySelector("span").textContent = await host.openPDF(n.id) ? "PDF" : "暂无 PDF";
-			}
-			catch (error) {
-				pdf.querySelector("span").textContent = "重试";
-				host.log(String(error));
-			}
-			finally {
-				pdf.disabled = false;
-			}
-		};
+		for (const [selector, method, label] of [["[data-open-pdf]", "openPDF", "PDF"], ["[data-open-chat]", "openChat", "Codex"]]) {
+			const button = container.querySelector(selector);
+			if (!button) continue;
+			button.onclick = async () => {
+				button.disabled = true;
+				try {
+					button.querySelector("span").textContent = await host[method](n.id) ? label : "暂无 PDF";
+				}
+				catch (error) {
+					button.querySelector("span").textContent = "重试";
+					host.log(String(error));
+				}
+				finally {
+					button.disabled = false;
+				}
+			};
+		}
 		container.querySelector("[data-select]").onclick = () => host.selectItem(n.id);
 		const summary = container.querySelector("[data-note-summary]");
 		if (!summary) return;
@@ -110,7 +113,7 @@
 		const error = form.querySelector("[role=alert]");
 		const save = form.querySelector("[data-save-summary]");
 		const cancel = form.querySelector("[data-cancel-summary]");
-		const actions = container.querySelectorAll(".dismiss, [data-select], [data-open-pdf]");
+		const actions = container.querySelectorAll(".dismiss, .paper-action");
 		const adjustCard = () => {
 			if (container.id !== "paper-preview" || mode === "preview") return;
 			const bottom = container.parentElement.clientHeight - container.offsetHeight - 8;
@@ -1232,6 +1235,7 @@
 
 		// ---------------------------------------------------------------- side panel
 		renderPanel(n) {
+			this.host?.focusChatItem?.(n?.id ?? null);
 			const panel = this.el.panel, graph = this.graph;
 			this.el.paperTab.disabled = !n;
 			if (!n) {
@@ -1246,6 +1250,7 @@
 					<header>
 						<span class="badge" style="--c:${groupColor(graph, n.group)}" title="${esc(n.group)}"><span class="dot"></span><span>${esc(n.group)}</span></span>
 						${paperActions}
+						${this.host?.openChat ? '<button class="btn paper-action" data-open-chat title="询问当前论文" aria-label="使用 Codex 询问当前论文"><span aria-live="polite">Codex</span></button>' : ""}
 						<button class="btn dismiss" aria-label="关闭详情">×</button>
 					</header>
 					${readingMarks(n)}
@@ -1393,6 +1398,8 @@
 		setPreviewEditing: value => call("setPreviewEditing", value),
 		selectItem: id => call("selectItem", id),
 		openPDF: id => call("openPDF", id),
+		openChat: id => call("openChat", id),
+		focusChatItem: id => call("focusChatItem", id),
 		openFull: () => call("openFull"),
 		preview: (id, top) => call("preview", id, top),
 		leavePreview: () => call("leavePreview"),

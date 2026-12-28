@@ -23,8 +23,9 @@ const Zotero = {
 	},
 	Prefs: { get: () => undefined, set: () => {} }
 };
+const PaperChat = { open() {} };
 const plugin = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../content/reading.js"), "utf8") + "\n" + fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8") + "\nCitationGraph", {
-	Zotero, CitationGraphResolver: { buildEdges: () => [] }
+	Zotero, PaperChat, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
 
@@ -118,22 +119,53 @@ test("open only an available PDF of a paper in the current graph, in Zotero read
 		return paper;
 	});
 	const host = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
+	const chat = t.mock.method(PaperChat, "open");
+	const win = {};
+	Zotero.getMainWindow = () => win;
+	t.after(() => { delete Zotero.getMainWindow; });
 	await host.getGraph();
 	assert.equal(await host.openPDF("1"), false);
+	assert.equal(await host.openChat("1"), false);
 	attachments.push(pdf(11, true), pdf(12, true));
 	Zotero.Reader = { open: async id => opened.push(id) };
 	t.after(() => { delete Zotero.Reader; });
 	assert.equal(await host.openPDF("1"), true);
+	assert.equal(await host.openChat("1"), true);
 	paper.deleted = true;
 	assert.equal(await host.openPDF("1"), false);
 	paper.deleted = false;
 	paper.libraryID = 2;
 	assert.equal(await host.openPDF("1"), false);
+	assert.equal(await host.openChat("1"), false);
 	paper.libraryID = 1;
 	instance.buildGraph = async () => ({ nodes: [] });
 	await host.getGraph();
 	assert.equal(await host.openPDF("1"), false);
 	assert.deepEqual(opened, [11]);
+	assert.equal(await host.openChat("1"), false);
+	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachments[2], ""]]);
+});
+
+test("reader chat uses the displayed PDF and only the current selection", async t => {
+	const attachment = { isPDFAttachment: () => true, fileExists: async () => true };
+	t.mock.method(Zotero.Items, "get", id => id === 42 ? attachment : null);
+	const win = { alert: t.mock.fn() };
+	Zotero.getMainWindow = () => win;
+	t.after(() => { delete Zotero.getMainWindow; });
+	const chat = t.mock.method(PaperChat, "open");
+	const buttons = [];
+	const doc = { createElement: () => ({ style: {}, addEventListener(type, fn) { this[type] = fn; } }) };
+	const event = { doc, reader: { itemID: 42 }, append: button => buttons.push(button) };
+	plugin.renderChatButton(event);
+	plugin.renderChatButton({ ...event, params: { annotation: { text: "  Selected text  " } } });
+	plugin.renderChatButton({ ...event, reader: {} });
+	assert.equal(buttons.length, 2);
+	await buttons[0].click();
+	await buttons[1].click();
+	attachment.deleted = true;
+	await buttons[1].click();
+	assert.equal(win.alert.mock.callCount(), 1);
+	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachment, ""], [win, attachment, "Selected text"]]);
 });
 
 test("opening a saved search runs it once and refreshing runs it again", async () => {
@@ -156,4 +188,33 @@ test("opening a saved search runs it once and refreshing runs it again", async (
 	assert.equal(reads, 1);
 	await host.getGraph();
 	assert.equal(reads, 2);
+});
+
+test("only the active graph selection owns chat and changing it clears the previous paper", async t => {
+	const instance = Object.create(plugin);
+	instance._tabs = new Map();
+	instance.buildGraph = async () => ({ nodes: [{ id: "1" }, { id: "2" }] });
+	const host = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
+	await host.getGraph();
+	host.focusChatItem("999");
+	assert.equal(host.chatItemID, null);
+	host.focusChatItem("1");
+	assert.equal(host.chatItemID, "1");
+	instance._tabs.set("graph", { host });
+	const win = { Zotero_Tabs: { selectedID: "graph" } };
+	PaperChat.panel = { frame: { ownerGlobal: win } };
+	PaperChat.shutdown = t.mock.fn();
+	t.after(() => {
+		delete PaperChat.panel;
+		delete PaperChat.shutdown;
+	});
+	host.focusChatItem("1");
+	assert.equal(PaperChat.shutdown.mock.callCount(), 0);
+	host.focusChatItem("2");
+	assert.equal(PaperChat.shutdown.mock.callCount(), 1);
+	assert.equal(host.chatItemID, "2");
+	win.Zotero_Tabs.selectedID = "reader";
+	host.focusChatItem(null);
+	assert.equal(host.chatItemID, null);
+	assert.equal(PaperChat.shutdown.mock.callCount(), 1);
 });

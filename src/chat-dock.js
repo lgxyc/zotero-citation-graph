@@ -1,0 +1,133 @@
+/* exported ChatDock */
+/* global Zotero, PaperChat */
+"use strict";
+
+var ChatDock = {
+	windows: new Map(),
+
+	register(win, plugin) {
+		const doc = win.document;
+		const library = doc.getElementById("zotero-view-item-sidenav");
+		const context = doc.getElementById("zotero-context-pane-sidenav");
+		const navs = [library, context].filter(nav => nav?.querySelector(".inherit-flex"));
+		if (!navs.length) return;
+		// Zotero collapses the entire context pane when a custom tab follows the library.
+		// Keep its native navigation column reachable while the content is closed.
+		const style = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
+		style.textContent = `
+			#zotero-context-pane.standard[collapsed=true].citation-graph-active {
+				visibility: visible !important; min-width: 37px; max-width: 37px;
+			}
+			#zotero-context-pane.standard[collapsed=true].citation-graph-active > vbox { display: none; }
+		`;
+		doc.documentElement.append(style);
+		const close = () => {
+			if (PaperChat.panel?.frame.ownerGlobal === win) PaperChat.shutdown();
+		};
+		const onClick = event => {
+			if (event.target.closest("[data-pane], [data-action]")) close();
+		};
+		const buttons = navs.map(nav => {
+			const button = doc.createElementNS("http://www.w3.org/1999/xhtml", "button");
+			button.className = "btn citation-graph-chat-toggle";
+			button.title = "ChatGPT · 论文问答";
+			button.setAttribute("aria-label", button.title);
+			button.setAttribute("aria-pressed", "false");
+			button.style.cssText = "flex:none;max-height:none;border:0;background-color:transparent;background-image:url(resource://citationgraph/icons/chat.svg);background-size:20px;background-repeat:no-repeat;background-position:center;cursor:pointer";
+			button.addEventListener("click", () => {
+				if (button.getAttribute("aria-pressed") === "true") return close();
+				this.open(win, plugin).catch(error => {
+					Zotero.logError(error);
+					win.alert("无法打开论文问答，请检查本地 PDF。");
+				});
+			});
+			nav.querySelector(".inherit-flex").before(button);
+			nav.addEventListener("click", onClick, true);
+			return button;
+		});
+		const outer = doc.getElementById("zotero-context-pane");
+		const observer = Zotero.Notifier.registerObserver({
+			notify(action, type, ids, data) {
+				if (action !== "select" || ids[0] !== win.Zotero_Tabs.selectedID) return;
+				const tab = data[ids[0]];
+				outer?.classList.toggle("citation-graph-active", tab.type === plugin.TAB_TYPE);
+				if (context && tab.type === plugin.TAB_TYPE) context.hidden = false;
+				const current = PaperChat.panel;
+				if (!current) return;
+				if (tab.type === "reader" && current.frame.parentElement?.id === "zotero-context-pane-inner"
+					&& win.Zotero_Tabs._getTab(ids[0]).tab.data.itemID === current.attachment.id) return current.render();
+				close();
+			}
+		}, ["tab"], "citationGraphChat");
+		this.windows.set(win, () => {
+			close();
+			outer?.classList.remove("citation-graph-active");
+			style.remove();
+			Zotero.Notifier.unregisterObserver(observer);
+			for (const nav of navs) nav.removeEventListener("click", onClick, true);
+			for (const button of buttons) button.remove();
+		});
+	},
+
+	unregister(win) {
+		this.windows.get(win)?.();
+		this.windows.delete(win);
+	},
+
+	async open(win, plugin) {
+		const tabs = win.Zotero_Tabs;
+		const id = tabs.selectedID;
+		const graph = plugin._tabs.get(id);
+		const selected = () => {
+			if (graph) return graph.host.chatItemID;
+			if (tabs.selectedType !== "library") return Zotero.Reader.getByTabID(id)?.itemID;
+			const items = win.ZoteroPane.getSelectedItems();
+			return items.length === 1 ? items[0].id : null;
+		};
+		const itemID = selected();
+		if (!itemID) return win.alert(graph ? "请在图谱中选中一篇论文。" : "请选择一篇论文或 PDF。");
+		const pdf = await plugin.localPDF(Zotero.Items.get(Number(itemID)));
+		if (tabs.selectedID !== id || selected() !== itemID) return;
+		if (!pdf) return win.alert("本地未找到这篇论文的 PDF。");
+		PaperChat.open(win, pdf, "");
+	},
+
+	mount(win, frame) {
+		const library = win.Zotero_Tabs.selectedType === "library";
+		const doc = win.document;
+		const deck = doc.getElementById(library ? "zotero-item-pane-content" : "zotero-context-pane-deck");
+		const nav = doc.getElementById(library ? "zotero-view-item-sidenav" : "zotero-context-pane-sidenav");
+		const button = nav?.querySelector(".citation-graph-chat-toggle");
+		if (!deck || !button) throw Error("当前 Zotero 窗口没有可用的论文问答侧栏。");
+		let selection;
+		if (library) {
+			deck.parentElement.collapsed = false;
+			const original = win.ZoteroPane.getSelectedItems()[0]?.id;
+			selection = new win.MutationObserver(() => {
+				const items = win.ZoteroPane.getSelectedItems();
+				if (items.length !== 1 || items[0].id !== original) PaperChat.shutdown();
+			});
+			selection.observe(deck.parentElement, { attributes: true, attributeFilter: ["view-type"] });
+		}
+		else {
+			nav.hidden = false;
+			win.ZoteroContextPane.collapsed = false;
+		}
+		button.setAttribute("aria-pressed", "true");
+		button.style.backgroundColor = "var(--accent-blue10)";
+		frame.style.cssText = "flex:1; min-height:0; min-width:0; border:0; background:Canvas";
+		deck.hidden = true;
+		deck.after(frame);
+		frame._chatRestore = () => {
+			selection?.disconnect();
+			deck.hidden = false;
+			button.setAttribute("aria-pressed", "false");
+			button.style.backgroundColor = "transparent";
+		};
+	},
+
+	unmount(frame) {
+		frame._chatRestore?.();
+		frame.remove();
+	}
+};

@@ -1,0 +1,199 @@
+/* global window, document, DataTransfer, ClipboardEvent */
+const assert = require("node:assert/strict");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require("playwright");
+
+async function checkChat(browser) {
+	const page = await browser.newPage({ viewport: { width: 450, height: 760 } });
+	page.setDefaultTimeout(3000);
+	const errors = [];
+	page.on("pageerror", error => errors.push(error.message));
+	await page.addInitScript(() => {
+		window.actions = [];
+		Object.defineProperty(window.navigator, "clipboard", { value: undefined });
+		document.execCommand = command => {
+			if (command !== "copy") return false;
+			window.copied = document.activeElement.value;
+			return true;
+		};
+		window.addEventListener("message", ({ data }) => {
+			if (data.type === "chat") window.actions.push(data);
+		});
+	});
+	await page.goto(pathToFileURL("content/chat.html").href);
+	async function action(name) {
+		await page.waitForFunction(name => window.actions.at(-1)?.action === name, name);
+		return page.evaluate(() => window.actions.at(-1));
+	}
+	const notify = data => page.evaluate(data => window.postMessage(data, "*"), data);
+	await action("ready");
+	const state = {
+		type: "state", title: "Example Paper", selection: "Selected passage", busy: false, active: "a",
+		sessions: [{ id: "a", title: "A", messages: [] }, { id: "b", title: "B", messages: [] }],
+		models: [{ id: "other", supportsImages: false, efforts: ["low"], defaultEffort: "low" },
+			{ id: "test", efforts: ["low", "high"], defaultEffort: "low" }],
+		preferredModel: "test", preferredEffort: "high"
+	};
+	await notify(state);
+	await page.getByRole("button", { name: "解释选文" }).click();
+	assert.match(await page.locator("#question").inputValue(), /选文/);
+	assert.equal(await page.evaluate(() => window.actions.length), 1);
+	assert.equal(await page.locator("#model").inputValue(), "test");
+	assert.equal(await page.locator("#effort").inputValue(), "high");
+	assert.equal(await page.locator("#session").isVisible(), false);
+	assert.equal(await page.locator("#model").isVisible(), false);
+	assert.doesNotMatch(await page.locator("body").innerText(), /本机 Codex|Codex 云端/);
+	await page.locator("#history").click();
+	await page.locator("#rename").click();
+	await page.locator("#renameTitle").fill("  New title ");
+	await page.locator("#renameTitle").press("Enter");
+	assert.equal((await action("rename")).title, "New title");
+	await page.locator("#clearSelection").click();
+	await action("clearSelection");
+	await notify({ ...state, selection: "" });
+	await page.getByRole("button", { name: "概括主要贡献" }).click();
+	assert.match(await page.locator("#question").inputValue(), /主要贡献/);
+	await page.locator("#new").click();
+	await action("new");
+	await page.locator("#history").click();
+	await page.locator("#session").selectOption("b");
+	assert.equal((await action("switch")).id, "b");
+	await page.locator("#settings").click();
+	await page.locator("#effort").selectOption("high");
+	await page.locator("#full").check();
+	await page.keyboard.press("Escape");
+	assert.equal(await page.locator("#settingsPanel").isVisible(), false);
+	const input = page.locator("#question");
+	await input.fill("Question");
+	const height = await input.evaluate(el => el.clientHeight);
+	await input.fill("Question\n".repeat(8));
+	assert.ok(await input.evaluate(el => el.clientHeight) > height);
+	await input.fill("Question");
+	await input.press("Shift+Enter");
+	assert.equal(await input.inputValue(), "Question\n");
+	await input.press("Enter");
+	assert.deepEqual(await action("ask"), {
+		type: "chat", action: "ask", question: "Question", full: true, model: "test", effort: "high"
+	});
+	state.sessions[0].messages.push({ role: "user", text: "Question" });
+	await notify({ ...state, busy: true });
+	await page.locator("#stop").waitFor();
+	assert.equal(await page.locator("#session").isDisabled(), true);
+	await notify({ type: "delta", text: "**Answer** $x^2$ and \\(y\\) [p." });
+	await notify({ type: "delta", text: " 3] <img src=x> ![image](https://example.invalid) `[p. 8]`" });
+	await page.locator("[data-page]").click();
+	assert.equal((await action("page")).page, 3);
+	assert.equal(await page.locator(".assistant strong").textContent(), "Answer");
+	assert.equal(await page.locator("math").count(), 2);
+	assert.equal(await page.locator(".assistant img, .assistant a").count(), 0);
+	await notify({ type: "delta", text: ' [p. 3]⟦The "winter" signal is ' });
+	await notify({ type: "delta", text: 'turquoise.⟧ [p. 3]⟦A different passage <img src=x> & text.⟧' });
+	const citations = page.locator("[data-page]");
+	await citations.nth(1).click();
+	await page.waitForFunction(() => window.actions.at(-1)?.quote === 'The "winter" signal is turquoise.');
+	await citations.nth(2).click();
+	await page.waitForFunction(() => window.actions.at(-1)?.quote === "A different passage <img src=x> & text.");
+	assert.equal(await page.locator(".assistant img").count(), 0);
+	assert.doesNotMatch(await page.locator(".assistant").innerText(), /turquoise|⟦/);
+	await page.locator("#stop").click();
+	await action("stop");
+	await notify({ ...state, error: "已停止生成" });
+	await page.locator("#error").waitFor();
+	assert.equal(await page.locator("#effort").inputValue(), "high");
+	state.sessions[0].messages.push({ role: "assistant", text: "**Test** $x$ [p. 1]⟦A source sentence.⟧" });
+	await notify(state);
+	await page.locator(".copy").click();
+	assert.equal(await page.evaluate(() => window.copied), "**Test** $x$ [p. 1]");
+	assert.equal(await page.locator(".clipboard-source").count(), 0);
+	assert.doesNotMatch(await page.locator("#messages").innerText(), /ChatGPT/);
+	const count = await page.evaluate(() => window.actions.length);
+	await page.locator(".reuse").click();
+	assert.equal(await input.inputValue(), "Question");
+	assert.equal(await page.evaluate(() => window.actions.length), count);
+	assert.equal(await page.locator("#capture").isDisabled(), true);
+	await notify({ ...state, canCapture: true });
+	await page.locator("#capture").click();
+	await action("capture");
+	const image = await page.evaluate(() => ({ url: document.createElement("canvas").toDataURL(), page: 3 }));
+	await notify({ type: "capture", image });
+	const thumbnails = page.locator("#attachments img");
+	await thumbnails.first().waitFor();
+	assert.match(await thumbnails.first().getAttribute("alt"), /3/);
+	await input.fill("");
+	await page.locator("#settings").click();
+	await page.locator("#model").selectOption("other");
+	assert.equal(await page.locator("#send").isDisabled(), true);
+	assert.equal(await page.locator("#imageWarning").isVisible(), true);
+	await page.locator("#model").selectOption("test");
+	await page.keyboard.press("Escape");
+	assert.equal(await page.locator("#send").isEnabled(), true);
+	assert.equal(await thumbnails.count(), 1);
+	await input.evaluate(async node => {
+		const canvas = document.createElement("canvas");
+		canvas.width = 3000;
+		const blob = await new Promise(resolve => canvas.toBlob(resolve));
+		const clipboardData = new DataTransfer();
+		clipboardData.items.add(new File([blob], "shot.png", { type: "image/png" }));
+		node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
+	});
+	await thumbnails.nth(1).waitFor();
+	assert.equal(await thumbnails.nth(1).evaluate(async el => { await el.decode(); return el.naturalWidth; }), 2048);
+	await notify({ type: "capture", image });
+	await page.locator("#attachments .remove-image").last().click();
+	await input.press("Enter");
+	const withImages = await action("ask");
+	assert.ok(withImages.question.length);
+	assert.equal(withImages.images.length, 2);
+	assert.deepEqual(withImages.images[0], image);
+	assert.match(withImages.images[1].url, /^data:image\/png;base64,/);
+	assert.equal(await thumbnails.count(), 0);
+	await notify({ ...state, sessions: [{ id: "a", title: "A", messages: [
+		{ role: "user", text: withImages.question, images: withImages.images }
+	] }] });
+	await page.locator(".user img").first().click();
+	await page.locator("#preview img").waitFor();
+	await page.keyboard.press("Escape");
+	await page.locator("#preview").waitFor({ state: "hidden" });
+	await page.setViewportSize({ width: 280, height: 530 });
+	for (let i = 0; i < 5; i++) await notify({ type: "capture", image });
+	await page.locator("#error").waitFor();
+	assert.equal(await thumbnails.count(), 4);
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+	await notify({ ...state, active: "b" });
+	await thumbnails.first().waitFor({ state: "detached" });
+	assert.equal(await page.locator("#send").isDisabled(), true);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await notify({ ...state, title: "A long paper title ".repeat(15), sessions: [
+		{ id: "a", title: "Discussion", messages: [
+			{ role: "user", text: "Question" },
+			{ role: "assistant", text: "A long answer. ".repeat(500) }
+		] }
+	] });
+	const messages = page.locator("#messages");
+	await page.waitForFunction(() => document.querySelector(".assistant")?.textContent.length > 3000);
+	await messages.evaluate(el => { el.scrollTop = 0; });
+	await page.locator("#latest").click();
+	await page.waitForFunction(() => {
+		const el = document.getElementById("messages");
+		return el.scrollHeight - el.scrollTop - el.clientHeight < 5;
+	});
+	for (const [trigger, panel] of [["#settings", "#settingsPanel"], ["#history", "#historyPanel"]]) {
+		await page.locator(trigger).click();
+		const bounds = await page.locator(panel).boundingBox();
+		assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 280 && bounds.y >= 0 && bounds.y + bounds.height <= 530);
+		await page.keyboard.press("Escape");
+	}
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+	await page.locator("#close").click();
+	await action("close");
+	assert.deepEqual(errors, []);
+}
+
+chromium.launch().then(async browser => {
+	try {
+		await checkChat(browser);
+	}
+	finally {
+		await browser.close();
+	}
+});
