@@ -1,0 +1,33 @@
+#research { width: 34px; height: 34px; border-radius: 50%; font: 25px/1 system-ui; padding: 0 0 3px; }
+#researchPanel {
+	bottom: min(calc(100% - 4px), 30vh); left: var(--gutter);
+	width: min(410px, 100% - 2 * var(--gutter)); padding: 0 10px 10px; z-index: 3;
+	scroll-padding-top: 54px; scrollbar-width: thin;
+}
+.research-tabs {
+	position: sticky; top: 0; z-index: 1; background: var(--paper);
+	border-bottom: 1px solid var(--line); padding: 8px 0; margin-bottom: 8px;
+}
+.research-tabs button:not(:last-child) { flex: 1; }
+.research-tabs button:last-child { font-size: 19px; line-height: 1; }
+#researchContent { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+#researchContent :is(input:not([type=checkbox]), textarea) {
+	border: none; background: var(--soft); width: 100%; padding: 7px 10px; border-radius: 9px; min-width: 0;
+}
+#researchContent textarea:focus { box-shadow: inset 0 0 0 1px var(--accent); }
+#researchContent label { display: flex; align-items: center; justify-content: space-between; min-height: 38px; }
+#researchContent input[type=checkbox], #reuseImages { width: 18px; height: 18px; accent-color: var(--accent); }
+#researchContent .research-item {
+	display: block; width: 100%; min-width: 0; flex: 1; text-align: left; color: var(--ink);
+	padding: 6px 9px; overflow-wrap: anywhere;
+}
+#researchContent .highlight { color: var(--accent); background: var(--tint); }
+#sourceResults { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; color: var(--muted); }
+#sourceResults .research-item { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.research-groups { justify-content: space-between; }
+.research-groups select { flex: 1; }
+#sourceChips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 14vh; overflow: auto; scrollbar-width: thin; }
+#sourceChips:not(:empty) { padding: 3px 4px 7px; }
+#sourceChips button { display: flex; gap: 5px; background: var(--soft); padding: 3px 9px; font-size: 14px; min-height: 29px; max-width: min(100%, 17em); }
+#sourceChips button:hover, #sourceChips button[aria-label="修改阅读范围"] { background: var(--tint); color: var(--accent); }
+#sourceChips span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

@@ -25,15 +25,22 @@
 	let state;
 	let stream;
 	let frame;
+	let editIndex;
+	let noticeTimeout;
+	const research = window.Research.init({ post, insertPrompt });
+	const search = element("searchHistory");
+	const tooltip = element("citationPreview");
+	const current = () => state.sessions.find(s => s.id === state.active);
+	const history = () => current()?.messages ?? [];
 
 	// Only the renderer creates interactive markup. Paper text cannot load remote resources.
 	const markdown = markdownit({ breaks: true }).disable(["link", "image", "autolink"]);
 	markdown.inline.ruler.before("escape", "paper", (parser, silent) => {
 		const start = parser.pos;
 		const source = parser.src;
-		const marker = /^(?:\[p\.\s*(\d{1,6})\]|\$\$?|\\[([])/i.exec(source.slice(start));
+		const marker = /^(?:\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\]|\$\$?|\\[([])/i.exec(source.slice(start));
 		if (!marker) return false;
-		const [open, page] = marker;
+		const [open, sourceID, page] = marker;
 		let end = start + open.length;
 		if (page) {
 			const match = /^⟦([^⟧\n]{1,500})⟧/u.exec(source.slice(end, parser.posMax));
@@ -41,7 +48,7 @@
 			if (!silent) {
 				const token = parser.push("page", "", 0);
 				token.content = page;
-				token.meta = match?.[1];
+				token.meta = { quote: match?.[1], source: Number(sourceID || 1) };
 			}
 		}
 		else {
@@ -60,9 +67,10 @@
 	});
 	markdown.renderer.rules.page = (tokens, i) => {
 		const page = Number(tokens[i].content);
-		const quote = tokens[i].meta;
+		const { quote, source } = tokens[i].meta;
 		const anchor = quote ? ' data-quote="' + markdown.utils.escapeHtml(quote) + '"' : "";
-		return '<button' + anchor + ' data-page="' + page + '" title="跳到 PDF 第 ' + page + ' 页">[p. ' + page + ']</button>';
+		const label = (source > 1 ? "S" + source + " " : "") + "p. " + page;
+		return '<button' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
 	};
 	markdown.renderer.rules.formula = (tokens, i) => katex.renderToString(tokens[i].content, {
 		output: "mathml", displayMode: tokens[i].block, throwOnError: false, trust: false, maxSize: 20
@@ -87,7 +95,7 @@
 	}
 
 	function copyButton(text) {
-		text = text.replace(/(\[p\.\s*\d{1,6}\])⟦[^⟧\n]{1,500}⟧/gi, "$1");
+		text = text.replace(/(\[(?:S(\d{1,4})\s+)?p\.\s*\d{1,6}\])⟦[^⟧\n]{1,500}⟧/gi, "$1");
 		const button = actionButton("copy", "复制 Markdown 原文");
 		button.setAttribute("aria-live", "polite");
 		button.onclick = async () => {
@@ -112,7 +120,7 @@
 			}
 			catch {
 				const range = document.createRange();
-				range.selectNodeContents(button.previousElementSibling);
+				range.selectNodeContents(button.parentNode.previousElementSibling);
 				window.getSelection().removeAllRanges();
 				window.getSelection().addRange(range);
 				button.textContent = "已选中，请手动复制";
@@ -129,6 +137,7 @@
 		question.value = question.value ? question.value + "\n" + prompt : prompt;
 		question.focus();
 		question.setSelectionRange(question.value.length, question.value.length);
+		saveDraft();
 		resizeQuestion();
 		updateSend();
 	}
@@ -162,7 +171,7 @@
 	preview.onclose = () => enlarged.removeAttribute("src");
 	enlarged.onclick = () => enlarged.classList.toggle("zoom");
 
-	function thumbnail(image, removable) {
+	function thumbnail(image, removable, index, imageIndex) {
 		const tile = document.createElement("div");
 		tile.className = "thumbnail";
 		const button = document.createElement("button");
@@ -172,9 +181,15 @@
 		img.src = image.url;
 		button.append(img);
 		if (image.page) {
-			const badge = document.createElement("span");
+			const badge = document.createElement(removable ? "span" : "button");
 			badge.textContent = "p. " + image.page;
-			button.append(badge);
+			if (removable) button.append(badge);
+			else {
+				badge.className = "image-page";
+				badge.title = "定位到截图原文";
+				badge.onclick = () => post("imagePage", { index, imageIndex });
+				tile.append(badge);
+			}
 		}
 		button.onclick = () => {
 			enlarged.classList.remove("zoom");
@@ -182,7 +197,7 @@
 			enlarged.alt = img.alt;
 			preview.showModal();
 		};
-		tile.append(button);
+		tile.prepend(button);
 		if (removable) {
 			const remove = document.createElement("button");
 			remove.type = "button";
@@ -193,6 +208,7 @@
 			remove.onclick = () => {
 				images.splice(images.indexOf(image), 1);
 				tile.remove();
+				saveDraft(true);
 				element("error").textContent = state.error || "";
 				updateSend();
 				question.focus();
@@ -215,6 +231,7 @@
 		else {
 			element("error").textContent = state.error || "";
 			images.push(image);
+			saveDraft(true);
 			attachments.append(thumbnail(image, true));
 			updateSend();
 			question.focus();
@@ -237,7 +254,7 @@
 	}
 
 	document.addEventListener("paste", async event => {
-		if (!state || event.target === name || preview.open) return;
+		if (!state || event.target.closest("input, dialog") || preview.open) return;
 		const files = [...event.clipboardData.files].filter(file => /^image\/(png|jpeg)$/.test(file.type));
 		if (!files.length) return;
 		event.preventDefault();
@@ -268,9 +285,91 @@
 		}
 	});
 
-	function append(role, text, complete = false, pictures = []) {
+	// Rendered selections can span bold text, links to pages or line breaks.
+	// Recover a contiguous Markdown slice, never a guessed full answer.
+	function selectedMarkdown(selection, text) {
+		const selected = selection.toString().trim();
+		if (selected && text.includes(selected)) return selected;
+		const fragment = selection.getRangeAt(0).cloneContents();
+		if (fragment.querySelector("math, .katex")) return;
+		const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+		let start = -1;
+		let end = 0;
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			const part = node.textContent.trim();
+			if (!part) continue;
+			const offset = text.indexOf(part, end);
+			if (offset < 0) return;
+			if (start < 0) start = offset;
+			else if (!/^[\s*_~`#>]*$/.test(text.slice(end, offset))) return;
+			end = offset + part.length;
+		}
+		if (start >= 0) return text.slice(start, end);
+	}
+
+	function messageActions(index, text) {
+		const bar = document.createElement("div");
+		bar.className = "row answer-actions";
+		const retry = actionButton("retry", "重新生成并保留原回答");
+		retry.onclick = () => post("retry", { index, model: model.value, effort: effort.value });
+		retry.disabled = !model.value || state.busy;
+		const branch = actionButton("branch", "从这里新建分支");
+		branch.onclick = () => post("branch", { index });
+		branch.disabled = state.busy;
+		const note = actionButton("note", "将回答或选中内容保存为 Zotero 笔记");
+		note.onmousedown = event => event.preventDefault();
+		note.onclick = () => {
+			const selection = window.getSelection();
+			const answer = bar.previousElementSibling;
+			if (selection.isCollapsed) return post("note", { index });
+			const inside = answer.contains(selection.anchorNode) && answer.contains(selection.focusNode);
+			const snippet = inside && selectedMarkdown(selection, text);
+			if (snippet) post("note", { index, selection: snippet });
+			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
+		};
+		bar.append(copyButton(text), retry, branch, note);
+		return bar;
+	}
+
+	function sourceList(message, index) {
+		const { sources = [], warnings = [] } = message;
+		if (!sources.length && !warnings.length) return;
+		const details = document.createElement("details");
+		details.className = "sources";
+		details.dataset.index = index;
+		const summary = document.createElement("summary");
+		summary.textContent = "来源 " + sources.length + (warnings.length ? " · 有提示" : "");
+		details.append(summary);
+		for (const warning of warnings) {
+			const line = document.createElement("blockquote");
+			line.textContent = warning;
+			details.append(line);
+		}
+		sources.forEach((source, i) => {
+			const row = document.createElement("section");
+			row.textContent = "S" + (i + 1) + " · " + source.title;
+			row.append(document.createElement("br"));
+			for (const page of source.pages || []) {
+				const button = document.createElement("button");
+				button.textContent = "p. " + page;
+				button.dataset.page = page;
+				button.dataset.source = i + 1;
+				row.append(button);
+			}
+			for (const excerpt of source.excerpts || []) {
+				const quote = document.createElement("blockquote");
+				quote.textContent = "p. " + excerpt.page + " · " + excerpt.text;
+				row.append(quote);
+			}
+			details.append(row);
+		});
+		messages.append(details);
+	}
+
+	function append(role, text, index, complete = false, pictures = []) {
 		const node = document.createElement("div");
 		node.className = role;
+		node.dataset.index = index;
 		if (role === "assistant") {
 			renderAnswer(node, text);
 			messages.append(node);
@@ -287,13 +386,23 @@
 			if (pictures.length) {
 				const gallery = document.createElement("div");
 				gallery.className = "images";
-				gallery.append(...pictures.map(image => thumbnail(image, false)));
+				gallery.append(...pictures.map((image, i) => thumbnail(image, false, index, i)));
 				node.prepend(gallery);
 			}
-			row.append(reuse, node);
+			const revise = actionButton("revise", "编辑问题并创建分支");
+			revise.disabled = state.busy;
+			revise.onclick = () => {
+				restoreDraft({ text, images: pictures, editIndex: index });
+				saveDraft(true);
+				question.focus();
+			};
+			row.append(revise, reuse, node);
 			messages.append(row);
 		}
-		if (role === "assistant" && complete) messages.append(copyButton(text));
+		if (role === "assistant" && complete) {
+			messages.append(messageActions(index, text));
+			sourceList(history()[index], index);
+		}
 		return node;
 	}
 
@@ -303,10 +412,11 @@
 		stream = null;
 		const pinned = changed || atBottom();
 		messages.replaceChildren();
-		const history = state.sessions.find(s => s.id === state.active)?.messages ?? [];
-		for (const message of history) {
-			const complete = !state.busy || message !== history.at(-1);
-			append(message.role, message.text, complete, message.images);
+		tooltip.hidden = true;
+		const turns = history();
+		for (const [index, message] of turns.entries()) {
+			const complete = !state.busy || message !== turns.at(-1);
+			append(message.role, message.text, index, complete, message.images);
 			if (complete && message.interrupted) {
 				const label = document.createElement("div");
 				label.className = "byline";
@@ -315,13 +425,13 @@
 			}
 		}
 		if (state.busy) {
-			const last = history.at(-1);
+			const last = turns.at(-1);
 			stream = last?.role === "assistant"
 				? { node: messages.lastChild, text: last.text }
-				: { node: append("assistant", ""), text: "" };
+				: { node: append("assistant", "", turns.length), text: "" };
 		}
-		else if (!history.length) messages.append(starters());
-		if (pinned) messages.scrollTop = history.length ? messages.scrollHeight : 0;
+		else if (!turns.length) messages.append(starters());
+		if (pinned) messages.scrollTop = turns.length ? messages.scrollHeight : 0;
 		updateLatest();
 	}
 
@@ -344,7 +454,7 @@
 	function flush() {
 		frame = null;
 		const pinned = atBottom();
-		renderAnswer(stream.node, stream.text.replace(/(\[p\.\s*\d{1,6}\])⟦[^⟧\n]{0,500}$/i, "$1"));
+		renderAnswer(stream.node, stream.text.replace(/(\[(?:S(\d{1,4})\s+)?p\.\s*\d{1,6}\])⟦[^⟧\n]{0,500}$/i, "$1"));
 		if (pinned) messages.scrollTop = messages.scrollHeight;
 		updateLatest();
 	}
@@ -361,6 +471,7 @@
 		const unsupported = images.length && state?.models.find(item => item.id === model.value)?.supportsImages === false;
 		element("imageWarning").hidden = !unsupported;
 		send.disabled = !state || state.busy || !model.value || pasting || unsupported || (!images.length && !question.value.trim());
+		capture.hidden = !state?.canCapture;
 		capture.disabled = !state?.canCapture || state.busy || pasting || images.length >= maxImages;
 		capture.title = state?.canCapture ? "框选截图，也可直接粘贴图片" : "打开 PDF 后可框选截图，也可直接粘贴图片";
 	}
@@ -375,10 +486,12 @@
 	}
 
 	function editing(enabled) {
-		session.hidden = rename.hidden = enabled;
+		element("historyTools").hidden = enabled;
+		element("confirmDelete").hidden = true;
+		search.hidden = session.hidden = enabled;
 		edit.hidden = !enabled;
 		if (enabled) {
-			name.value = session.selectedOptions[0].text;
+			name.value = current().title;
 			name.select();
 		}
 	}
@@ -402,7 +515,12 @@
 			openButton = button;
 			button.setAttribute("aria-expanded", "true");
 			panel.hidden = false;
-			panel.querySelector("select:enabled")?.focus();
+			if (id === "history") {
+				search.value = "";
+				showHistory();
+				search.focus();
+			}
+			else panel.querySelector("select:enabled")?.focus();
 		};
 	}
 	function outside(event) {
@@ -412,31 +530,102 @@
 	document.addEventListener("click", outside);
 	document.addEventListener("focusin", outside);
 	document.addEventListener("keydown", event => {
-		if (event.key === "Escape") dismiss(true);
+		if (event.key === "Escape") {
+			tooltip.hidden = true;
+			dismiss(true);
+		}
 	});
 
-	function resetDraft() {
-		images = [];
-		attachments.replaceChildren();
-		question.value = "";
-		resizeQuestion();
+	function saveDraft(withImages = false) {
+		if (state?.active) post("draft", {
+			id: state.active, text: question.value, editIndex, ...(withImages ? { images } : {})
+		});
 	}
+
+	function restoreDraft(draft = {}) {
+		images = [...(draft?.images ?? [])];
+		attachments.replaceChildren(...images.map(image => thumbnail(image, true)));
+		question.value = draft?.text || "";
+		editIndex = draft?.editIndex;
+		element("revision").hidden = !Number.isInteger(editIndex);
+		resizeQuestion();
+		updateSend();
+	}
+
+	element("cancelRevision").onclick = () => {
+		restoreDraft();
+		saveDraft(true);
+	};
+
+	function showHistory(ids) {
+		if (!state) return;
+		const groups = new Map(["置顶", "今天", "近七天", "更早"].map(label => {
+			const group = document.createElement("optgroup");
+			group.label = label;
+			return [label, group];
+		}));
+		const today = new Date().setHours(0, 0, 0, 0);
+		let count = 0;
+		for (const item of state.sessions) {
+			if (ids && !ids.includes(item.id)) continue;
+			const group = item.pinned ? "置顶" : item.updated >= today ? "今天"
+				: item.updated >= today - 6 * 86400000 ? "近七天" : "更早";
+			const option = new Option(item.title || "新会话", item.id);
+			option.title = option.text;
+			groups.get(group).append(option);
+			count++;
+		}
+		const populated = [...groups.values()].filter(group => group.childElementCount);
+		session.replaceChildren(...populated);
+		session.size = Math.min(10, Math.max(2, count + populated.length));
+		session.value = state.active;
+		element("noResults").hidden = count > 0;
+		element("activeTitle").textContent = current()?.title || "新会话";
+		const pin = element("pin");
+		pin.setAttribute("aria-pressed", !!current()?.pinned);
+		pin.title = current()?.pinned ? "取消置顶" : "置顶会话";
+		pin.setAttribute("aria-label", pin.title);
+		pin.disabled = element("deleteSession").disabled = session.disabled = rename.disabled = state.busy || !current();
+	}
+
+	search.oninput = () => {
+		const query = search.value.trim();
+		if (query) post("searchHistory", { query });
+		else showHistory();
+	};
+	element("pin").onclick = () => post("pin", { id: state.active });
+	element("deleteSession").onclick = () => {
+		element("historyTools").hidden = true;
+		element("confirmDelete").hidden = false;
+		element("cancelDelete").focus();
+	};
+	element("cancelDelete").onclick = () => editing(false);
+	element("deleteNow").onclick = () => {
+		post("delete", { id: state.active });
+		dismiss(true);
+	};
 
 	function render(next) {
 		const changed = state?.active !== next.active;
 		const restore = changed || !state?.models.length;
 		state = next;
-		if (changed) resetDraft();
+		if (changed) restoreDraft(state.draft);
+		research.render(state);
+		element("alwaysOnTop").hidden = !state.floating;
+		element("alwaysOnTop").disabled = element("float").disabled = state.busy;
+		element("alwaysOnTop").setAttribute("aria-pressed", !!state.alwaysOnTop);
+		element("float").title = state.floating ? "返回侧栏" : "在独立窗口打开";
+		element("float").setAttribute("aria-label", element("float").title);
 		element("title").textContent = element("title").title = state.title;
 		element("error").textContent = state.error || "";
 		element("status").textContent = state.busy ? "正在分析论文…"
 			: !state.models.length && !state.error ? "正在连接…" : "";
 		element("selection").hidden = !state.selection;
 		element("selection").querySelector("blockquote").textContent = state.selection;
-		session.replaceChildren(...state.sessions.map(s => new Option(s.title || "新会话", s.id)));
-		session.size = Math.min(6, Math.max(2, state.sessions.length));
-		session.value = state.active;
-		session.disabled = rename.disabled = state.busy || !state.sessions.length;
+		showHistory();
+		if (openButton === element("history") && search.value.trim()) search.oninput();
+		element("memory").hidden = !state.memory;
+		element("memory").querySelector("div").textContent = state.memory || "";
 		if (changed || state.busy) editing(false);
 		element("new").disabled = element("clearSelection").disabled = state.busy;
 		const previous = restore ? state.preferredModel : model.value;
@@ -454,16 +643,50 @@
 
 	window.addEventListener("message", ({ data }) => {
 		if (data?.type === "state") render(data);
+		else if (data?.type === "restoreDraft") restoreDraft(data.draft);
+		else if (data?.type === "historyResults" && data.query === search.value.trim()) showHistory(data.ids);
+		else if (data?.type === "notice") {
+			const notice = element("notice");
+			notice.textContent = data.text;
+			notice.hidden = false;
+			clearTimeout(noticeTimeout);
+			noticeTimeout = setTimeout(() => { notice.hidden = true; }, 3200);
+		}
 		else if (data?.type === "capture" && data.image) addImage(data.image);
 		else if (data?.type === "delta" && stream) {
 			stream.text += data.text;
 			if (!frame) frame = requestAnimationFrame(flush);
 		}
 	});
+	function citationAt(target) {
+		const button = target.closest("button[data-page]");
+		if (!button) return;
+		const { page, source, quote } = button.dataset;
+		const index = Number(button.closest("[data-index]").dataset.index);
+		return { index, page: Number(page), source: Number(source), quote };
+	}
 	messages.addEventListener("click", event => {
-		const citation = event.target.closest("button[data-page]")?.dataset;
-		if (citation) post("page", { page: Number(citation.page), quote: citation.quote });
+		const citation = citationAt(event.target);
+		if (citation) {
+			tooltip.hidden = true;
+			post("page", citation);
+		}
 	});
+	function previewCitation(event) {
+		const citation = citationAt(event.target);
+		if (!citation) return;
+		const { index, source, page, quote } = citation;
+		const paper = history()[index]?.sources?.[source - 1];
+		const text = quote || paper?.excerpts?.find(item => item.page === page)?.text;
+		tooltip.textContent = (paper?.title || (source === 1 ? state.title : "S" + source)) + " · p. " + page
+			+ (text ? "\n" + text : "");
+		const box = event.target.getBoundingClientRect();
+		tooltip.style.bottom = box.top > window.innerHeight / 2 ? window.innerHeight - box.top + 6 + "px" : "auto";
+		tooltip.style.top = box.top > window.innerHeight / 2 ? "auto" : box.bottom + 6 + "px";
+		tooltip.hidden = false;
+	}
+	for (const event of ["mouseover", "focusin"]) messages.addEventListener(event, previewCitation);
+	for (const event of ["mouseout", "focusout", "scroll"]) messages.addEventListener(event, () => { tooltip.hidden = true; });
 	capture.onclick = () => post("capture");
 	model.onchange = () => updateEffort();
 	session.onchange = () => {
@@ -481,17 +704,19 @@
 		post("rename", { title: name.value.trim() });
 		dismiss(true);
 	};
-	for (const id of ["new", "close", "clearSelection"]) element(id).onclick = () => post(id);
+	for (const id of ["new", "close", "clearSelection", "float", "alwaysOnTop"]) element(id).onclick = () => post(id);
 	stop.onclick = () => {
 		stop.disabled = true;
 		post("stop");
 	};
 	question.oninput = () => {
+		saveDraft();
 		resizeQuestion();
 		updateSend();
 	};
 	window.addEventListener("resize", resizeQuestion);
 	question.onkeydown = event => {
+		if (event.defaultPrevented) return;
 		if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
 			event.preventDefault();
 			if (!send.disabled) question.form.requestSubmit();
@@ -501,12 +726,12 @@
 		event.preventDefault();
 		if (send.disabled) return;
 		post("ask", {
+			...(Number.isInteger(editIndex) ? { editIndex } : {}),
 			question: question.value.trim() || "请结合论文解释附图中的内容。",
 			...(images.length ? { images } : {}),
 			model: model.value, effort: effort.value, full: element("full").checked
 		});
-		resetDraft();
-		updateSend();
+		restoreDraft();
 		question.focus();
 	};
 	post("ready");

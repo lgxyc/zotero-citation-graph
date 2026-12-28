@@ -37,7 +37,8 @@ async function checkChat(browser) {
 	await notify(state);
 	await page.getByRole("button", { name: "解释选文" }).click();
 	assert.match(await page.locator("#question").inputValue(), /选文/);
-	assert.equal(await page.evaluate(() => window.actions.length), 1);
+	assert.match((await action("draft")).text, /选文/);
+	assert.deepEqual(await page.evaluate(() => window.actions.map(item => item.action)), ["ready", "draft"]);
 	assert.equal(await page.locator("#model").inputValue(), "test");
 	assert.equal(await page.locator("#effort").inputValue(), "high");
 	assert.equal(await page.locator("#session").isVisible(), false);
@@ -109,12 +110,13 @@ async function checkChat(browser) {
 	const count = await page.evaluate(() => window.actions.length);
 	await page.locator(".reuse").click();
 	assert.equal(await input.inputValue(), "Question");
-	assert.equal(await page.evaluate(() => window.actions.length), count);
+	assert.equal((await action("draft")).text, "Question");
+	assert.equal(await page.evaluate(() => window.actions.length), count + 1);
 	assert.equal(await page.locator("#capture").isDisabled(), true);
 	await notify({ ...state, canCapture: true });
 	await page.locator("#capture").click();
 	await action("capture");
-	const image = await page.evaluate(() => ({ url: document.createElement("canvas").toDataURL(), page: 3 }));
+	const image = await page.evaluate(() => ({ url: document.createElement("canvas").toDataURL(), page: 3, rect: [20, 10, 300, 200] }));
 	await notify({ type: "capture", image });
 	const thumbnails = page.locator("#attachments img");
 	await thumbnails.first().waitFor();
@@ -150,6 +152,8 @@ async function checkChat(browser) {
 	await notify({ ...state, sessions: [{ id: "a", title: "A", messages: [
 		{ role: "user", text: withImages.question, images: withImages.images }
 	] }] });
+	await page.locator(".image-page").first().click();
+	assert.deepEqual(await action("imagePage"), { type: "chat", action: "imagePage", index: 0, imageIndex: 0 });
 	await page.locator(".user img").first().click();
 	await page.locator("#preview img").waitFor();
 	await page.keyboard.press("Escape");
@@ -184,6 +188,81 @@ async function checkChat(browser) {
 		await page.keyboard.press("Escape");
 	}
 	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+	await notify({ ...state, active: "b", draft: { text: "Unsaved", images: [image] },
+		floating: true, alwaysOnTop: true, memory: "Short summary",
+		sessions: [state.sessions[0], { id: "b", title: "A long title ".repeat(10), pinned: true, messages: [
+			{ role: "user", text: "Original" },
+			{ role: "assistant", text: "Result **is** clear [S2 p. 4]⟦Second source <b>sentence</b>⟧", sources: [
+				{ title: "First", pages: [3] },
+				{ title: "Second", pages: [4], excerpts: [{ page: 4, text: "An excerpt" }] }
+			] }
+		] }]
+	});
+	await page.locator("#alwaysOnTop").waitFor();
+	assert.equal(await input.inputValue(), "Unsaved");
+	assert.equal(await thumbnails.count(), 1);
+	assert.equal(await page.locator("#alwaysOnTop").getAttribute("aria-pressed"), "true");
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+	await page.locator("#alwaysOnTop").click();
+	await action("alwaysOnTop");
+	await page.locator("#float").click();
+	await action("float");
+	await page.locator("#history").click();
+	assert.ok(await page.locator("#historyPanel").evaluate(node => node.scrollWidth <= node.clientWidth));
+	assert.equal(await page.locator("#session optgroup").first().getAttribute("label"), "置顶");
+	await page.locator("#searchHistory").fill("Result");
+	assert.equal((await action("searchHistory")).query, "Result");
+	await notify({ type: "historyResults", query: "Result", ids: ["b"] });
+	await notify({ type: "historyResults", query: "Res", ids: [] });
+	await page.waitForFunction(() => document.querySelector("#session").options.length === 1);
+	assert.equal(await page.locator("#session").inputValue(), "b");
+	await page.locator("#pin").click();
+	assert.equal((await action("pin")).id, "b");
+	await page.locator("#deleteSession").click();
+	await page.locator("#cancelDelete").click();
+	await page.keyboard.press("Escape");
+	const source = page.locator(".assistant [data-page]");
+	await source.hover();
+	await page.locator("#citationPreview").waitFor();
+	assert.match(await page.locator("#citationPreview").innerText(), /Second source <b>sentence/);
+	assert.equal(await page.locator("#citationPreview b").count(), 0);
+	await source.click();
+	assert.deepEqual(await action("page"), { type: "chat", action: "page", index: 1, source: 2, page: 4,
+		quote: "Second source <b>sentence</b>" });
+	await page.locator(".sources summary").click();
+	assert.match(await page.locator(".sources").innerText(), /An excerpt/);
+	await page.locator(".retry").click();
+	assert.equal((await action("retry")).index, 1);
+	await page.locator(".branch").click();
+	assert.equal((await action("branch")).index, 1);
+	await page.locator(".assistant p").evaluate(node => {
+		const range = document.createRange();
+		range.selectNodeContents(node.firstChild);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(range);
+	});
+	await page.locator(".note").click();
+	assert.equal((await action("note")).selection.trim(), "Result");
+	await page.locator(".assistant p").evaluate(node => {
+		const range = document.createRange();
+		range.setStart(node.firstChild, 0);
+		range.setEnd(node.childNodes[2], 6);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(range);
+	});
+	await page.locator(".note").click();
+	await page.waitForFunction(() => window.actions.filter(item => item.action === "note").length === 2);
+	assert.equal((await action("note")).selection, "Result **is** clear");
+	await page.locator(".revise").click();
+	assert.equal(await input.inputValue(), "Original");
+	await input.fill("Updated");
+	await input.press("Enter");
+	assert.equal((await action("ask")).editIndex, 0);
+	await notify({ type: "restoreDraft", draft: { text: "Updated", editIndex: 0 } });
+	await page.locator("#revision").waitFor();
+	assert.equal(await input.inputValue(), "Updated");
+	await page.locator("#cancelRevision").click();
+	assert.equal(await input.inputValue(), "");
 	await page.locator("#close").click();
 	await action("close");
 	assert.deepEqual(errors, []);

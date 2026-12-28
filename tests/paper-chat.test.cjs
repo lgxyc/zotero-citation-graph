@@ -16,6 +16,7 @@ function fixture(Capture) {
 	};
 	let serial = 0;
 	const win = {
+		setTimeout, clearTimeout,
 		Zotero_Tabs: { selectedType: "reader" },
 		addEventListener() {}, removeEventListener() {},
 		document: {
@@ -26,11 +27,12 @@ function fixture(Capture) {
 			})
 		}
 	};
-	const { Panel, chat } = vm.runInNewContext(readFileSync("src/paper-chat.js", "utf8") + "\n({ Panel: PaperPanel, chat: PaperChat })", {
+	const { Panel, chat } = vm.runInNewContext(readFileSync("src/chat-memory.js", "utf8") + "\n" + readFileSync("src/paper-chat.js", "utf8") + "\n({ Panel: PaperPanel, chat: PaperChat })", {
 		Capture, PathUtils: { profileDir: "profile", join: path.join, parent: path.dirname }, IOUtils,
-		Zotero: { Utilities: { randomString: () => String(++serial) }, CitationGraph: { whenLoaded() {} } },
+		Zotero: { Prefs: { get() {} }, Reader: { getByTabID: () => ({ itemID: 10 }) }, Utilities: { randomString: () => String(++serial) }, CitationGraph: { whenLoaded() {} } },
 		ChatDock: { mount() {}, unmount() {} },
-		PaperIndex: { context: async (_, query) => { queries.push(query); return "Sample"; } },
+		Sources: { collections: () => [], resolve: () => [{ key: "B", title: "Second" }],
+			context: async (_, query) => { queries.push(query); return { paper: "Sample", sources: [] }; } },
 		CodexClient: class {
 			models() { return [{ id: "example", efforts: ["low", "high"] }]; }
 			ask() { return "Answer"; }
@@ -39,7 +41,7 @@ function fixture(Capture) {
 	});
 	return {
 		async open(key) {
-			const panel = new Panel(win, { key, libraryID: 1, getField: () => key }, "selected phrase");
+			const panel = new Panel(win, { id: 10, key, libraryID: 1, getField: () => key }, "selected phrase");
 			await panel.start(chat.pending);
 			return panel;
 		},
@@ -164,4 +166,64 @@ test("capture belongs to the current session and stops on switch or close", asyn
 	await panel.handle({ action: "capture" });
 	panel.close();
 	assert.equal(cancelled, 2);
+});
+
+test("draft images, pins, sources and options persist across an immediate close and branch independently", async () => {
+	const { open, state } = fixture();
+	let panel = await open("FIRST");
+	const id = state().active;
+	await panel.handle({ action: "add", ids: [11] });
+	await panel.handle({ action: "options", options: { range: "pages", pages: "1-3" } });
+	await panel.handle({ action: "pin", id });
+	await panel.handle({ action: "draft", id, text: "Q", images: [{ url: png }] });
+	await panel.handle({ action: "draft", id, text: "Question" });
+	panel.close();
+	panel = await open("FIRST");
+	assert.equal(state().draft.images[0].url, png);
+	assert.equal(state().draft.text, "Question");
+	assert.equal(state().sessions[0].pinned, true);
+	assert.equal(state().sources[0].key, "B");
+	await panel.handle(request);
+	assert.equal(state().draft, undefined);
+	await panel.handle({ action: "remove", key: "*" });
+	await panel.handle({ action: "retry", index: 1, model: "example" });
+	assert.notEqual(state().active, id);
+	assert.equal(state().sources[0].key, "B");
+	assert.equal(state().options.pages, "1-3");
+	await panel.handle({ ...request, question: "New text", editIndex: 0 });
+	assert.equal(panel.current.messages.length, 2);
+	await panel.handle({ action: "searchHistory", query: "new TEXT" });
+	assert.equal(state().ids.length, 1);
+	await panel.handle({ action: "delete", id: state().ids[0] });
+	await panel.handle({ action: "switch", id });
+	assert.equal(panel.current.messages[0].text, "Compare");
+	assert.equal(panel.current.sources.length, 0);
+	await panel.handle({ action: "branch", index: 0 });
+	assert.equal(panel.current.messages.length, 1);
+});
+
+test("summary is persisted but never copied to an earlier fork", async () => {
+	const { open, state } = fixture();
+	const panel = await open("FIRST");
+	for (let i = 0; i < 8; i++) await panel.handle(request);
+	assert.equal(state().memory, "Answer");
+	assert.equal(panel.current.messages.length, 16);
+	await panel.handle({ action: "branch", index: 0 });
+	assert.equal(state().memory, undefined);
+});
+
+test("note export escapes untrusted text and links the cited PDF in its library", async () => {
+	let saved;
+	const notes = vm.runInNewContext(readFileSync("src/chat-notes.js", "utf8") + "\nChatNotes", {
+		Zotero: { Libraries: { userLibraryID: 1 }, Item: class {
+			setNote(html) { this.html = html; }
+			async saveTx() { saved = this; }
+		} }
+	});
+	const message = { role: "assistant", text: "<img> $x$ [S2 p. 3]⟦quote⟧", sources: [{}, { title: "A & B", key: "OTHER", pages: [3] }] };
+	const pdf = { libraryID: 1, parentItem: { id: 5 } };
+	await notes.save(pdf, message);
+	assert.equal(saved.parentID, 5);
+	assert.match(saved.html, /&lt;img&gt;.*class="math".*OTHER\?page=3.*A &amp; B/);
+	await assert.rejects(notes.save(pdf, message, "unrelated"));
 });

@@ -80,20 +80,20 @@ var Passage = (() => {
 		layer.animate(frames, timing);
 	}
 
-	async function open(attachment, page, quote) {
+	async function open(attachment, page, quote, rect) {
 		const request = ++generation;
 		overlay?.remove();
 		overlay = null;
 		const pageIndex = page - 1;
 		const reader = await Zotero.Reader.open(attachment.id, { pageIndex });
-		if (!reader || !quote || request !== generation) return;
+		if (!reader || (!quote && !rect) || request !== generation) return;
 		try {
 			await reader._initPromise;
 			const view = reader._internalReader._lastView || reader._internalReader._primaryView;
 			await view.initializedPromise;
 			if (request !== generation) return;
-			await view._ensureBasicPageData(pageIndex);
-			const rects = locate(view._pdfPages[pageIndex].chars, quote);
+			if (!rect) await view._ensureBasicPageData(pageIndex);
+			const rects = rect ? [rect] : locate(view._pdfPages[pageIndex].chars, quote);
 			if (!rects.length || request !== generation) return;
 			const viewer = view._iframeWindow.PDFViewerApplication.pdfViewer;
 			const target = viewer.getPageView(pageIndex);

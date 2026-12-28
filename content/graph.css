@@ -370,3 +370,15 @@ button.btn.paper-action {
 
 .floating { background: transparent; }
 .floating #paper-preview { position: static; width: 100%; }
+
+#research {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 10px var(--inset);
+  border-top: 1px solid var(--rule); background: var(--panel);
+}
+#research button { flex: 1 0 auto; padding: 6px 8px; color: var(--accent); }
+#research #ask-compare:enabled { background: var(--accent); color: var(--panel); }
+#research button:disabled { cursor: default; color: var(--muted); }
+#research [role=alert] { flex-basis: 100%; color: var(--exclude); }
+.node.comparing { opacity: 1; }
+.node.comparing circle.halo { opacity: 1; stroke: var(--accent); stroke-width: 3px; }
+.node.comparing text.t { opacity: 1; fill: var(--accent); }

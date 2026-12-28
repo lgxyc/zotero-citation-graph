@@ -84,7 +84,15 @@ var Capture = {
 			catch (error) {
 				return finish(null, error);
 			}
-			finish({ page, url });
+			const viewport = viewer.getPageView(page - 1)?.viewport;
+			const image = { page, url };
+			if (viewport) {
+				const point = (x, y) => viewport.convertToPdfPoint((x - rect.left) / rect.width * viewport.width,
+					(y - rect.top) / rect.height * viewport.height);
+				const [x1, y1] = point(left, top), [x2, y2] = point(left + width, top + height);
+				image.rect = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+			}
+			finish(image);
 		});
 		layer.addEventListener("keydown", event => {
 			if (event.key === "Escape") {

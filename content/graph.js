@@ -207,7 +207,7 @@
 	const Full = {
 		host: null,
 		graph: null,
-		state: { authorID: null, hidden: new Set(), active: null, pinned: null },
+		state: { authorID: null, hidden: new Set(), active: null, pinned: null, comparison: null },
 		el: {},
 		sim: null,
 		zoom: null,
@@ -358,6 +358,13 @@
 					</section>
 					</div>
 					<section class="panel" id="panel" hidden></section>
+					<div id="research" role="group" aria-label="跨文献问答" hidden>
+						<button class="btn" id="ask-scope" title="询问当前分类中的全部文献">分类问答</button>
+						<button class="btn" id="ask-related" title="询问当前论文及 Zotero 关联文献">关联问答</button>
+						<button class="btn" id="compare-select" aria-pressed="false" title="在图中点选多篇论文，也可按住 Shift 点击节点">多选对比</button>
+						<button class="btn" id="ask-compare" hidden></button>
+						<div role="alert" hidden></div>
+					</div>
 				</aside>`;
 			this.el = {
 				sidebar: document.getElementById("sidebar"), toggle: document.getElementById("sidebar-toggle"),
@@ -437,7 +444,68 @@
 			if (this.graph) this.fit(true);
 		},
 
+		toggleComparison(node) {
+			this.hideCard();
+			let selected = this.state.comparison;
+			if (!selected) {
+				selected = this.state.comparison = new Set();
+				if (this.state.pinned && this.state.pinned !== node) selected.add(this.state.pinned.id);
+				if (this.el.sidebar.hidden) this.setSidebar(true);
+			}
+			else if (!node) this.state.comparison = null;
+			if (node && !selected.delete(node.id)) selected.add(node.id);
+			this.updateResearch();
+			this.paint();
+		},
+
+		updateResearch() {
+			if (!this.host.openResearch) return;
+			const bar = this.el.research;
+			bar.querySelector("[role=alert]").hidden = true;
+			bar.hidden = !this.nodes.length;
+			const selected = this.state.comparison;
+			const toggle = bar.querySelector("#compare-select");
+			toggle.setAttribute("aria-pressed", !!selected);
+			toggle.textContent = selected ? "取消" : "多选对比";
+			bar.querySelector("#ask-scope").hidden = !!selected;
+			bar.querySelector("#ask-related").hidden = !!selected || !this.state.pinned;
+			const compare = bar.querySelector("#ask-compare");
+			compare.hidden = !selected;
+			if (selected) {
+				compare.disabled = selected.size < 2;
+				compare.textContent = compare.disabled ? "请点选至少两篇论文" : "对比 " + selected.size + " 篇论文";
+				compare.title = Array.from(selected, id => this.byID.get(id).title).join("\n");
+			}
+		},
+
+		async askResearch(mode) {
+			if (this.loading) return;
+			const bar = this.el.research;
+			const alert = bar.querySelector("[role=alert]");
+			const selection = this.state.comparison;
+			bar.inert = true;
+			alert.hidden = true;
+			try {
+				if (!await this.host.openResearch(mode, [...(selection || [])])) {
+					alert.textContent = "未找到可用的本地 PDF，请重新选择。";
+					alert.hidden = false;
+				}
+				else if (mode === "compare" && selection === this.state.comparison) this.toggleComparison();
+			}
+			catch (error) {
+				alert.textContent = "无法打开问答，请重试。";
+				alert.hidden = false;
+				this.host.log(String(error));
+			}
+			finally { bar.inert = false; }
+		},
+
 		bindControls() {
+			const bar = this.el.research = document.getElementById("research");
+			bar.querySelector("#compare-select").onclick = () => this.toggleComparison();
+			for (const mode of ["scope", "related", "compare"]) {
+				bar.querySelector("#ask-" + mode).onclick = () => this.askResearch(mode);
+			}
 			this.el.toggle.onclick = () => this.setSidebar(this.el.sidebar.hidden);
 			document.getElementById("reset-all").onclick = () => {
 				if (!this.graph) return;
@@ -467,7 +535,8 @@
 				if (editing) return editing.querySelector("[data-cancel-summary]").click();
 				if (!this.el.card.hidden) return this.hideCard();
 				clearTimeout(this.cardTimer);
-				if (this.playback) this.stopPlayback();
+				if (this.state.comparison) this.toggleComparison();
+				else if (this.playback) this.stopPlayback();
 				else if (this.state.pinned) this.pin(null);
 				else if (this.state.authorID) this.filterAuthor(null);
 			});
@@ -705,12 +774,16 @@
 				this.readTuning(saved);
 				document.getElementById("shared").checked = saved?.shared !== false;
 			}
+			if (this.graph?.current !== graph.current) this.state.comparison = null;
 			this.graph = graph;
 			this.nodes = graph.nodes.map(n => {
 				const venue = venueInfo(n);
 				return { ...n, venueInfo: venue, label: paperLabel(n, venue.label), ...oldPos.get(n.id) };
 			});
 			this.byID = new Map(this.nodes.map(n => [n.id, n]));
+			for (const id of this.state.comparison || []) {
+				if (!this.byID.has(id)) this.state.comparison.delete(id);
+			}
 			this.links = viewLinks(graph.edges, this.byID);
 			this.filters?.disconnect();
 			this.el.search.disabled = false;
@@ -819,7 +892,7 @@
 				.on("drag", (e, d) => { if (this.settings.layout === "timeline") { d.x = e.x; d.y = e.y; this.tick(); return; } d.fx = e.x; d.fy = e.y; })
 				.on("end", e => { if (this.settings.layout === "timeline") return; if (!e.active) this.sim.alphaTarget(0); }));
 			ne.on("mouseenter", (e, d) => {
-				if (editing || this.inCardPath(e)) return;
+				if (this.state.comparison || editing || this.inCardPath(e)) return;
 				this.hideCard();
 				if (e.buttons) return;
 				if (!this.state.pinned) { this.state.active = d; this.paint(); }
@@ -834,6 +907,7 @@
 				.on("click", (e, d) => {
 					e.stopPropagation();
 					if (d.papers) this.filterAuthor(this.state.authorID === d.id ? null : d.id);
+					else if (this.host.openResearch && (this.state.comparison || e.shiftKey)) this.toggleComparison(d);
 					else this.pin(this.state.pinned === d ? null : d);
 				});
 			this.nodeSel = ne.merge(this.nodeSel);
@@ -1159,6 +1233,7 @@
 				.classed("focus-label", n => n === focused)
 				.classed("excluded", n => !match(n))
 				.classed("dim", n => !!a && !nb.has(n));
+			this.nodeSel.classed("comparing", n => this.state.comparison?.has(n.id));
 			const dim = l => a ? l.source !== a && l.target !== a : !match(l.source) && !match(l.target);
 			this.linkSel.classed("boundary", l => match(l.source) !== match(l.target)).classed("highlight", l => l.target === a || l.source === a)
 				.attr("data-relation", l => relationTo(l, this.state.pinned))
@@ -1236,6 +1311,7 @@
 		// ---------------------------------------------------------------- side panel
 		renderPanel(n) {
 			this.host?.focusChatItem?.(n?.id ?? null);
+			this.updateResearch();
 			const panel = this.el.panel, graph = this.graph;
 			this.el.paperTab.disabled = !n;
 			if (!n) {
@@ -1399,6 +1475,7 @@
 		selectItem: id => call("selectItem", id),
 		openPDF: id => call("openPDF", id),
 		openChat: id => call("openChat", id),
+		openResearch: (mode, ids) => call("openResearch", mode, ids),
 		focusChatItem: id => call("focusChatItem", id),
 		openFull: () => call("openFull"),
 		preview: (id, top) => call("preview", id, top),

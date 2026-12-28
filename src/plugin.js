@@ -852,6 +852,25 @@ var CitationGraph = {
 		return true;
 	},
 
+	async openResearch(win, mode, items, current) {
+		const ids = items.map(item => item.id);
+		const prompts = {
+			compare: "请用表格逐篇对比研究问题、关键方法、实验设置、主要结果和局限，注明原文依据。",
+			related: "按发表年份梳理早于、同期和晚于当前论文的关联文献，年份未知的单列。比较研究问题、方法与结论，注明原文依据，不要从年份推断引用关系。",
+			scope: "请梳理这些文献的主要研究方向、代表性方法、分歧和研究空白，注明原文依据。"
+		};
+		if (!Object.hasOwn(prompts, mode) || !ids.length || (mode === "compare" && ids.length < 2)) return false;
+		for (const item of items) {
+			const pdf = await this.localPDF(item);
+			if (!current()) return false;
+			if (!pdf) continue;
+			const options = mode === "related" ? { related: true } : { ids };
+			await PaperChat.open(win, pdf, "", { ...options, prompt: prompts[mode] });
+			return true;
+		}
+		return false;
+	},
+
 	makeHost({ scope, libraryID, rename }) {
 		let self = this;
 		const original = scope;
@@ -887,10 +906,27 @@ var CitationGraph = {
 				if (next === chatItemID) return;
 				chatItemID = next;
 				const win = PaperChat.panel?.frame.ownerGlobal;
-				if (win && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this) PaperChat.shutdown();
+				if (!PaperChat.panel?.floating && win && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this) PaperChat.shutdown();
 			},
 			openPDF: id => self.openPDF(id, papers, libraryID),
 			openChat: id => self.openPDF(id, papers, libraryID, true),
+			async openResearch(mode, selection) {
+				const win = Zotero.getMainWindow();
+				const snapshot = papers;
+				const focus = this.chatItemID;
+				const current = () => papers === snapshot && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this
+					&& (mode !== "related" || focus === this.chatItemID);
+				if (!current()) return false;
+				let ids;
+				if (mode === "scope") ids = [...papers.keys()];
+				else if (mode === "related") ids = [focus];
+				else if (mode === "compare" && Array.isArray(selection)) ids = [...new Set(selection)];
+				else return false;
+				if (!ids.length || ids.some(id => !papers.has(id))) return false;
+				const items = self.regular(await Zotero.Items.getAsync(ids.map(Number)));
+				if (!current() || items.length !== ids.length || items.some(item => item.libraryID !== libraryID)) return false;
+				return self.openResearch(win, mode, items, current);
+			},
 			saveNoteSummary: (id, ...args) => self.saveNoteSummary(papers.get(id), libraryID, ...args),
 			saveDisplay(changes) {
 				let saved;

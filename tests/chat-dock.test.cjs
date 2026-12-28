@@ -44,3 +44,28 @@ test("an attachment arriving after graph selection or tab change cannot open a s
 	await second;
 	assert.deepEqual(opened, []);
 });
+
+test("library comparison ignores a stale PDF when the second selected paper changes", async () => {
+	const { dock, win, plugin, notices } = fixture();
+	win.Zotero_Tabs = { selectedID: "zotero-pane", selectedType: "library" };
+	const paper = id => ({ id, libraryID: 1, isRegularItem: () => true });
+	let selection = [paper(1), paper(2)];
+	win.ZoteroPane.getSelectedItems = () => selection;
+	let comparisons = 0;
+	plugin.openResearch = async (owner, mode, items, current) => {
+		assert.equal(owner, win);
+		assert.equal(mode, "compare");
+		assert.equal(selection, items);
+		await Promise.resolve();
+		if (!current()) return false;
+		comparisons++;
+		return true;
+	};
+	const first = dock.open(win, plugin);
+	selection = [paper(1), paper(3)];
+	await first;
+	assert.equal(comparisons, 0);
+	await dock.open(win, plugin);
+	assert.equal(comparisons, 1);
+	assert.deepEqual(notices, []);
+});

@@ -53,9 +53,9 @@ var ChatDock = {
 				outer?.classList.toggle("citation-graph-active", tab.type === plugin.TAB_TYPE);
 				if (context && tab.type === plugin.TAB_TYPE) context.hidden = false;
 				const current = PaperChat.panel;
-				if (!current) return;
+				if (!current || current.floating) return;
 				if (tab.type === "reader" && current.frame.parentElement?.id === "zotero-context-pane-inner"
-					&& win.Zotero_Tabs._getTab(ids[0]).tab.data.itemID === current.attachment.id) return current.render();
+					&& current.accepts(win.Zotero_Tabs._getTab(ids[0]).tab.data.itemID)) return current.render();
 				close();
 			}
 		}, ["tab"], "citationGraphChat");
@@ -78,6 +78,15 @@ var ChatDock = {
 		const tabs = win.Zotero_Tabs;
 		const id = tabs.selectedID;
 		const graph = plugin._tabs.get(id);
+		if (!graph && tabs.selectedType === "library") {
+			const items = win.ZoteroPane.getSelectedItems();
+			if (items.length > 1 && items.every(item => item.isRegularItem?.() && !item.deleted && item.libraryID === items[0].libraryID)) {
+				const key = items.map(item => item.id).join(",");
+				const current = () => tabs.selectedID === id && this.librarySelection(win) === key;
+				if (!await plugin.openResearch(win, "compare", items, current) && current()) win.alert("所选论文中没有可用的本地 PDF。");
+				return;
+			}
+		}
 		const selected = () => {
 			if (graph) return graph.host.chatItemID;
 			if (tabs.selectedType !== "library") return Zotero.Reader.getByTabID(id)?.itemID;
@@ -92,6 +101,10 @@ var ChatDock = {
 		PaperChat.open(win, pdf, "");
 	},
 
+	librarySelection(win) {
+		return win.ZoteroPane.getSelectedItems().map(item => item.id).join(",");
+	},
+
 	mount(win, frame) {
 		const library = win.Zotero_Tabs.selectedType === "library";
 		const doc = win.document;
@@ -102,10 +115,9 @@ var ChatDock = {
 		let selection;
 		if (library) {
 			deck.parentElement.collapsed = false;
-			const original = win.ZoteroPane.getSelectedItems()[0]?.id;
+			const original = this.librarySelection(win);
 			selection = new win.MutationObserver(() => {
-				const items = win.ZoteroPane.getSelectedItems();
-				if (items.length !== 1 || items[0].id !== original) PaperChat.shutdown();
+				if (this.librarySelection(win) !== original) PaperChat.shutdown();
 			});
 			selection.observe(deck.parentElement, { attributes: true, attributeFilter: ["view-type"] });
 		}

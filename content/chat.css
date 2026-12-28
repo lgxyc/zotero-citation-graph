@@ -61,7 +61,6 @@ option { color: CanvasText; background: Canvas; }
 .empty button { display: flex; align-items: center; justify-content: space-between; border-radius: 14px; padding: 10px 14px; color: var(--ink); border: 1px solid var(--line); }
 .empty button::after { content: "↗"; color: var(--muted); }
 .clipboard-source { position: fixed; left: -100vw; top: 0; }
-.copy { margin: 0 0 14px -5px; }
 .copy svg, .reuse svg { width: 17px; height: 17px; }
 .user-row { justify-content: flex-end; margin: 0 0 18px; align-items: flex-end; }
 .user { min-width: 0; padding: 8px 14px; border-radius: 18px; background: var(--soft); white-space: pre-wrap; }
@@ -122,3 +121,51 @@ textarea { display: block; flex: 1; resize: none; min-width: 0; padding: 5px 0; 
 #preview button { position: sticky; top: 0; left: 100%; font-size: 22px; background: var(--paper); }
 #preview img { display: block; max-width: 90vw; max-height: 80vh; background: white; cursor: zoom-in; }
 #preview img.zoom { max-width: none; max-height: none; cursor: zoom-out; }
+#historyPanel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; }
+#searchHistory {
+	width: 100%; min-width: 0; padding: 7px 10px; border: none;
+	border-radius: 9px; background: var(--soft);
+}
+#session { width: 100%; max-height: 38vh; }
+#session optgroup { font: 600 13px/1.5 system-ui; color: var(--muted); }
+#session option { font: 15px/1.5 system-ui; background: var(--paper); color: var(--ink); }
+#historyTools, #confirmDelete { padding-top: 6px; border-top: 1px solid var(--line); }
+#activeTitle, #confirmDelete span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#deleteNow { color: light-dark(#b72d25, #ffada7); padding-inline: 10px; }
+#noResults { color: var(--muted); text-align: center; padding: 1em; }
+button[aria-pressed=true] { color: var(--accent); background: var(--tint); }
+.answer-actions { margin: 0 0 14px -5px; gap: 2px; }
+.answer-actions button { margin: 0; }
+.answer-actions svg, .revise svg { width: 17px; height: 17px; }
+#revision { padding-left: 8px; justify-content: space-between; color: var(--accent); }
+#notice { text-align: center; padding: 5px; color: var(--accent); }
+#citationPreview {
+	position: fixed; z-index: 5; left: var(--gutter); right: var(--gutter);
+	border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+	background: var(--paper); box-shadow: 0 4px 18px #0002; pointer-events: none;
+	max-height: 36vh; overflow: hidden; white-space: pre-line;
+}
+.sources { margin: .5em 0; font-size: 14px; }
+.sources summary { cursor: pointer; color: var(--muted); }
+.sources section { margin: 8px 0; border-left: 2px solid var(--line); padding-left: 10px; }
+.sources button { margin: 4px 4px 0 0; }
+.sources blockquote { margin: 6px 0; }
+@media (hover: hover) {
+	.user-row:not(:hover, :focus-within) .revise { opacity: 0; }
+}
+@media (max-width: 310px) {
+	header > .row { gap: 0; }
+	header h1 { font-size: 16px; }
+	header > .row button { min-width: 29px; }
+}
+.image-page, .image-page:enabled:hover {
+	position: absolute; bottom: 4px; left: 4px; color: white; background: #17181acf;
+	padding: 0 6px; border-radius: 6px; font: 12px/19px system-ui; min-height: 19px;
+}
+#memory summary { cursor: pointer; color: var(--accent); }
+
+@media (max-width: 360px) {
+	.input { flex-wrap: wrap; }
+	.input #question { order: -1; flex-basis: 100%; padding-inline: 7px; }
+	.input :is(#send, #stop) { margin-left: auto; }
+}

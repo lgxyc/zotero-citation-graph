@@ -218,3 +218,45 @@ test("only the active graph selection owns chat and changing it clears the previ
 	assert.equal(host.chatItemID, null);
 	assert.equal(PaperChat.shutdown.mock.callCount(), 1);
 });
+
+test("research stays within the current graph, uses the first local PDF and rejects stale requests", async t => {
+	const instance = Object.create(plugin);
+	const win = { Zotero_Tabs: { selectedID: "graph" } };
+	Zotero.getMainWindow = () => win;
+	t.after(() => { delete Zotero.getMainWindow; });
+	instance.buildGraph = async () => ({ nodes: [{ id: "1" }, { id: "2" }] });
+	const host = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1 });
+	instance._tabs = new Map([["graph", { host }]]);
+	const chat = t.mock.method(PaperChat, "open");
+	instance.localPDF = async item => item.id === 2 ? { id: 202 } : null;
+	await host.getGraph();
+	for (const ids of [["1"], ["2", "2"], ["1", "3"], ["1", 2], null]) {
+		assert.equal(await host.openResearch("compare", ids), false);
+	}
+	assert.equal(await host.openResearch("related"), false);
+	assert.equal(await host.openResearch("other"), false);
+	assert.equal(chat.mock.callCount(), 0);
+	assert.equal(await host.openResearch("compare", ["1", "2"]), true);
+	assert.equal(await host.openResearch("scope", ["3"]), true);
+	host.focusChatItem("2");
+	assert.equal(await host.openResearch("related"), true);
+	const options = chat.mock.calls.map(call => {
+		const [owner, attachment, selection, options] = call.arguments;
+		assert.equal(owner, win);
+		assert.equal(attachment.id, 202);
+		assert.equal(selection, "");
+		assert.ok(options.prompt);
+		return options;
+	});
+	assert.deepEqual([...options[0].ids], [1, 2]);
+	assert.deepEqual([...options[1].ids], [1, 2]);
+	assert.equal(options[2].related, true);
+	instance.localPDF = async () => {
+		await host.getGraph();
+		return { id: 202 };
+	};
+	assert.equal(await host.openResearch("scope"), false);
+	win.Zotero_Tabs.selectedID = "reader";
+	assert.equal(await host.openResearch("scope"), false);
+	assert.equal(chat.mock.callCount(), 3);
+});
