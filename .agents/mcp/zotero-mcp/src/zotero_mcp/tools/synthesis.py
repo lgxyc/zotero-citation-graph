@@ -354,6 +354,8 @@ def export_bibliography(
         key_batches = [",".join(keys[i:i + 50]) for i in range(0, len(keys or []), 50)]
 
         def _bibtex_text(raw):
+            if isinstance(getattr(raw, "text", None), str):
+                return raw.text
             if hasattr(raw, "entries"):
                 import bibtexparser
 

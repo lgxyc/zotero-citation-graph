@@ -1,17 +1,7 @@
-/* global Zotero, IOUtils, PROFILE_DATA, SAMPLE_SIZE */
+/* global Zotero, runProbe, SAMPLE_SIZE */
 /* exported startup */
 function startup() {
-	Zotero.initializationPromise.then(async () => {
-		const data = PROFILE_DATA;
-		if (Zotero.DataDirectory.dir !== data) return;
-		try {
-			const result = await measure(SAMPLE_SIZE);
-			await IOUtils.writeUTF8(data + "/result", "PASS " + Zotero.version + " " + JSON.stringify(result));
-		}
-		catch (error) {
-			await IOUtils.writeUTF8(data + "/result", "FAIL " + error + "\n" + error.stack);
-		}
-	});
+	runProbe(async () => Zotero.version + " " + JSON.stringify(await measure(SAMPLE_SIZE)));
 }
 
 async function waitFor(find, label) {

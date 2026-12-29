@@ -18,6 +18,25 @@ export default [
 		languageOptions: { sourceType: "script", globals: globals.browser }
 	},
 	{
+		files: ["scripts/zotero/real*.js"],
+		rules: {
+			"no-restricted-syntax": ["error",
+				{
+					selector: "AssignmentExpression[left.property.name=/^(value|checked|selectedIndex|scrollTop|textContent|innerHTML)$/]",
+					message: "Drive the visible control through Gecko input."
+				},
+				{
+					selector: "CallExpression[callee.property.name=/^(dispatchEvent|scrollIntoView|scrollBy|scrollTo|saveTx|setField|addRelatedItem|importFromFile|selectCollection|selectItem)$/]",
+					message: "Use trusted input for live acceptance and reserve direct calls for offline fixtures."
+				},
+				{
+					selector: "CallExpression[callee.property.name='click']",
+					message: "Use the Gecko click helper on a visible control."
+				}
+			]
+		}
+	},
+	{
 		files: ["content/**/*.js"],
 		ignores: ["content/preferences.js"],
 		rules: {

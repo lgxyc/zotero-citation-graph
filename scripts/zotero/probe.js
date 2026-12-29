@@ -1,18 +1,10 @@
-/* global Zotero, IOUtils, PROFILE_DATA */
+/* global Zotero, runProbe */
 /* exported startup */
 function startup() {
-	Zotero.initializationPromise.then(async () => {
-		const data = PROFILE_DATA;
-		if (Zotero.DataDirectory.dir !== data) return;
-		const report = text => IOUtils.writeUTF8(data + "/result", text);
-		try {
-			await checkGraph();
-			await checkPreferences();
-			await report("PASS Zotero " + Zotero.version + ": item pane, hover preview, note summary writeback, network, timeline, preferences");
-		}
-		catch (error) {
-			await report("FAIL " + error + "\n" + error.stack);
-		}
+	runProbe(async () => {
+		await checkGraph();
+		await checkPreferences();
+		return "Zotero " + Zotero.version + ": item pane, hover preview, note summary writeback, network, timeline, preferences";
 	});
 }
 

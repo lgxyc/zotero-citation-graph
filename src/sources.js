@@ -86,6 +86,17 @@ var Sources = (() => {
 		return page;
 	}
 
+	function selectionPage(pages, selection) {
+		const needle = normalize(selection);
+		let page = null;
+		for (const [i, text] of pages.entries()) {
+			if (!normalize(text).includes(needle)) continue;
+			if (page !== null) return null;
+			page = i + 1;
+		}
+		return page;
+	}
+
 	function heading(line) {
 		const text = normalize(line);
 		const prefix = text.match(/^(?:(#{1,6})\s+)?(?:(\d+(?:\.\d+)*|[ivxlcdm]+)\.?\s+|([a-z])\.\s+|(第[一二三四五六七八九十百\d]+[章节])\s*)?/);
@@ -129,7 +140,7 @@ var Sources = (() => {
 		return notes;
 	}
 
-	async function read(pdf, query, options, warnings, budget) {
+	async function read(pdf, wanted, options, warnings, budget) {
 		const { range = "auto", imagePages = [] } = options;
 		const title = titleOf(pdf);
 		let index = await PaperIndex.indexFor(pdf);
@@ -139,8 +150,7 @@ var Sources = (() => {
 		if (range === "selection") {
 			const selection = options.selection?.trim();
 			if (!selection) throw Error("请先选择原文");
-			const matched = pages.flatMap((page, i) => normalize(page).includes(normalize(selection)) ? [i + 1] : []);
-			const page = matched.length === 1 ? matched[0] : null;
+			const page = selectionPage(pages, selection);
 			return { key: pdf.key, title, kind: "选文", chunks: [{ page, text: selection }] };
 		}
 		if (options.mineru) {
@@ -167,7 +177,7 @@ var Sources = (() => {
 		if (range === "current") selected = pageNumbers(currentPage(pdf, options.win), count);
 		else if (range === "pages") selected = pageNumbers(options.pages, count);
 		else if (range === "auto") {
-			const ranked = PaperIndex.rank(index, query, imagePages);
+			const ranked = PaperIndex.rank(index, wanted, imagePages);
 			if (notes) {
 				const priority = i => imagePages.includes(i + 1) ? 2 : Number(!!notes[i]);
 				ranked.sort((a, b) => priority(b) - priority(a));
@@ -183,14 +193,15 @@ var Sources = (() => {
 		const chunks = selected.map(i => ({ page: i + 1, text: pages[i] }));
 		if (range === "auto" && chunks.some(c => c.text.length > limit)) {
 			warnings.push(title + " 已提取相关片段");
-			for (const chunk of chunks) chunk.text = PaperIndex.excerpt(chunk.text, query, limit);
+			for (const chunk of chunks) chunk.text = PaperIndex.excerpt(chunk.text, wanted, limit);
 		}
 		return { key: pdf.key, title, kind, chunks };
 	}
 
-	async function context(main, query, options = {}) {
+	async function context(main, query = "", options = {}) {
 		const keys = [...new Set(options.keys || [])].filter(key => key !== main.key);
 		if (keys.length && ["current", "selection"].includes(options.range)) throw Error("当前页和选文仅适用于单篇论文");
+		const wanted = PaperIndex.terms(query);
 		const warnings = [], sources = [], evidence = [];
 		const budget = Math.floor(120000 / (keys.length + 1));
 		if (budget < 200) throw Error("所选文献过多，请缩小范围至 600 篇以内");
@@ -199,11 +210,11 @@ var Sources = (() => {
 			try {
 				const pdf = key === main.key ? main : await attachment(main, key);
 				const config = pdf === main ? options : { ...options, imagePages: [] };
-				const { chunks, ...source } = await read(pdf, query, config, warnings, budget);
+				const { chunks, ...source } = await read(pdf, wanted, config, warnings, budget);
 				source.year = CitationGraphResolver.yearOf(pdf.parentItem || pdf);
 				evidence.push(chunks);
 				source.pages = chunks.map(c => c.page).filter(Boolean);
-				source.excerpts = chunks.filter(c => c.page).slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, query, 240) }));
+				source.excerpts = chunks.filter(c => c.page).slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, wanted, 240) }));
 				sources.push(source);
 			}
 			catch (error) {

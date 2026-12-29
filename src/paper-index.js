@@ -73,12 +73,13 @@ var PaperIndex = (() => {
 		return { pages, postings };
 	}
 
-	function rank({ pages, postings }, question, imagePages = []) {
+	function rank({ pages, postings }, wanted, imagePages = []) {
 		const scores = pages.map(() => 0);
-		for (const term of terms(question)) {
+		for (const term of wanted) {
 			if (!Object.hasOwn(postings, term)) continue;
 			const hits = postings[term];
-			for (const i of hits) scores[i] += Math.log(1 + pages.length / hits.length);
+			const weight = Math.log(1 + pages.length / hits.length);
+			for (const i of hits) scores[i] += weight;
 		}
 		for (const page of imagePages) {
 			if (page && page <= pages.length) scores[page - 1] = Number.MAX_SAFE_INTEGER;
@@ -86,9 +87,9 @@ var PaperIndex = (() => {
 		return pages.map((_, i) => i).filter(i => pages[i]).sort((a, b) => scores[b] - scores[a]);
 	}
 
-	function excerpt(text, query, limit) {
+	function excerpt(text, wanted, limit) {
 		if (text.length <= limit) return text;
-		const wanted = terms(query);
+		if (!wanted.size) return text.slice(0, limit);
 		let best = -1, offset = 0;
 		for (let i = 0; i < text.length; i += Math.max(1, Math.floor(limit / 2))) {
 			let score = 0;
@@ -96,24 +97,17 @@ var PaperIndex = (() => {
 			if (score > best) {
 				best = score;
 				offset = i;
+				if (score === wanted.size) break;
 			}
 		}
 		return text.slice(offset, offset + limit);
 	}
 
 	return {
-		indexFor, build, rank, excerpt,
+		indexFor, build, terms, rank, excerpt,
 
 		async pageCount(attachment) {
 			return (await indexFor(attachment)).pages.length;
-		},
-
-		async context(attachment, question, full, imagePages = []) {
-			const index = await indexFor(attachment);
-			const selected = rank(index, question, imagePages);
-			if (!selected.length && !imagePages.length) throw new Error("PDF 没有可提取的文字，请先进行 OCR。");
-			if (!full) selected.splice(6);
-			return selected.sort((a, b) => a - b).map(i => "[p. " + (i + 1) + "]\n" + index.pages[i]).join("\n\n");
 		}
 	};
 })();

@@ -1,7 +1,6 @@
 /* global window, document, DataTransfer, ClipboardEvent */
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
-const { chromium } = require("playwright");
 
 async function checkChat(browser) {
 	const page = await browser.newPage({ viewport: { width: 450, height: 760 } });
@@ -333,11 +332,5 @@ async function checkChat(browser) {
 	assert.deepEqual(errors, []);
 }
 
-chromium.launch().then(async browser => {
-	try {
-		await checkChat(browser);
-	}
-	finally {
-		await browser.close();
-	}
-});
+module.exports = checkChat;
+if (require.main === module) require("./browser.cjs")(checkChat);

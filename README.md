@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="assets/citation-graph.svg" width="100%" alt="Zotero Citation Graph">
+  <img src="assets/citation-graph.svg" width="100%" alt="Zotero Research Workspace">
 </p>
 
-<h1 align="center">Zotero Citation Graph</h1>
+<h1 align="center">Zotero Research Workspace</h1>
 
 <p align="center">Explore related papers, follow authors and see how a research topic develops over time in Zotero.</p>
 
 <p align="center">
   <a href="manifest.json"><img alt="Zotero 7 to 10" src="https://img.shields.io/badge/Zotero-7–10-cc2936?logo=zotero&amp;logoColor=white"></a>
-  <a href="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/lgxyc/zotero-research-workspace/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lgxyc/zotero-research-workspace/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e89a26"></a>
 </p>
 
@@ -20,7 +20,7 @@
   <a href="docs/guide.md">User Guide</a>
 </p>
 
-Zotero Citation Graph turns the **Related** links in your Zotero library into an interactive graph. Start with a paper, trace its connections across years and open the next PDF directly from the graph. The plugin runs locally. The project also includes optional tools for finding citations in PDFs and searching your library with an agent.
+Zotero Research Workspace turns the **Related** links in your Zotero library into an interactive graph. Start with a paper, trace its connections across years and open the next PDF directly from the graph. The plugin runs locally. The project also includes optional tools for finding citations in PDFs and searching your library with an agent.
 
 ![A Zotero collection with paper connections, coauthors and reading status rings](assets/sample-library.png)
 
@@ -28,7 +28,7 @@ Zotero Citation Graph turns the **Related** links in your Zotero library into an
 
 ### 1. Get the project
 
-[Download the complete project as a ZIP](https://github.com/lgxyc/zotero-citation-graph/archive/refs/heads/main.zip) and extract it. Open a terminal in the extracted folder containing `package.json`. Keep the hidden `.agents` directory in place. The build uses it to package the included tools.
+[Download the complete project as a ZIP](https://github.com/lgxyc/zotero-research-workspace/archive/refs/heads/main.zip) and extract it. Open a terminal in the extracted folder containing `package.json`. Keep the hidden `.agents` directory in place. The build uses it to package the included tools.
 
 ### 2. Build and install the plugin
 
@@ -38,7 +38,7 @@ You’ll need Zotero Desktop 7–10, Node.js 22 with npm, and the `zip` and `unz
 npm run build
 ```
 
-In Zotero, go to **Tools → Plugins → ⚙ → Install Plugin From File**. Open the project’s `build` folder and select the file ending in `.xpi`. That completes the installation for the graph.
+In Zotero, go to **Tools → Plugins → ⚙ → Install Plugin From File**. Open the project’s `build` folder and select `zotero-research-workspace-<version>.xpi`. That completes the installation for the graph.
 
 If you use the original author’s plugin, disable it first. Earlier versions from this repository update in place.
 
@@ -70,7 +70,7 @@ Turn on coauthors and select a name to see that author’s papers in the current
 
 ### Track your reading
 
-In **Settings → 文献图谱 → 阅读状态**, create rules that color the rings around papers. For example, give papers in your reading group’s collection a violet ring if they also carry the `review` tag. Move the rule above **已读** (Read) to give it priority, or enable multiple matches to display both states as ring segments. Save and refresh the graph. The rules control how the graph displays reading status.
+In **Settings → 文献工作台 → 阅读状态**, create rules that color the rings around papers. For example, give papers in your reading group’s collection a violet ring if they also carry the `review` tag. Move the rule above **已读** (Read) to give it priority, or enable multiple matches to display both states as ring segments. Save and refresh the graph. The rules control how the graph displays reading status.
 
 ## Work with an Agent
 
@@ -117,6 +117,8 @@ Merge this entry into your client’s MCP configuration. If the client cannot fi
 }
 ```
 
+The server built from this source accepts `ZOTERO_LOCAL_PORT` for the Zotero local API. The default is `23119`. Saved local authorizations are separate for each port.
+
 This example disables local writes. Your agent can still receive library content. After restarting the client, try asking it to find a paper by title and list the PDFs attached to its parent item.
 
 ## Development
@@ -130,6 +132,8 @@ npm ci
 npm run verify
 ```
 
+Previews and offline regression checks use fictional records. When requested, an independent subagent who did not implement the change runs the [pinned-paper checks](CONTRIBUTING.md#real-paper-checks). The macOS runner uses the foreground and requires explicit permission, as does restarting daily Zotero. `npm run test:real` verifies SHA-256 digests on every run and imports cached copies of Attention Is All You Need v7 and BERT v2 through the Zotero UI in disposable profiles. The shared-author check also imports the fixed Tensor2Tensor metadata without a PDF. Live chat, figure questions and translation use the signed-in Codex account and consume quota.
+
 See the [contributing guide](CONTRIBUTING.md), [architecture notes](docs/ARCHITECTURE.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
 
 ## License and Acknowledgments
@@ -138,7 +142,7 @@ Released under the [MIT License](LICENSE). Based on [Zotero Citation Graph](http
 
 ## Ask Codex in Zotero
 
-Install a Codex CLI version that supports isolated tools and sign in with ChatGPT using `codex login`. Select a paper in the library or graph, or open a PDF. Click **ChatGPT** in the right navigation rail to open the conversation. Click it again to restore the item details. The **Codex** buttons in graph details and the PDF toolbar open the same panel. To include a passage, select it in the reader and click **询问 Codex**. The graph uses the first available local PDF. The reader uses the open attachment.
+Install a Codex CLI version that supports isolated tools and sign in with ChatGPT using `codex login`. Select a paper in the library or graph, or open a PDF. Click **ChatGPT** in the right navigation rail to open the conversation. Click it again to restore the item details. The **Codex** button in graph details opens the same panel. To include a passage, select it in the reader and click **询问 Codex**. The graph uses the first available local PDF. The reader uses the open attachment.
 
 Press Enter to send or Shift + Enter for a new line. Open the settings in the message box to choose a model, reasoning effort and full-text mode. Keyword search selects up to six pages by default. Select **全文** to send all extracted text. Full-text search in scans requires OCR and long documents can exceed the model context limit. Click a citation such as `[p. 3]` to open the third physical PDF page. When the quoted passage occurs once on that page, the reader scrolls to it and highlights the text for about three seconds without adding an annotation. Older page-only citations and ambiguous or missing matches open the page without highlighting.
 

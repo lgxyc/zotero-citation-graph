@@ -6,10 +6,12 @@ import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const manifest = JSON.parse(readFileSync("manifest.json"));
+const pkg = JSON.parse(readFileSync("package.json"));
 const { version, applications: { zotero } } = manifest;
-const repo = process.env.GITHUB_REPOSITORY || "lgxyc/zotero-citation-graph";
+const repo = process.env.GITHUB_REPOSITORY || "lgxyc/zotero-research-workspace";
 const tag = "v" + version;
-if (!/^\d+\.\d+\.\d+$/.test(version) || version !== JSON.parse(readFileSync("package.json")).version) {
+if (!/^[a-z0-9-]+$/.test(pkg.name)) throw Error("Invalid package name");
+if (!/^\d+\.\d+\.\d+$/.test(version) || version !== pkg.version) {
 	throw Error("Expected matching x.y.z versions in manifest.json and package.json");
 }
 if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME !== tag) {
@@ -19,7 +21,7 @@ if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME !== tag
 mkdirSync("build", { recursive: true });
 const stage = mkdtempSync("build/.package-");
 const files = [];
-const xpi = `zotero-citation-graph-${version}.xpi`;
+const xpi = `${pkg.name}-${version}.xpi`;
 function includeSource(path) {
 	if (lstatSync(path).isSymbolicLink()) throw Error("Unexpected symbolic link in release source: " + path);
 	const name = basename(path);

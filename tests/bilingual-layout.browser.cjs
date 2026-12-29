@@ -1,6 +1,5 @@
 /* global window, document */
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright");
 
 async function testLayout(browser) {
 	const page = await browser.newPage({ viewport: { width: 1200, height: 780 } });
@@ -82,7 +81,5 @@ async function testLayout(browser) {
 	assert.equal(await page.evaluate(() => window.viewer.currentScaleValue), "2.0");
 }
 
-chromium.launch().then(async browser => {
-	try { await testLayout(browser); }
-	finally { await browser.close(); }
-});
+module.exports = testLayout;
+if (require.main === module) require("./browser.cjs")(testLayout);

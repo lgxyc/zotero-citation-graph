@@ -161,7 +161,7 @@ def write_unavailable_message(op_description: str = "write operations") -> str:
     if _client.local_server_unreachable():
         return (
             f"{header}\n\nZotero is not running (nothing listening on "
-            f"127.0.0.1:23119). Start Zotero, then one of:\n{authorize}\n{web}"
+            f"127.0.0.1:{_client._local_port()}). Start Zotero, then one of:\n{authorize}\n{web}"
         )
     return (
         f"{header}\n\nThis Zotero build does not expose the local write API "
@@ -423,7 +423,7 @@ def _is_local_connection_error(exc: Exception) -> bool:
 
     None of the ``format_zotero_error`` call sites pass ``zot``, so this can't
     ask whether the client is local. It matches on the request URL instead:
-    only the local API listens on port 23119 of the loopback host, so a
+    match the configured loopback endpoint so a
     web-API outage (or a refusal to any other host) is left to fall through to
     ``str(exc)`` rather than being misreported as "Zotero is not running".
 
@@ -435,7 +435,7 @@ def _is_local_connection_error(exc: Exception) -> bool:
         if not isinstance(exc, _client._pyzotero_httpx().ConnectError):
             return False
         url = exc.request.url
-        return url.host in _LOCAL_API_HOSTS and url.port == 23119
+        return url.host in _LOCAL_API_HOSTS and url.port == _client._local_port()
     except Exception:
         return False
 
@@ -445,7 +445,7 @@ def format_zotero_error(exc: Exception, zot=None) -> str:
     local = bool(getattr(zot, "local", False))
     if _is_local_connection_error(exc):
         return (
-            "Zotero is not running (nothing listening on 127.0.0.1:23119). "
+            f"Zotero is not running (nothing listening on 127.0.0.1:{_client._local_port()}). "
             "Start Zotero and retry, or set ZOTERO_LOCAL=false to use the web API."
         )
     if isinstance(exc, LocalAPIKeyRequiredError):

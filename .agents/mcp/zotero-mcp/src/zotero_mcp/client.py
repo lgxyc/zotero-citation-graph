@@ -286,8 +286,25 @@ def _make_local_http_client(timeout: float = _LOCAL_READ_TIMEOUT) -> Any:
     )
 
 
-def _apply_default_headers(zot: zotero.Zotero) -> zotero.Zotero:
-    """Restore the pyzotero headers that supplying our own client drops.
+def _local_port() -> int:
+    port = os.getenv("ZOTERO_LOCAL_PORT", "").strip() or "23119"
+    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError("ZOTERO_LOCAL_PORT must be a port number from 1 to 65535")
+    return int(port)
+
+
+def _local_endpoint() -> str:
+    return f"http://127.0.0.1:{_local_port()}/api"
+
+
+def _local_config_key() -> str:
+    # A different port can serve a different profile. Preserve the legacy default.
+    port = _local_port()
+    return "local_api" if port == 23119 else f"local_api_{port}"
+
+
+def _configure_local_client(zot: zotero.Zotero) -> zotero.Zotero:
+    """Set the local endpoint and restore headers dropped by supplying our own client.
 
     pyzotero only calls default_headers() when it builds the httpx client
     itself, so an injected client sends neither User-Agent nor
@@ -300,6 +317,7 @@ def _apply_default_headers(zot: zotero.Zotero) -> zotero.Zotero:
     local HTTP server that has no use for it. Local writes authenticate with
     Zotero-API-Key instead, attached per-request by pyzotero.
     """
+    zot.endpoint = _local_endpoint()
     try:
         headers = {
             name: value
@@ -380,14 +398,14 @@ def get_zotero_client() -> zotero.Zotero:
         local=local,
         client=_make_local_http_client() if local else None,
     )
-    return _apply_default_headers(zot) if local else _with_api_url(zot)
+    return _configure_local_client(zot) if local else _with_api_url(zot)
 
 
 def get_local_zotero_client() -> zotero.Zotero | None:
     """
     Get a local Zotero client for file access (WebDAV/local storage).
 
-    This client connects to the local Zotero instance running on port 23119.
+    This client connects to the configured local Zotero instance.
     It's useful for accessing PDF files stored via WebDAV when the main
     client is configured for web API.
 
@@ -395,7 +413,7 @@ def get_local_zotero_client() -> zotero.Zotero | None:
         A local Zotero client instance, or None if local Zotero is not available.
     """
     try:
-        client = _apply_default_headers(
+        client = _configure_local_client(
             zotero.Zotero(
                 library_id="0",
                 library_type="user",
@@ -524,8 +542,9 @@ def probe_local_server_id(timeout: float = 3.0, force: bool = False) -> str | No
     Never called at import or from the write path itself: only the capability
     tool, the CLI, and the message shown when writes are unavailable.
     """
+    endpoint = _local_endpoint()
     cached_at = _local_probe_cache.get("checked_at")
-    if not force and cached_at is not None:
+    if not force and cached_at is not None and _local_probe_cache.get("endpoint") == endpoint:
         server_id = _local_probe_cache.get("server_id")
         if server_id or (time.monotonic() - cached_at) < _LOCAL_PROBE_NEGATIVE_TTL:
             return server_id
@@ -534,12 +553,13 @@ def probe_local_server_id(timeout: float = 3.0, force: bool = False) -> str | No
     reachable = False
     try:
         with _make_local_http_client(timeout) as http:
-            resp = http.get("http://127.0.0.1:23119/api/")
+            resp = http.get(endpoint + "/")
             reachable = True
             server_id = resp.headers.get("zotero-server-id")
     except Exception:
         server_id = None
 
+    _local_probe_cache["endpoint"] = endpoint
     _local_probe_cache["server_id"] = server_id
     _local_probe_cache["reachable"] = reachable
     _local_probe_cache["checked_at"] = time.monotonic()
@@ -547,7 +567,7 @@ def probe_local_server_id(timeout: float = 3.0, force: bool = False) -> str | No
 
 
 def local_server_unreachable() -> bool:
-    """Whether the last probe found nothing listening on 127.0.0.1:23119.
+    """Whether the last probe found nothing listening at the local API endpoint.
 
     False when Zotero answered, and when no probe has said otherwise.
     """
@@ -561,13 +581,13 @@ def get_local_write_credentials() -> tuple[str | None, str | None, str | None]:
     Precedence: credentials granted in this process, then the environment,
     then the config file. Source is "session", "env", "config" or None.
     """
-    if key := _local_write_state.get("key"):
+    if _local_write_state.get("port", 23119) == _local_port() and (key := _local_write_state.get("key")):
         return key, _local_write_state.get("server_id"), "session"
 
     if key := os.getenv(LOCAL_API_KEY_ENV, "").strip():
         return key, os.getenv(LOCAL_SERVER_ID_ENV, "").strip() or None, "env"
 
-    stored = load_zotero_mcp_config().get("local_api") or {}
+    stored = load_zotero_mcp_config().get(_local_config_key()) or {}
     if key := stored.get("key"):
         return key, stored.get("server_id"), "config"
 
@@ -580,7 +600,7 @@ def _local_key_remembered() -> bool | None:
     if source == "session":
         return _local_write_state.get("remember")
     if source == "config":
-        return (load_zotero_mcp_config().get("local_api") or {}).get("remember")
+        return (load_zotero_mcp_config().get(_local_config_key()) or {}).get("remember")
     return None
 
 
@@ -596,7 +616,7 @@ def store_local_write_credentials(
 ) -> Path | None:
     """Cache credentials for this process and persist them. Returns the path.
 
-    Persisted under its own ``local_api`` section rather than ``client_env``,
+    Persisted in a separate section per local port instead of ``client_env``,
     which ``setup_helper._write_standalone_config`` rebuilds from scratch on
     every ``zotero-mcp setup`` run and would silently drop the key.
 
@@ -604,11 +624,11 @@ def store_local_write_credentials(
     but cannot be parsed — the session copy is still set, so the caller can
     keep working and warn.
     """
-    _local_write_state.update({"key": key, "server_id": server_id, "remember": remember})
+    _local_write_state.update(key=key, server_id=server_id, remember=remember, port=_local_port())
 
     try:
         config = _readable_config_for_update()
-        config["local_api"] = {
+        config[_local_config_key()] = {
             "key": key,
             "server_id": server_id,
             "remember": remember,
@@ -629,16 +649,17 @@ def clear_local_write_credentials() -> bool:
     through the environment cannot be cleared from here — the caller is
     expected to say so.
     """
-    cleared = bool(_local_write_state)
-    _local_write_state.clear()
+    cleared = bool(_local_write_state) and _local_write_state.get("port", 23119) == _local_port()
+    if cleared:
+        _local_write_state.clear()
 
     try:
         config = _readable_config_for_update()
     except OSError:
         return cleared
-    if "local_api" not in config:
+    if _local_config_key() not in config:
         return cleared
-    del config["local_api"]
+    del config[_local_config_key()]
     try:
         _write_config(config)
         return True
@@ -677,7 +698,7 @@ def get_local_write_client() -> zotero.Zotero | None:
         server_id=server_id or None,
         local_api_key=key,
     )
-    return _apply_default_headers(zot)
+    return _configure_local_client(zot)
 
 
 def authorize_local_api(
@@ -708,6 +729,7 @@ def authorize_local_api(
             local=True,
             client=_make_local_http_client(timeout),
         )
+        _configure_local_client(zot)
         result = dict(zot.authorize_local(app_name))
         result["server_id"] = zot.server_id
         remember = bool(result.get("remember"))
@@ -719,6 +741,7 @@ def authorize_local_api(
         else:
             _local_write_state.update(
                 {
+                    "port": _local_port(),
                     "key": result["key"],
                     "server_id": zot.server_id,
                     "remember": remember,
@@ -901,7 +924,7 @@ def generate_bibtex(item: dict[str, Any]) -> str:
         from zotero_mcp.better_bibtex_client import ZoteroBetterBibTexAPI
 
         if item_key:
-            bibtex = ZoteroBetterBibTexAPI()
+            bibtex = ZoteroBetterBibTexAPI(port=_local_port())
 
             if bibtex.is_zotero_running():
                 exported = bibtex.export_bibtex(item_key)

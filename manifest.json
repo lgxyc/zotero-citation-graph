@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "文献图谱",
+  "name": "文献工作台",
   "version": "0.4.0",
-  "description": "根据 Zotero 本地关联和发表年份展示研究脉络，支持分类、共同作者和时间线。",
+  "description": "在 Zotero 中浏览文献图谱、整理高亮摘录、双语阅读并围绕论文问答。",
   "author": "Zotero Citation Graph contributors",
   "icons": {
     "48": "content/icons/icon48.png",

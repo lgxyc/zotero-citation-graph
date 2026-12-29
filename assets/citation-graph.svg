@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 244" width="1200" height="244" role="img" aria-labelledby="title">
-<title id="title">Zotero Citation Graph</title>
+<title id="title">Zotero Research Workspace</title>
 <defs>
   <linearGradient id="night" x2="1" y2=".5">
     <stop stop-color="#10122d"/><stop offset=".57" stop-color="#20184c"/><stop offset="1" stop-color="#113c59"/>
@@ -21,7 +21,7 @@
 <use href="#mark" x="53" y="60"/>
 <g font-family="Arial,Helvetica,sans-serif" font-weight="700">
   <text x="240" y="92" font-size="34" letter-spacing="10" fill="#ff99ba">ZOTERO</text>
-  <text x="235" y="172" font-size="76" letter-spacing="-3" fill="url(#type)">Citation Graph</text>
+  <text x="235" y="172" font-size="49" letter-spacing="-2" fill="url(#type)">Research Workspace</text>
 </g>
 <g fill="none" stroke="url(#edge)" stroke-width="2">
   <path d="M774 183Q809 72 873 64T980 128 1125 39M774 183Q859 225 980 128T1152 169M805 97Q868 89 923 196T1070 109L1152 169M873 64 923 196 980 128 1070 109 1125 39" opacity=".85"/>

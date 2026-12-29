@@ -1,7 +1,6 @@
 /* global window, document */
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
-const { chromium } = require("playwright");
 
 async function checkComposer(browser) {
 	const page = await browser.newPage({ viewport: { width: 280, height: 530 }, colorScheme: "dark" });
@@ -152,11 +151,5 @@ async function checkComposer(browser) {
 	assert.deepEqual(errors, []);
 }
 
-chromium.launch().then(async browser => {
-	try {
-		await checkComposer(browser);
-	}
-	finally {
-		await browser.close();
-	}
-});
+module.exports = checkComposer;
+if (require.main === module) require("./browser.cjs")(checkComposer);

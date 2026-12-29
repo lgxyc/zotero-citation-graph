@@ -287,7 +287,7 @@ var CitationGraph = {
 				src: this.rootURI + "content/preferences.xhtml",
 				scripts: ["content/reading.js", "content/preferences.js"].map(path => this.rootURI + path),
 				image: this.rootURI + "content/icons/section20.svg",
-				label: "文献图谱"
+				label: "文献工作台"
 			});
 		}
 		catch (e) {
@@ -356,38 +356,51 @@ var CitationGraph = {
 		}
 	},
 
-	/** Items of a scope plus a group (colour) for each: subcollections of a collection,
-	 *  top-level collections of a library. */
+	// Preserve Zotero's item order independently of alphabetical colour priority.
+	groupItems(items, collections, fallback, compact = false) {
+		const groupOf = new Map(), names = [];
+		const remaining = compact && new Set(items.map(item => item.id));
+		for (const [collection, ids] of collections.sort(([a], [b]) => a.name.localeCompare(b.name))) {
+			if (compact && !remaining.size) break;
+			let used = false;
+			for (const id of ids || this.descendantItemIDs(collection)) {
+				if (compact ? !remaining.delete(id) : groupOf.has(id)) continue;
+				groupOf.set(id, collection.name);
+				used = true;
+			}
+			if (!compact || (used && !names.includes(collection.name))) names.push(collection.name);
+		}
+		for (const { id } of items) if (!groupOf.has(id)) groupOf.set(id, fallback);
+		if (items.some(item => groupOf.get(item.id) === fallback)) names.push(fallback);
+		const groups = names.map((name, i) => ({ name, color: this.PALETTE[i % this.PALETTE.length] }));
+		return { groupOf, groups };
+	},
+
 	async collectScope(scope) {
 		const { name, libraryID, search, coll } = this.scopeInfo(scope);
-		let items = [], groupOf = new Map(), groups = [];
-		let assign = (colls, fallback) => {
-			for (let c of colls) {
-				let ids = this.descendantItemIDs(c);
-				for (let id of ids) if (!groupOf.has(id)) groupOf.set(id, c.name);
-				groups.push(c.name);
-			}
-			for (let it of items) if (!groupOf.has(it.id)) groupOf.set(it.id, fallback);
-			if (items.some(it => groupOf.get(it.id) === fallback)) groups.push(fallback);
-		};
+		let items, collections = [];
 		if (search) {
-			let ids = await search.search();
+			const ids = await search.search();
 			items = ids.length ? this.regular(await Zotero.Items.getAsync(ids)).filter(item => item.libraryID === libraryID) : [];
-			assign([], name);
 		}
 		else if (coll) {
-			items = this.regular(Zotero.Items.get([...this.descendantItemIDs(coll)]));
-			assign(coll.getChildCollections().sort((a, b) => a.name.localeCompare(b.name)), coll.name);
+			const ids = new Set(coll.getChildItems(true, false));
+			for (const child of coll.getChildCollections()) {
+				const descendants = this.descendantItemIDs(child);
+				collections.push([child, descendants]);
+				for (const id of descendants) ids.add(id);
+			}
+			items = this.regular(Zotero.Items.get([...ids]));
 		}
 		else {
 			items = this.regular(scope.type === "library"
 				? await Zotero.Items.getAll(libraryID, true, false)
 				: Zotero.Items.get(scope.itemIDs));
-			assign(Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name)), "未归入文件夹");
+			collections = Zotero.Collections.getByLibrary(libraryID).map(c => [c]);
 		}
-		await Zotero.Items.loadDataTypes(items);          // creators, tags, notes, relations may be lazy for group libraries
-		let groupList = groups.map((g, i) => ({ name: g, color: this.PALETTE[i % this.PALETTE.length] }));
-		return { items, groupOf, groups: groupList, name, libraryID };
+		const grouping = this.groupItems(items, collections, search || coll ? name : "未归入文件夹");
+		await Zotero.Items.loadDataTypes(items);
+		return { items, ...grouping, name, libraryID };
 	},
 
 	// ------------------------------------------------------------------ graph data
@@ -630,64 +643,36 @@ var CitationGraph = {
 		}
 	},
 
-	async buildGraph(scope) {
-		let { items, groupOf, groups, name, libraryID } = await this.collectScope(scope);
+	async graphData(items, { groupOf, groups }, edges, metadata) {
 		const config = this.readingConfig();
-		let nodes = items.map(it => this.nodeOf(it, groupOf.get(it.id), config));
+		const nodes = items.map(item => this.nodeOf(item, groupOf.get(item.id), config));
 		await this.fillAbstracts(nodes, items);
-		let edges = CitationGraphResolver.buildEdges(items);
-		return {
-			mode: "full",
-			generated: new Date().toISOString(),
-			name,
-			scope,
-			libraryID,
-			groups,
-			nodes,
-			edges
-		};
+		return { ...metadata, generated: new Date().toISOString(), groups, nodes, edges };
+	},
+
+	async buildGraph(scope) {
+		const data = await this.collectScope(scope);
+		const { items, name, libraryID } = data;
+		return this.graphData(items, data, CitationGraphResolver.buildEdges(items), { mode: "full", name, scope, libraryID });
 	},
 
 	async buildEgoGraph(item) {
-		let libraryID = item.libraryID;
-		let focus = String(item.id);
-		let pool = this.regular(await Zotero.Items.getAll(libraryID, true, false));
+		const { libraryID } = item;
+		const focus = String(item.id);
+		const pool = this.regular(await Zotero.Items.getAll(libraryID, true, false));
 		if (!pool.some(it => it.id === item.id)) pool.push(item);
 		await Zotero.Items.loadDataTypes(pool);
-		let touching = CitationGraphResolver.buildEdges(pool, item.id);
-		let neighbourIDs = new Set([focus]);
-		for (let e of touching) {
-			neighbourIDs.add(e.source);
-			neighbourIDs.add(e.target);
+		const edges = CitationGraphResolver.buildEdges(pool, item.id);
+		const ids = new Set([focus]);
+		for (const edge of edges) {
+			ids.add(edge.source);
+			ids.add(edge.target);
 		}
-		let byID = new Map(pool.map(it => [String(it.id), it]));
-		// Colour by top-level collection of the library
-		let groupOf = new Map(), groups = [];
-		let colls = Zotero.Collections.getByLibrary(libraryID).sort((a, b) => a.name.localeCompare(b.name));
-		for (let c of colls) {
-			let ids = this.descendantItemIDs(c);
-			for (let id of neighbourIDs) {
-				if (ids.has(parseInt(id)) && !groupOf.has(id)) {
-					groupOf.set(id, c.name);
-					if (!groups.includes(c.name)) groups.push(c.name);
-				}
-			}
-		}
-		for (let id of neighbourIDs) if (!groupOf.has(id)) groupOf.set(id, "未归入文件夹");
-		if ([...groupOf.values()].includes("未归入文件夹")) groups.push("未归入文件夹");
-		const config = this.readingConfig();
-		const items = [...neighbourIDs].map(id => byID.get(id));
-		const nodes = items.map(it => this.nodeOf(it, groupOf.get(String(it.id)), config));
-		await this.fillAbstracts(nodes, items);
-		return {
-			mode: "ego",
-			generated: new Date().toISOString(),
-			focus,
-			libraryID,
-			groups: groups.map((g, i) => ({ name: g, color: this.PALETTE[i % this.PALETTE.length] })),
-			nodes,
-			edges: touching
-		};
+		const byID = new Map(pool.map(it => [String(it.id), it]));
+		const items = [...ids].map(id => byID.get(id));
+		const collections = Zotero.Collections.getByLibrary(libraryID).map(c => [c]);
+		const grouping = this.groupItems(items, collections, "未归入文件夹", true);
+		return this.graphData(items, grouping, edges, { mode: "ego", focus, libraryID });
 	},
 
 	// ------------------------------------------------------------------ the graph tab
