@@ -871,6 +871,67 @@ var CitationGraph = {
 		return false;
 	},
 
+	annotationActions(currentPapers, libraryID) {
+		const active = item => item && !item.deleted && item.libraryID === libraryID;
+		function inScope(note, papers) {
+			if (!active(note) || !note.isAnnotation()) return false;
+			const pdf = note.parentItem;
+			if (!active(pdf) || !pdf.isPDFAttachment()) return false;
+			const paper = pdf.parentItem;
+			return active(paper) && paper.isRegularItem() && papers.has(String(paper.id));
+		}
+		function colors(json) {
+			if (typeof json !== "string" || json.length > 16384) throw Error("颜色设置无效");
+			const values = JSON.parse(json);
+			if (!values || typeof values !== "object" || Array.isArray(values)
+				|| Object.entries(values).some(([key, name]) => !/^#[0-9a-f]{6}$/.test(key)
+					|| typeof name !== "string" || name.length > 50)) throw Error("颜色设置无效");
+			return JSON.stringify(values);
+		}
+		return {
+			async getAnnotations(paperID) {
+				const papers = currentPapers();
+				if (paperID !== undefined && !papers.has(paperID)) return "[]";
+				const ids = paperID === undefined ? [...papers.keys()] : [paperID];
+				if (!ids.length) return "[]";
+				const items = await Zotero.Items.getAsync(ids.map(Number));
+				const attachments = items.filter(item => active(item) && item.isRegularItem()).flatMap(item => item.getAttachments());
+				if (!attachments.length) return "[]";
+				const pdfs = (await Zotero.Items.getAsync(attachments)).filter(pdf => active(pdf) && pdf.isPDFAttachment());
+				await Zotero.Items.loadDataTypes(pdfs, ["childItems"]);
+				const annotations = pdfs.flatMap(pdf => pdf.getAnnotations(false, true));
+				if (!annotations.length) return "[]";
+				const notes = await Zotero.Items.getAsync(annotations);
+				await Zotero.Items.loadDataTypes(notes, ["annotation", "tags"]);
+				if (papers !== currentPapers()) return "[]";
+				return JSON.stringify(notes.filter(note => inScope(note, papers)
+					&& (paperID === undefined || String(note.parentItem.parentID) === paperID)).map(note => ({
+					id: String(note.id), paperID: String(note.parentItem.parentID),
+					type: note.annotationType, color: (note.annotationColor || "").toLowerCase(),
+					text: note.annotationText || "", comment: note.annotationComment || "",
+					pageLabel: note.annotationPageLabel || "", tags: note.getTags().map(tag => tag.tag)
+				})));
+			},
+			async openAnnotation(id) {
+				if (typeof id !== "string" || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return false;
+				const note = await Zotero.Items.getAsync(Number(id));
+				if (!inScope(note, currentPapers())) return false;
+				const pdf = note.parentItem;
+				if (!await pdf.fileExists() || !inScope(note, currentPapers()) || pdf.id !== note.parentID) return false;
+				await Zotero.Reader.open(pdf.id, { annotationID: note.key });
+				return true;
+			},
+			getAnnotationColors: () => {
+				try { return colors(this.pref("annotationColors", "{}")); }
+				catch { return "{}"; }
+			},
+			saveAnnotationColors(json) {
+				Zotero.Prefs.set("citationgraph.annotationColors", colors(json));
+				return true;
+			}
+		};
+	},
+
 	makeHost({ scope, libraryID, rename }) {
 		let self = this;
 		const original = scope;
@@ -900,6 +961,7 @@ var CitationGraph = {
 			version: this.version,
 			get scope() { return scope; },
 			getGraph: graph,
+			...this.annotationActions(() => papers, libraryID),
 			get chatItemID() { return papers.has(chatItemID) ? chatItemID : null; },
 			focusChatItem(id) {
 				const next = papers.has(id) ? id : null;
@@ -1082,6 +1144,7 @@ var CitationGraph = {
 		}
 		let papers = new Map();
 		const actions = {
+			...this.annotationActions(() => papers, item.libraryID),
 			openPDF: id => self.openPDF(id, papers, item.libraryID),
 			saveNoteSummary: (id, ...args) => self.saveNoteSummary(papers.get(id), item.libraryID, ...args),
 			selectItem(id) {
