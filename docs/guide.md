@@ -59,6 +59,10 @@ Type `@` to add papers and `/` for saved prompts. Use **+** to include collectio
 
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 
+Select text or click a formula in an answer, then choose **侧边聊天** to ask follow-up questions, even while the main answer is streaming. The side chat button below an answer opens a discussion of the whole answer or resumes its most recent thread. Its count shows how many threads belong to that answer. Use **+** to start another thread on the same passage. The history button lists threads in the current conversation and lets you switch or delete them.
+
+Drag the divider to resize the panes. Narrow windows show one pane at a time. Press Esc or click the close button to return to the main conversation. A pending reply continues after the side pane closes. Threads and drafts are stored locally with the parent conversation and deleted with it. Side questions use the main model settings and share the selection, original question and answer, relevant paper material and side thread context with the model. Main chat screenshots are not resent. Side messages stay out of the main conversation.
+
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
 
 ## Bilingual reading
