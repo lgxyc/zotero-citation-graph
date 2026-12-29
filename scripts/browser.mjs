@@ -285,7 +285,57 @@ try {
 	assert.ok(await query.isDisabled());
 	await page.locator("#fit").click();
 	await checkVenueFilters();
+	await checkExcerpts();
 	assert.deepEqual(errors, []);
+
+	async function checkExcerpts() {
+		await page.setViewportSize({ width: 1200, height: 780 });
+		await page.goto(new URL("../content/graph.html?annotations#full", import.meta.url).href);
+		await page.evaluate(() => {
+			const annotations = [
+				{ id: "11", paperID: "1", type: "highlight", color: "#ffd400", tags: ["结果"], text: "Signal <i>blue</i>", comment: "结论", pageLabel: "2" },
+				{ id: "12", paperID: "2", type: "underline", color: "#2ea8e5", tags: ["方法"], text: "Sensor", comment: "观测条件", pageLabel: "4" }
+			];
+			let colors = "{}";
+			globalThis.CitationGraphPage.start({
+				mode: "full",
+				getGraph: async () => JSON.stringify({
+					name: "Demo", groups: [], edges: [],
+					nodes: ["1", "2", "3"].map(id => ({ id, title: "Demo " + id, authors: [], notes: [] }))
+				}),
+				getAnnotations: async id => JSON.stringify(annotations.filter(a => !id || a.paperID === id)),
+				openAnnotation: async id => { globalThis.openedExcerpt = id; return true; },
+				getAnnotationColors: () => colors,
+				saveAnnotationColors: json => { colors = json; globalThis.savedColors = JSON.parse(json); return true; },
+				log() {}
+			});
+		});
+		await page.locator("#lay-excerpts").click();
+		const entries = page.locator("#excerpt-list [data-annotation]");
+		await entries.nth(1).waitFor();
+		assert.equal(await entries.count(), 2);
+		assert.equal(await entries.locator("i").count(), 0);
+		await page.locator("#excerpt-color").selectOption("#ffd400");
+		assert.equal(await entries.count(), 1);
+		assert.match(await entries.innerText(), /Signal <i>blue<\/i>/);
+		await page.locator("#excerpt-color").selectOption({ index: 0 });
+		await page.locator("#excerpt-type").selectOption("underline");
+		await page.locator("#excerpt-tag").selectOption("方法");
+		await page.locator("#excerpt-search").fill("观测");
+		assert.equal(await entries.count(), 1);
+		await entries.click();
+		assert.equal(await page.evaluate(() => globalThis.openedExcerpt), "12");
+		await page.locator("#excerpt-search").fill("missing");
+		assert.equal(await entries.count(), 0);
+		await page.locator("#excerpt-search").fill("");
+		await page.locator("#excerpt-colors").click();
+		await page.locator('#excerpt-settings input[data-color="#2ea8e5"]').fill("测量");
+		await page.locator("#excerpt-settings button[type=submit]").click();
+		await page.waitForFunction(() => globalThis.savedColors?.["#2ea8e5"] === "测量");
+		await page.locator("#lay-time").click();
+		await page.locator("#excerpts").waitFor({ state: "hidden" });
+		await page.locator("#lay-force").click();
+	}
 
 	async function checkVenueFilters() {
 		const journal = "Journal of Example Systems";

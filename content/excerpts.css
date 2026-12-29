@@ -1,0 +1,54 @@
+.canvas[inert] { visibility: hidden; }
+#excerpt-search { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; padding: 0; color: var(--ink); background: transparent; }
+#excerpt-search::placeholder { color: var(--muted); }
+.finder input:not([hidden]):not(:placeholder-shown) ~ kbd { display: none; }
+#excerpts {
+  grid-area: 2 / 2; position: relative; min-height: 0; min-width: 0; overflow: auto;
+  padding: var(--inset); background: var(--paper); display: flex; flex-direction: column;
+  container-type: inline-size;
+}
+#excerpts > * { width: min(100%, 920px); margin-inline: auto; }
+.excerpt-controls { display: flex; gap: var(--space-md); flex-wrap: wrap; align-items: center; font-size: var(--text-secondary); }
+.excerpt-controls select, #excerpt-settings input {
+  border: 1px solid var(--rule); background: var(--panel); padding: 5px 8px; height: 34px;
+  border-radius: var(--control-radius); min-width: 0; max-width: 100%; text-overflow: ellipsis;
+}
+.excerpt-controls select { flex: 1 1 8em; cursor: pointer; }
+#excerpt-colors { background: var(--panel-2); color: var(--accent); min-height: 34px; }
+#excerpt-settings { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--panel); font-size: var(--text-secondary); }
+#excerpt-settings div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); gap: 10px; margin-bottom: 10px; }
+#excerpt-settings label { display: flex; align-items: center; gap: 8px; border-inline-start: 4px solid; padding-inline-start: 8px; }
+#excerpt-settings input { flex: 1; }
+#excerpt-settings button { color: var(--panel); background: var(--accent); }
+#excerpts [role=alert], .excerpt [role=alert] { color: var(--exclude); }
+#excerpt-count { color: var(--muted); padding: 14px 0 10px; font-size: var(--text-secondary); }
+#excerpt-list { min-height: min(140px, 30vh); overflow: auto; scrollbar-width: thin; }
+#excerpt-list section { background: var(--panel); border-radius: 12px; padding: 16px 20px; margin-bottom: 12px; overflow-wrap: anywhere; }
+#excerpt-list h2 { font-size: 16px; line-height: 1.4; font-weight: 650; margin: 0 0 10px; text-wrap: pretty; }
+.excerpt {
+  display: grid; width: 100%; gap: 4px; padding: 5px 12px; border: 0; border-inline-start: 4px solid;
+  background: transparent; text-align: start; border-radius: 3px 8px 8px 3px; cursor: pointer;
+  line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line;
+}
+.excerpt:focus-visible { outline-offset: -2px; }
+.excerpt:hover { background: var(--paper); }
+.excerpt + .excerpt { margin-top: 14px; }
+.excerpt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-caption); }
+.excerpt-tag { border-radius: 4px; color: var(--ink-soft); background: var(--lane); padding-inline: 6px; }
+.excerpt-comment { color: var(--ink-soft); }
+.paper-excerpts summary { cursor: pointer; font-size: var(--text-body); font-weight: 600; margin: 12px 0 6px; }
+.paper-excerpts .excerpt { font-size: var(--text-secondary); padding: 3px 8px; }
+@container (max-width: 420px) {
+  #excerpt-list section { padding: 12px; }
+  #excerpt-list h2 { font-size: var(--text-body); }
+  .excerpt { padding-inline: 8px; }
+}
+@media (min-width: 881px) and (max-width: 1040px) {
+  .seg button { padding-inline: 8px; }
+  .seg svg { display: none; }
+}
+@media (max-width: 450px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .seg { justify-self: stretch; }
+  .seg button { flex: 1; }
+}

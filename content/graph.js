@@ -9,7 +9,7 @@
  * development harness injects a `host` object directly. Graph data is JSON.
  */
 
-/* global d3, PaperFilters, compactText, venueInfo, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+/* global d3, PaperFilters, Excerpts, compactText, venueInfo, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
 
 (function () {
 	"use strict";
@@ -199,6 +199,7 @@
 			</div>`;
 		card.querySelector(".dismiss").onclick = close;
 		bindPaperActions(card, n, host);
+		Excerpts.paper(card.querySelector(".preview-body"), n.id, host);
 		card.hidden = false;
 		card.scrollTop = 0;
 	}
@@ -240,6 +241,8 @@
 					this.state.hidden.clear();
 					this.state.authorID = null;
 					this.el.search.value = "";
+					this.paperQuery = "";
+					this.excerpts.reset();
 				}
 				await this.setGraph(graph);
 				if (this.pendingFocus) {
@@ -283,10 +286,12 @@
 					<div class="seg layout-switch" role="group" aria-label="图谱布局">
 						<button disabled id="lay-force" data-layout="force" aria-pressed="true">${actionIcon("M9 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10 8l-4 6m8-6 4 6M8 17h8")}关系图</button>
 						<button disabled id="lay-time" data-layout="timeline" aria-pressed="false">${actionIcon("M3 4v16h18M7 6h6m-3 5h8m-4 5h7")}时间线</button>
+						<button disabled id="lay-excerpts" aria-pressed="false" aria-controls="excerpts">${actionIcon("M4 19h6l10-10-6-6L4 13v6Zm7-13 6 6M3 22h18")}高亮摘录</button>
 					</div>
 					<div class="finder" role="search">
 						${actionIcon("M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0m-2 5 6 6")}
 						<input id="search" type="search" disabled placeholder="搜索标题、摘要、作者或刊会" aria-label="搜索标题、摘要、作者或刊会" aria-keyshortcuts="/">
+						<input id="excerpt-search" type="search" hidden placeholder="搜索摘录、批注、标签或标题" aria-label="搜索摘录、批注、标签或标题" aria-keyshortcuts="/">
 						<kbd>/</kbd>
 						<div id="matches" hidden>
 							<span id="cursor" aria-live="polite"></span>
@@ -313,6 +318,7 @@
 					<div class="notice" id="notice" hidden></div>
 					<section id="paper-preview" aria-label="文献预览" hidden></section>
 				</div>
+				<section id="excerpts" aria-label="高亮摘录" hidden></section>
 				<aside id="sidebar" aria-label="文献图谱">
 					<div class="tabs" role="group" aria-label="侧栏内容">
 						<button id="graph-tab" aria-controls="filters" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14l-5.5 6v5l-3 1v-6Z"/></svg>筛选</button>
@@ -371,8 +377,11 @@
 				options: document.getElementById("options"), paperTab: document.getElementById("paper-tab"),
 				scopes: document.getElementById("scopes"), sub: document.getElementById("sub"), legend: document.getElementById("legend"),
 				panel: document.getElementById("panel"), notice: document.getElementById("notice"),
-				search: document.getElementById("search")
+				excerpts: document.getElementById("excerpts"), excerptSearch: document.getElementById("excerpt-search"),
+				excerptTab: document.getElementById("lay-excerpts"), search: document.getElementById("search")
 			};
+			this.el.excerptTab.hidden = !this.host.getAnnotations;
+			this.excerpts = Excerpts.mount(this.el.excerpts, this.el.excerptSearch, this.host);
 			const card = this.el.card = document.getElementById("paper-preview");
 			card.onmouseenter = () => this.keepCard();
 			card.onmouseleave = () => { if (!card.querySelector(":focus-visible")) this.scheduleCardClose(); };
@@ -512,6 +521,8 @@
 				this.state.hidden.clear();
 				this.stopPlayback();
 				this.filters.reset();
+				this.paperQuery = "";
+				this.excerpts.reset();
 				this.renderLegend();
 				this.filterAuthor(null);
 			};
@@ -528,11 +539,13 @@
 			document.addEventListener("keydown", e => {
 				if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !e.target.matches?.("input,select,textarea")) {
 					e.preventDefault();
-					this.el.search.focus();
-					this.el.search.select();
+					const search = this.el.excerpts.hidden ? this.el.search : this.el.excerptSearch;
+					search.focus();
+					search.select();
 				}
 				if (e.key !== "Escape" || e.isComposing) return;
 				if (editing) return editing.querySelector("[data-cancel-summary]").click();
+				if (!this.el.excerpts.hidden) return;
 				if (!this.el.card.hidden) return this.hideCard();
 				clearTimeout(this.cardTimer);
 				if (this.state.comparison) this.toggleComparison();
@@ -564,6 +577,32 @@
 					this.filters.updateSearch();
 				}
 			});
+		},
+
+		showExcerpts(open) {
+			const { excerpts, excerptTab, search, excerptSearch } = this.el;
+			if (excerpts.hidden === !open || this.keepDraft()) return;
+			this.hideCard();
+			this.stopPlayback();
+			excerpts.hidden = excerptSearch.hidden = !open;
+			search.hidden = this.svg.node().parentElement.inert = open;
+			excerptTab.setAttribute("aria-pressed", open);
+			for (const button of document.querySelectorAll(".layout-switch [data-layout]")) {
+				button.setAttribute("aria-pressed", !open && button.dataset.layout === this.settings.layout);
+			}
+			if (open) {
+				if (search.value) {
+					this.paperQuery = search.value;
+					search.value = "";
+					this.filters.updateSearch();
+				}
+				this.excerpts.load(this.searchResults);
+			}
+			else if (this.paperQuery) {
+				search.value = this.paperQuery;
+				this.paperQuery = "";
+				this.filters.updateSearch();
+			}
 		},
 
 		async saveDisplay(changes) {
@@ -605,10 +644,12 @@
 				}
 			};
 			const save = () => this.saveDisplay(this.settings);
-			for (const button of document.querySelectorAll(".layout-switch button")) {
+			this.el.excerptTab.onclick = () => this.showExcerpts(true);
+			for (const button of document.querySelectorAll(".layout-switch [data-layout]")) {
 				const layout = button.dataset.layout;
 				button.onclick = () => {
-					if (this.settings.layout === layout) return;
+					this.showExcerpts(false);
+					if (!this.el.excerpts.hidden || this.settings.layout === layout) return;
 					this.settings.layout = layout;
 					this.rebuild();
 					save();
@@ -796,6 +837,7 @@
 			this.renderLegend();
 			this.measure();
 			await this.rebuild();
+			if (!this.el.excerpts.hidden) this.excerpts.load(this.searchResults);
 			if (!this.nodes.length) this.showNotice("当前分类没有文献", "请在左上角切换分类，或在 Zotero 中检查已保存搜索的条件。");
 		},
 
@@ -836,10 +878,11 @@
 			this.hideCard();
 			this.stopPlayback();
 			const timeline = this.settings.layout === "timeline";
-			for (const button of document.querySelectorAll(".layout-switch button")) {
+			for (const button of document.querySelectorAll(".layout-switch [data-layout]")) {
 				button.disabled = false;
-				button.setAttribute("aria-pressed", button.dataset.layout === this.settings.layout);
+				button.setAttribute("aria-pressed", this.el.excerpts.hidden && button.dataset.layout === this.settings.layout);
 			}
+			this.el.excerptTab.disabled = false;
 			this.svg.attr("aria-label", timeline ? "文献时间线" : "文献关系图");
 			this.el.forces.disabled = timeline;
 			const papers = this.nodes;
@@ -964,6 +1007,7 @@
 			}
 			const vn = this.drawNodes, vl = this.drawLinks;
 			if (!vn.length) {
+				this.paint();
 				this.sim.stop();
 				this.svg.call(this.zoom.transform, d3.zoomIdentity);
 				this.gLanes.selectAll("*").remove();
@@ -1209,6 +1253,7 @@
 			const author = this.authors.find(n => n.id === this.state.authorID);
 			const papers = this.scope.filter(this.filters.matches);
 			this.searchResults = papers;
+			if (!this.el.excerpts.hidden) this.excerpts.filter(papers);
 			const hits = new Set(papers);
 			document.getElementById("matches").hidden = !q;
 			if (q) {
@@ -1350,6 +1395,7 @@
 			panel.querySelector(".dismiss").onclick = () => this.pin(null);
 			panel.querySelectorAll(".rel button").forEach(b => b.addEventListener("click", () => this.pin(this.byID.get(b.dataset.id))));
 			bindPaperActions(panel, n, this.host);
+			Excerpts.paper(panel.querySelector(".paper-body"), n.id, this.host);
 			panel.querySelectorAll("[data-author]").forEach(b => b.onclick = () => this.filterAuthor(b.dataset.author));
 		}
 	};
@@ -1474,6 +1520,10 @@
 		setPreviewEditing: value => call("setPreviewEditing", value),
 		selectItem: id => call("selectItem", id),
 		openPDF: id => call("openPDF", id),
+		getAnnotations: (...args) => call("getAnnotations", ...args),
+		getAnnotationColors: () => call("getAnnotationColors"),
+		saveAnnotationColors: json => call("saveAnnotationColors", json),
+		openAnnotation: id => call("openAnnotation", id),
 		openChat: id => call("openChat", id),
 		openResearch: (mode, ids) => call("openResearch", mode, ids),
 		focusChatItem: id => call("focusChatItem", id),
