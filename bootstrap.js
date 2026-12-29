@@ -33,6 +33,7 @@ async function startup({ id, version, rootURI }) {
 		resProto.setSubstitution("citationgraph", contentURI);
 	}
 	Services.scriptloader.loadSubScript(rootURI + "content/reading.js");
+	Services.scriptloader.loadSubScript(rootURI + "src/discovery.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/resolver.js");
 	for (let file of ["codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "bilingual-layout", "bilingual-text", "bilingual-translation", "bilingual-view", "bilingual", "plugin"]) {
 		Services.scriptloader.loadSubScript(rootURI + "src/" + file + ".js");
