@@ -68,6 +68,10 @@ async function checkGraph() {
 	const preview = await waitFor(() => win.document.querySelector(".citation-graph-preview"), "preview browser");
 	const card = await waitFor(() => preview.style.visibility === "visible" && preview.contentDocument.querySelector("#paper-preview"), "floating preview");
 	function checkVenue(item, abbreviation) {
+		const labels = [...card.querySelectorAll("small[data-ccf]")].filter(el => el.offsetWidth);
+		if (labels.length !== 1 || labels[0].textContent !== (abbreviation === "TNNLS" ? "CCF B" : "CCF A")) {
+			throw Error("Incorrect CCF badge for " + abbreviation);
+		}
 		const venue = card.querySelector("header strong");
 		if (venue.textContent !== abbreviation || venue.title !== item.getField("publicationTitle")
 			|| venue.scrollWidth > venue.clientWidth) throw Error("Incorrect preview venue for " + abbreviation);
@@ -109,10 +113,12 @@ async function checkGraph() {
 		const current = [...plugin._tabs.values()][0]?.iframe.contentDocument;
 		return current?.querySelector(".node.pinned") && current.querySelector(".link.highlight") && current;
 	}, "focused network");
-	for (const [title, expected] of [["Atlas 2022", "TNNLS · 2022"], ["Sample 2025", "TDSC · 2025"]]) {
+	for (const [title, expected, rank] of [["Atlas 2022", "TNNLS · 2022", "B"], ["Sample 2025", "TDSC · 2025", "A"]]) {
 		const label = doc.querySelector(`.node[aria-label^="${title}"] text.t`);
 		const metadata = label?.querySelector("tspan[x]") || label?.firstChild;
-		if (metadata?.textContent !== expected) throw Error("Incorrect graph venue for " + title);
+		if (metadata?.textContent !== expected || label.querySelector("[data-ccf]")?.textContent !== "CCF " + rank) {
+			throw Error("Incorrect graph venue for " + title);
+		}
 	}
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
@@ -137,7 +143,8 @@ async function checkGraph() {
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
 	const outlets = [...doc.querySelectorAll("#facets details")].find(el => el.querySelector("summary").textContent === "期刊与会议");
 	outlets.open = true;
-	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el => el.querySelector("input")?.nextSibling?.textContent === "TDSC"), "venue filter");
+	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el =>
+		el.querySelector("input")?.nextSibling?.textContent === "TDSC" && el.querySelector("small[data-ccf]")?.textContent === "CCF A"), "venue filter");
 	const aliases = [...outlets.querySelectorAll("label")].find(el => el.title === "Journal of Example Systems");
 	if (aliases?.textContent !== "JES / JEX") throw Error("Missing venue abbreviation");
 	aliases.querySelector("input").click();
@@ -179,6 +186,56 @@ async function checkGraph() {
 		throw Error("Concurrent edit overwritten or draft lost");
 	}
 	panel.querySelector("[data-cancel-summary]").click();
+	await checkPaneHeight(win, plugin, items[3]);
+}
+
+async function checkPaneHeight(win, plugin, item) {
+	await win.Zotero_Tabs.select("zotero-pane");
+	const pane = win.ZoteroPane;
+	await pane.selectItem(item.id);
+	const find = selector => [...win.document.querySelectorAll(selector)].find(el => el.dataset.pane === plugin._paneID);
+	const nav = await waitFor(() => find("#zotero-view-item-sidenav .btn[data-pane]"), "pane navigation");
+	nav.dispatchEvent(new win.MouseEvent("click", { bubbles: true, button: 0, detail: 1 }));
+	const section = await waitFor(() => find("#zotero-item-details item-pane-custom-section"), "registered section");
+	const frame = await waitFor(() => section.querySelector("browser.citation-graph-ego"), "related papers");
+	const viewport = section.parentElement;
+	const fitted = count => {
+		const app = frame.contentDocument?.querySelector(".ego");
+		if (!app?.querySelector("#open") || app.querySelectorAll(".entry").length !== count) return false;
+		const area = viewport.getBoundingClientRect();
+		const box = section.getBoundingClientRect();
+		return box.top >= area.top - 1 && Math.abs(area.bottom - box.bottom) < 2
+			&& Math.abs(frame.clientHeight - app.clientHeight) <= 1 && app;
+	};
+	const short = await waitFor(() => fitted(1), "short list without trailing space");
+	if (short.querySelectorAll("section").length !== 1 || short.querySelector(".rel-empty")) throw Error("Empty groups");
+
+	const details = win.document.getElementById("zotero-item-details");
+	details.pinnedPane = plugin._paneID;
+	const empty = new Zotero.Item("journalArticle");
+	empty.setField("title", "No connections");
+	await empty.saveTx({ skipSelect: true });
+	const many = new Zotero.Item("journalArticle");
+	many.setField("title", "Long list");
+	for (let i = 0; i < 40; i++) {
+		const ref = new Zotero.Item("journalArticle");
+		ref.setField("title", "Reference " + i);
+		await ref.saveTx({ skipSelect: true });
+		many.addRelatedItem(ref);
+	}
+	await many.saveTx({ skipSelect: true });
+	await pane.selectItem(many.id);
+	const list = await waitFor(() => fitted(40), "long list within the sidebar");
+	list.scrollTop = list.scrollHeight;
+	const last = [...list.querySelectorAll(".entry")].at(-1);
+	if (!list.scrollTop || last.getBoundingClientRect().bottom > frame.clientHeight + 1) throw Error("Last entry clipped");
+	await pane.selectItem(empty.id);
+	const blank = await waitFor(() => fitted(0), "empty list after long list");
+	if (blank.querySelectorAll(".rel-empty").length !== 1 || blank.querySelector("section")
+		|| frame.clientHeight > blank.clientHeight + 2 || details.pinnedPane !== plugin._paneID) throw Error("Empty pane or pin");
+	viewport.scrollTop = viewport.scrollHeight;
+	await waitFor(() => fitted(0), "no blank screen after scrolling to the end");
+	details.pinnedPane = null;
 }
 
 async function checkSummary(card, source, parent) {

@@ -77,11 +77,20 @@ try {
 			}
 			const clippedAt = await preview.evaluate((card, { abbreviation, group }) => {
 				const header = card.querySelector("header");
-				const [name, year, id, ...buttons] = header.children;
+				const name = header.querySelector("strong");
+				const year = header.querySelector("time");
+				const id = header.querySelector(":scope > span");
+				const buttons = header.querySelectorAll("button");
+				const rank = { TIFS: "A", TNNLS: "B", TDSC: "A", NeurIPS: "A", INFOCOM: "A", ASIACRYPT: "B" }[abbreviation];
+				const badges = [...card.querySelectorAll("small[data-ccf]")];
 				if (year.textContent !== "2022" || id.textContent !== (group || "01-003")) throw Error("Missing preview metadata");
 				if (group && id.title !== group) throw Error("Missing full collection name");
 				for (let width = 398; width >= 244; width--) {
 					card.style.width = width + "px";
+					const visible = badges.filter(badge => badge.offsetWidth);
+					if (visible.length !== (rank ? 1 : 0) || (rank && visible[0].textContent !== "CCF " + rank)) {
+						throw Error(`Unexpected CCF badge for ${abbreviation} at ${width}px`);
+					}
 					const row = id.getBoundingClientRect();
 					const center = row.top + row.height / 2;
 					if (header.scrollWidth > header.clientWidth || name.clientHeight > id.clientHeight + 1
@@ -89,6 +98,7 @@ try {
 						|| (!group && id.scrollWidth > id.clientWidth)
 						|| [year, ...buttons].some(el => el.scrollWidth > el.clientWidth)) return width;
 					for (const el of header.children) {
+						if (el.hasAttribute("data-ccf") && !el.offsetWidth) continue;
 						const rect = el.getBoundingClientRect();
 						if (!rect.width || !el.contains(header.ownerDocument.elementFromPoint(rect.left + rect.width / 2, center))) return width;
 					}
@@ -139,7 +149,7 @@ try {
 	assert.ok(await scale() > fitted);
 	for (let i = 0; i < 4; i++) await page.locator("#zoom-out").click();
 	assert.ok(await scale() < 70);
-	const meta = atlas.locator("..").locator("tspan");
+	const meta = atlas.locator("..").locator("text.t > tspan").first();
 	assert.ok(await meta.isHidden());
 	await page.locator("#search").fill("Atlas");
 	assert.ok(await meta.isVisible());
@@ -401,7 +411,8 @@ try {
 		const search = page.getByPlaceholder("搜索期刊与会议");
 		const labels = page.locator(".facet-options label[title]");
 		await search.fill("CCS");
-		assert.deepEqual(await labels.allTextContents(), ["CCS"]);
+		assert.equal(await labels.locator("input").evaluate(input => input.nextSibling.textContent), "CCS");
+		assert.equal(await labels.locator("small[data-ccf]").innerText(), "CCF A");
 		assert.equal(await labels.locator("..").locator(".status-count").innerText(), "5");
 		await labels.click();
 		assert.equal(await page.locator("#hits").innerText(), "命中 5 / 15 篇");

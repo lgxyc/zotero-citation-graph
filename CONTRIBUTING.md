@@ -64,6 +64,10 @@ For MCP changes, install the built server ZIP in an isolated Python environment 
 
 The local API rejects the tag update and note creation requests without a server ID (HTTP 428). The client checks that metadata and child items are unchanged. The local-mode check then verifies write capabilities and BibTeX export on the same temporary port. To test authorized writes separately, add `--case graph --single-write` with `--mcp-python` and manually choose **Allow** once for **Zotero MCP isolated** in the disposable instance. This creates one tagged note, checks it over stdio and selects it in Zotero. Do not choose **Always Allow**. Never redirect these tests to the daily instance. Tool registration alone does not establish behavior.
 
+## Venue directory
+
+Run `python3 -B scripts/import-ccf.py <path-to-2026-ccf-journal.md>` to rebuild `content/ccf-venues.js` from the 2026 CCF Markdown directory. The importer checks the table counts and keeps distinct A and B entries. Run `node --test tests/labels.test.cjs` to check full names and ambiguous abbreviations.
+
 ## Optional skills
 
 The distribution contains standalone folders for [Zotero MCP](toolkit/.agents/skills/zotero-mcp/SKILL.md), [Link Paper](toolkit/.agents/skills/link-paper/SKILL.md) and [MinerU](toolkit/.agents/skills/mineru/SKILL.md). Each folder includes its own instructions and resources.

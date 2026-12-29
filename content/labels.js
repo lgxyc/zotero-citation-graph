@@ -1,5 +1,64 @@
+/* global ccfVenues */
 /* exported paperLabel, venueInfo */
 "use strict";
+
+function venueKey(name) {
+	return name.normalize("NFKC").toLowerCase().replace(/&/g, " and ")
+		.replace(/[^\p{L}\p{N}+]+/gu, " ").trim();
+}
+
+function conferenceKey(name) {
+	return venueKey(name).replace(/\b(?:(?:19|20)\d{2}|\d+(?:st|nd|rd|th))\b/g, "")
+		.replace(/\s+/g, " ").trim().replace(/^proceedings of (?:the )?/, "")
+		.replace(/^(?:ieee|acm)(?: sigsac)?\s+/, "");
+}
+
+const ccfIndex = new Map();
+for (const [type, rank, short, full] of ccfVenues) {
+	const entry = { type, rank };
+	const keys = new Set([venueKey(short), venueKey(full)]);
+	const name = type === "conferencePaper" ? conferenceKey(full) : venueKey(full);
+	keys.add(name);
+	// Index only the recorded acronym as a suffix. A workshop can share the parent conference's name.
+	if (short) {
+		keys.add(name + " " + venueKey(short));
+		if (name.startsWith("conference on ")) keys.add(name.slice("conference on ".length) + " " + venueKey(short));
+	}
+	if (short.includes("（原 ")) {
+		for (const alias of short.replace("）", "").split("（原 ")) keys.add(venueKey(alias));
+	}
+	if (short === "S&P") keys.add(name + " sp");
+	for (const key of keys) {
+		if (!key) continue;
+		if (!ccfIndex.has(key)) ccfIndex.set(key, []);
+		ccfIndex.get(key).push(entry);
+	}
+}
+
+function ccfRank(n, publication, conference) {
+	// Initials generated for display can collide with real venues. Match recorded fields only.
+	const type = n.itemType || (conference ? "conferencePaper" : "");
+	const names = [conference, publication].filter(Boolean);
+	const abbreviation = n.journalAbbreviation && ccfIndex.get(venueKey(n.journalAbbreviation));
+	if (!names.length && n.journalAbbreviation) names.push(n.journalAbbreviation);
+	let candidates;
+	for (const name of names) {
+		const key = venueKey(name);
+		// These also identify C venues outside the A/B index in the 2026 directory.
+		if (key === "cc" && type !== "conferencePaper") return "";
+		if (key === "computational visual media" && !type) return "";
+		const direct = ccfIndex.get(key);
+		const rows = direct || (type !== "journalArticle" && ccfIndex.get(conferenceKey(name)));
+		if (!rows) {
+			if (/\bworkshops?\b/.test(key)) return "";
+			continue;
+		}
+		candidates = rows.filter(row => (!type || row.type === type)
+			&& (direct || row.type === "conferencePaper") && (!candidates || candidates.includes(row)));
+	}
+	if (candidates?.length !== 1 || (abbreviation && !abbreviation.includes(candidates[0]))) return "";
+	return candidates[0].rank;
+}
 
 const venueNames = [
 	[/international conference on machine learning\s*$/i, "icml"],
@@ -45,7 +104,7 @@ function venueInfo(n) {
 	if (!label && source) label = venueInitials(source) || source;
 	if (!label && /^https?:\/\/(?:www\.)?arxiv\.org\//i.test(n.url)) label = "ARXIV";
 	if (!label && /^https?:\/\/eprint\.iacr\.org\//i.test(n.url)) label = "EPRINT";
-	return { label, fullName: fullName || label };
+	return { label, fullName: fullName || label, ccf: ccfRank(n, publication, conference) };
 }
 
 function compactText(text, max) {

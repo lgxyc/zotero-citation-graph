@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/zotero-citation-graph-0.4.0.xpi)**。从源码构建时，安装包为 `build/zotero-research-workspace-<版本号>.xpi`。
+1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.5.0/zotero-research-workspace-0.5.0.xpi)**。从源码构建时，安装包为 `build/zotero-research-workspace-<版本号>.xpi`。
 2. 在 Zotero 桌面版打开“工具 → 插件”，点击齿轮，选择“从文件安装插件”，打开刚下载的 XPI。如果旧版沿用原作者的插件 ID，请先停用旧版。从本仓库发布页安装的版本可直接升级。
 3. 选中一个分类，点击搜索框旁的“文献图谱”。也可以只选几篇论文，右键打开图谱。
 
@@ -65,10 +65,10 @@ Zotero 条目侧栏和图谱的“文献”页均按发表年份将较早的关�
 
 | 想做什么 | 下载 | 使用方式 |
 | --- | --- | --- |
-| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
-| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [操作指南](toolkit/.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
-| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/link-paper-0.4.0.zip) | 先[预览匹配结果](toolkit/.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
-| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/mineru-0.4.0.zip) | [另行安装 MinerU](toolkit/.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
+| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.5.0/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
+| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.5.0/zotero-mcp-0.5.0.zip) | [操作指南](toolkit/.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
+| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.5.0/link-paper-0.5.0.zip) | 先[预览匹配结果](toolkit/.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
+| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.5.0/mineru-0.5.0.zip) | [另行安装 MinerU](toolkit/.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
 
 <details>
 <summary><strong>连接 Zotero MCP 服务端</strong></summary>

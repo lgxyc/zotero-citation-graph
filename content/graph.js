@@ -33,12 +33,15 @@
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	function relationSections(related, renderList, action = "") {
 		const groups = [["earlier", "参考文献"], ["later", "引用本文"], ["unknown", "其他"]];
+		if (action && !related.length) return `<header><p class="rel-empty">暂无关联文献</p>${action}</header>`;
+		let first = true;
 		return groups.map(([key, title]) => {
 			const rows = related.filter(item => item.relation === key);
-			if (!rows.length && key === "unknown") return "";
+			if (!rows.length && (action || key === "unknown")) return "";
 			const list = rows.length ? renderList(rows) : '<p class="rel-empty">暂无</p>';
 			const heading = `<h3>${title}</h3>`;
-			const header = key === "earlier" && action ? `<header>${heading}${action}</header>` : heading;
+			const header = first && action ? `<header>${heading}${action}</header>` : heading;
+			first = false;
 			return `<section data-relation="${key}">${header}${list}</section>`;
 		}).join("");
 	}
@@ -177,22 +180,26 @@
 		if (mode !== "full") await host.setPreviewEditing(true);
 	}
 
+	const ccfBadge = rank => rank === "A" || rank === "B"
+		? `<small data-ccf="${rank}" title="CCF 2026 · ${rank} 类">CCF ${rank}</small>` : "";
+
 	const authorNames = n => n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
 
 	function renderPreview(card, n, host, close) {
 		const prefix = paperPrefix(n.title);
-		const { label, fullName } = n.venueInfo || venueInfo(n);
+		const { label, fullName, ccf } = n.venueInfo || venueInfo(n);
+		const badge = ccfBadge(ccf);
 		const year = n.year ? `<time>${esc(n.year)}</time>` : "";
 		const authors = authorNames(n);
 		const abstract = paperAbstracts(n);
 		card.innerHTML = `
-			<header><strong title="${esc(fullName)}">${esc(label || "未知刊会")}</strong>${year}
+			<header><strong title="${esc(fullName)}">${esc(label || "未知刊会")}</strong>${badge}${year}
 				${prefix ? `<span>${esc(prefix[1])}</span>` : `<span class="preview-group" title="${esc(n.group)}">${esc(n.group)}</span>`}
 				${paperActions}
 				<button class="btn dismiss" aria-label="关闭预览">×</button></header>
 			<div class="preview-body">
 				<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
-				<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
+				<div class="byline" title="${esc(authors.join(" · "))}">${badge}${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
 				${readingMarks(n)}
 				${paperTags(n)}
 				${abstract ? `<div id="preview-abstract">${abstract}</div>` : ""}
@@ -1247,6 +1254,8 @@
 						if (tl) label.attr("y", -3);
 						label.append("tspan").attr("x", tl ? r + 11 : 0).attr("dy", 15).text(meta);
 					}
+					const rank = n.venueInfo?.ccf;
+					if (rank) label.append("tspan").attr("data-ccf", rank).attr("dx", 5).text("CCF " + rank);
 				})
 				.each(function (n) {
 					n.labelWidth = Math.max(2 * self.radius(n), Math.ceil(this.querySelector("text.t").getBBox().width));
@@ -1386,7 +1395,7 @@
 					<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
 					<h2 class="title">${esc(n.title)}</h2>
 					<div class="authors">${esc(authorNames(n).join(" · "))}</div>
-					<div class="venue" title="${esc(venue.fullName)}">${esc([venue.label, n.year].filter(Boolean).join(" · "))}</div>
+					<div class="venue" title="${esc(venue.fullName)}">${esc([venue.label, n.year].filter(Boolean).join(" · "))}${ccfBadge(venue.ccf)}</div>
 					${paperTags(n)}
 				</div>
 				<div class="paper-body">
@@ -1419,12 +1428,20 @@
 			app.hidden = false;
 			document.getElementById("boot").hidden = true;
 			app.className = "ego";
+			if (!this.content) {
+				this.content = app.appendChild(document.createElement("div"));
+				this.content.className = "ego-content";
+				new ResizeObserver(([entry]) => {
+					const height = Math.ceil(entry.borderBoxSize[0].blockSize);
+					if (height && this.content.firstElementChild) this.host.setHeight(height);
+				}).observe(this.content);
+			}
 			try {
 				await this.refresh();
 			}
 			catch (e) {
 				host.log(`ego load failed: ${e}`);
-				app.innerHTML = `<div class="empty">无法加载关联文献，请重新选择文献。</div>`;
+				this.content.innerHTML = `<div class="empty">无法加载关联文献，请重新选择文献。</div>`;
 			}
 		},
 
@@ -1434,6 +1451,7 @@
 			const request = this.request = {};
 			const graph = JSON.parse(await this.host.getGraph());
 			if (this.request !== request) return;
+			if (graph.focus !== this.graph?.focus) document.getElementById("app").scrollTop = 0;
 			this.graph = graph;
 			this.render();
 		},
@@ -1443,7 +1461,7 @@
 			const focus = g.nodes.find(n => n.id === g.focus);
 			const byID = new Map(g.nodes.map(n => [n.id, n]));
 			const links = viewLinks(g.edges, byID);
-			app.innerHTML = relationSections(neighbors(links, focus), rows =>
+			this.content.innerHTML = relationSections(neighbors(links, focus), rows =>
 				rows.map(({ other: node }) =>
 					`<button class="entry" data-id="${esc(node.id)}" aria-label="${esc(readingTitle(node))}"><span>${esc(withIcon(node, paperLabel(node)))}</span></button>`
 				).join(""), '<button class="btn" id="open">完整图谱</button>');
@@ -1471,7 +1489,6 @@
 				clearTimeout(this.timer);
 				this.host.closePreview();
 			};
-			this.host.setHeight(app.scrollHeight + 4);
 		}
 	};
 

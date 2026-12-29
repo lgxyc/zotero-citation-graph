@@ -5,7 +5,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const script = path.resolve(__dirname, "../content/labels.js");
-const { paperLabel, venueInfo } = vm.runInNewContext(fs.readFileSync(script, "utf8") + "\n({ paperLabel, venueInfo })", {}, { filename: script });
+const catalog = fs.readFileSync(path.resolve(__dirname, "../content/ccf-venues.js"), "utf8");
+const { paperLabel, venueInfo, ccfVenues } = vm.runInNewContext(catalog + fs.readFileSync(script, "utf8") + "\n({ paperLabel, venueInfo, ccfVenues })", {}, { filename: script });
 
 test("only an explicit Zotero short title supplies the paper name", () => {
 	const paper = {
@@ -87,4 +88,38 @@ test("append only a leading paper number and preserve its zero padding", () => {
 	assert.equal(paperLabel({ ...paper, title: "Analysis of 06-023-Example" }), "Lee等(sp'2024)");
 	assert.equal(paperLabel({ title: "06-023-Example" }), "06-023");
 	assert.equal(paperLabel({ title: "06-023-Example", first_author: "Lee" }), "Lee(06-023)");
+});
+
+test("each 2026 CCF journal and conference matches its recorded name and type", () => {
+	assert.equal(ccfVenues.length, 338);
+	for (const [itemType, rank, , venue] of ccfVenues) {
+		assert.equal(venueInfo({ itemType, venue }).ccf, rank, venue);
+	}
+	assert.equal(venueInfo({ venue: "IEEE Transactions on Neural Networks and Learning Systems" }).ccf, "B");
+	assert.equal(venueInfo({ venue: "IEEE Transactions on Dependable & Secure Computing" }).ccf, "A");
+	assert.equal(venueInfo({ venue: "2025 44th International Symposium on Reliable Distributed Systems (SRDS)" }).ccf, "B");
+	assert.equal(venueInfo({ conferenceName: "ICML 2025" }).ccf, "A");
+	assert.equal(venueInfo({ venue: "Proceedings of the 2025 IEEE Symposium on Security and Privacy (SP)" }).ccf, "A");
+	assert.equal(venueInfo({ venue: "Proceedings of the 2025 ACM SIGSAC Conference on Computer and Communications Security" }).ccf, "A");
+	assert.equal(venueInfo({ venue: "IEEE Transactions on Information Forensics & Security (TIFS)" }).ccf, "A");
+	assert.equal(venueInfo({ venue: "Fast Software Encryption", conferenceName: "FSE" }).ccf, "B");
+	assert.equal(venueInfo({ journalAbbreviation: "TIFS" }).ccf, "A");
+	for (const conferenceName of ["USENIX ATC", "ACM SIGOPS ATC", "Neural Information Processing Systems (NeurIPS)"]) {
+		assert.equal(venueInfo({ conferenceName }).ccf, "A", conferenceName);
+	}
+	assert.equal(venueInfo({ venue: "ASE", itemType: "journalArticle" }).ccf, "B");
+	assert.equal(venueInfo({ venue: "ASE", itemType: "conferencePaper" }).ccf, "A");
+});
+
+test("no CCF badge for collisions, generated initials, workshops or unlisted venues", () => {
+	for (const item of [
+		{}, { venue: "FSE", itemType: "conferencePaper" }, { venue: "CC", itemType: "journalArticle" },
+		{ venue: "ASE" }, { venue: "TCC" }, { venue: "Computational Visual Media" }, { venue: "ICML", itemType: "book" },
+		{ venue: "IEEE Transactions on Digital Signal Capture" }, { venue: "Unrelated Journal", journalAbbreviation: "TDSC" },
+		{ venue: "IEEE Symposium on Security and Privacy Workshops" }, { venue: "Workshop on Sampling (ICML)" },
+		{ venue: "ICML (Workshop)" }, { venue: "IEEE Symposium on Security and Privacy (Workshops)" },
+		{ venue: "ICML Workshops", conferenceName: "ICML" }, { venue: "ICML", conferenceName: "INFOCOM" },
+		{ venue: "IEEE Transactions on Neural Networks and Learning Systems", journalAbbreviation: "TIFS" },
+		{ venue: "Future Generation Computer Systems" }, { venue: "TIFS", itemType: "conferencePaper" }
+	]) assert.equal(venueInfo(item).ccf, "", JSON.stringify(item));
 });

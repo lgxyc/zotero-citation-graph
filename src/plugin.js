@@ -80,8 +80,7 @@ var CitationGraph = {
 		}
 		ReaderElements.shutdown();
 		this._tabs.clear();
-		for (const frame of this._egoFrames) frame._preview?.destroy();
-		this._egoFrames.clear();
+		for (const frame of this._egoFrames) this.destroyEgoFrame(frame);
 		for (let menuID of this._menuIDs) Zotero.MenuManager.unregisterMenu(menuID);
 		this._menuIDs = [];
 		if (this._paneID) Zotero.ItemPaneManager.unregisterSection(this._paneID);
@@ -142,10 +141,7 @@ var CitationGraph = {
 		let frames = [...this._tabs.values()].map(t => t.iframe);
 		for (const f of this._egoFrames) {
 			if (f.isConnected) frames.push(f, f._preview?.frame);
-			else {
-				f._preview?.destroy();
-				this._egoFrames.delete(f);
-			}
+			else this.destroyEgoFrame(f);
 		}
 		return frames.filter(f => f && f.contentWindow);
 	},
@@ -277,6 +273,10 @@ var CitationGraph = {
 			},
 			onRender: ({ body, doc }) => {
 				this.ensureEgoFrame(body, doc);
+			},
+			onDestroy: ({ body }) => {
+				const frame = body.querySelector("browser.citation-graph-ego");
+				if (frame) this.destroyEgoFrame(frame);
 			},
 			onAsyncRender: async ({ body, item }) => {
 				if (item && item.isRegularItem()) await this.renderEgo(body, item);
@@ -1052,7 +1052,50 @@ var CitationGraph = {
 		body.appendChild(iframe);
 		iframe._cgReady = this.whenLoaded(iframe);
 		this._egoFrames.add(iframe);
+		const section = body.closest("item-pane-custom-section");
+		if (section?.parentElement?.classList.contains("zotero-view-item")) {
+			iframe._stopSizing = this.fitEgoFrame(iframe, section);
+		}
 		return iframe;
+	},
+
+	destroyEgoFrame(frame) {
+		if (!this._egoFrames.delete(frame)) return;
+		frame._stopSizing?.();
+		frame._preview?.destroy();
+	},
+
+	fitEgoFrame(frame, section) {
+		const viewport = section.parentElement;
+		// Zotero reserves space below the last pane to align its heading at the top.
+		// Scroll back over that space without changing pane order or pin preferences.
+		const align = (resized = false) => {
+			if (section.nextElementSibling || !frame.clientHeight) return;
+			const area = viewport.getBoundingClientRect();
+			const box = section.getBoundingClientRect();
+			const delta = box.bottom - area.bottom;
+			if (box.top >= area.bottom || Math.abs(delta) <= 1) return;
+			if (delta > 0) {
+				// A pinned list can grow after Zotero has already positioned the old content.
+				if (!resized || section.closest("item-details")?.pinnedPane !== section.dataset.pane) return;
+			}
+			else if (!resized && box.top > area.top + 1) return;
+			viewport.scrollBy({ top: delta, behavior: "instant" });
+		};
+		const observer = new frame.ownerGlobal.ResizeObserver(() => {
+			if (!frame.clientHeight || !viewport.clientHeight) return;
+			const overhead = section.getBoundingClientRect().height - frame.getBoundingClientRect().height;
+			frame.style.maxHeight = Math.max(1, Math.floor(viewport.clientHeight - overhead)) + "px";
+			align(true);
+		});
+		const onScrollEnd = () => align();
+		observer.observe(viewport);
+		observer.observe(section);
+		viewport.addEventListener("scrollend", onScrollEnd);
+		return () => {
+			observer.disconnect();
+			viewport.removeEventListener("scrollend", onScrollEnd);
+		};
 	},
 
 	// A separate content browser lets the card extend beyond even a one-row section.
@@ -1195,7 +1238,7 @@ var CitationGraph = {
 				return self.openGraphForItem(item);
 			},
 			setHeight(px) {
-				iframe.style.height = `${Math.max(120, Math.min(900, parseInt(px) || 260))}px`;
+				if (Number.isFinite(px) && px > 0) iframe.style.height = Math.min(900, Math.ceil(px)) + "px";
 			}
 		};
 		this.attachHost(iframe, host);

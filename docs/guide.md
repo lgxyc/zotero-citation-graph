@@ -12,7 +12,7 @@ Check the destination, titles, authors and years. Select entries and click **确
 
 ## Check your first link
 
-After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Use **完整图谱** beside **参考文献** to open the graph. Click a related paper in the item pane to select it in the library.
+After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Only groups with papers appear in the item pane. The list fits its contents as you switch papers or resize the pane. Scroll within a long list to see the remaining papers. **完整图谱** opens the graph even when there are no related papers. Click a related paper in the item pane to select it in the library.
 
 Solid lines come from Zotero Related Items. An arrow points from the earlier paper to the later one. Ties and missing publication years leave the line undirected.
 
@@ -25,6 +25,8 @@ When opening a network or switching collections, Zotero reads the current record
 Hover over a paper node to open its preview. The card stays open as you move the pointer diagonally toward its buttons. The top row shows the abbreviated venue, year and paper number on the left, with PDF, Locate and Close on the right. If the title has no number, the card shows the collection name in its place. As space runs out, the card shortens the collection name first. Hover over it to see the full name. Scroll through long previews with a mouse wheel or trackpad. The scrollbar stays hidden.
 
 The network, timeline, previews, paper details and filters use the same venue abbreviations. Narrow cards shorten long venue names with an ellipsis. Hover over an abbreviation in the preview or sidebar to see the full name. Search accepts either form. The plugin uses the venue name and Zotero’s Journal Abbr field. For unrecognized multiword English names, it uses the initials of the main words, which may differ from the official abbreviation. The original Zotero fields stay unchanged.
+
+A CCF A or CCF B badge next to the venue identifies its tier in the 2026 China Computer Federation directory. On narrow previews the badge moves to the author line. Matching runs offline and ignores automatically generated initials. Venues outside the two tiers and uncertain matches have no badge.
 
 The **期刊与会议** filter combines editions of a conference and counts each paper once. An abbreviation matches a full name only when it identifies a single venue of that type in the current graph. Search the list by any of its abbreviations, the full journal or conference name, or the proceedings title. Publications that share an abbreviation remain separate options.
 
