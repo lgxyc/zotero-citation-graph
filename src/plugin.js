@@ -1,5 +1,6 @@
 /* exported CitationGraph */
 /* global Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
+/* global ReaderElements */
 
 "use strict";
 
@@ -52,6 +53,8 @@ var CitationGraph = {
 			}
 		};
 		await step("menus", () => this.registerMenus());
+		await step("reader elements", () => Zotero.Reader.registerEventListener("renderToolbar", ReaderElements.toolbar, this.id));
+		await step("reference preview", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", ReaderElements.preview, this.id));
 		await step("section", () => this.registerSection());
 		await step("preferences", () => this.registerPrefPane());
 		await step("reader chat", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", this.renderChatButton, this.id));
@@ -73,6 +76,7 @@ var CitationGraph = {
 				// window already gone
 			}
 		}
+		ReaderElements.shutdown();
 		this._tabs.clear();
 		for (const frame of this._egoFrames) frame._preview?.destroy();
 		this._egoFrames.clear();
