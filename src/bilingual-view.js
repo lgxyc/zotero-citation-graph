@@ -23,145 +23,216 @@ var BilingualView = {
 		root.setAttribute("aria-label", "双语阅读");
 		add(root, "style", "", `
 			.cg-bilingual {
-				--blue:#3155ca; --sub:#58657e; --wash:#eff3ff; --muted:#f3f5f9;
-				display:flex; flex-direction:column; height:100%; min-width:0; overflow:auto;
+				--sub:light-dark(#62646b,#b8bbc3); --hover:light-dark(#0000000c,#ffffff18);
+				display:flex; flex-direction:column; height:100%; min-width:0; position:relative;
 				font:13px/1.55 system-ui,sans-serif; color:CanvasText; background:Canvas;
 				color-scheme:light dark; user-select:text;
 			}
-			@media (prefers-color-scheme:dark) {
-				.cg-bilingual { --blue:#aec5ff; --sub:#b1bdd0; --wash:#283755; --muted:#292d34 }
-			}
 			.cg-bilingual [hidden] { display:none !important }
-			.cg-bilingual button {
-				display:inline-block; font:inherit; color:inherit; background:transparent; border:0; margin:0;
-				padding:5px 9px; border-radius:6px; cursor:pointer; min-width:0; height:auto;
+			.cg-bilingual button,.cg-bilingual select {
+				display:inline-flex; align-items:center; justify-content:center; font:inherit; color:inherit;
+				background:transparent; border:0; margin:0; padding:4px 8px; border-radius:6px;
+				cursor:pointer; min-width:0; height:28px; width:auto; box-sizing:border-box;
 			}
-			.cg-bilingual button:enabled:hover { color:var(--blue); background:var(--wash) }
-			.cg-bilingual button:disabled { opacity:.5; cursor:default }
-			.cg-bilingual :focus-visible { outline:2px solid var(--blue); outline-offset:-2px }
-			.cg-bilingual .cg-controls,.cg-bilingual .cg-actions {
-				display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:10px 14px;
+			.cg-bilingual button:hover,.cg-bilingual select:hover,.cg-bilingual [aria-expanded=true] { background:var(--hover) }
+			.cg-bilingual :focus-visible { outline:2px solid Highlight; outline-offset:-2px }
+			.cg-bilingual .cg-controls {
+				display:flex; align-items:center; justify-content:space-between; gap:6px; flex:none;
+				padding:6px 12px; background:light-dark(#f8f8f9,#292a2c); user-select:none;
 			}
-			.cg-bilingual .cg-modes { display:flex; flex-wrap:wrap; background:var(--muted); padding:3px; border-radius:9px }
-			.cg-bilingual [aria-pressed=true] { background:Canvas; color:var(--blue); font-weight:600; box-shadow:0 1px 4px #14204315 }
-			.cg-bilingual .cg-glossary { margin-inline-start:auto; color:var(--blue) }
-			.cg-bilingual .cg-editor { padding:0 16px 10px; color:var(--sub) }
-			.cg-bilingual textarea { display:block; box-sizing:border-box; width:100%; padding:9px; margin:6px 0; border-radius:7px; border:1px solid var(--sub); font:inherit; color:CanvasText; background:Canvas; resize:vertical }
-			.cg-bilingual .cg-actions { padding-block:0; color:var(--sub) }
-			.cg-bilingual .cg-next,.cg-bilingual .cg-prev { font:20px/1 system-ui }
-			.cg-bilingual .cg-translate,.cg-bilingual .cg-save { background:#3155ca; color:white; padding:6px 12px; margin-inline-start:auto }
-			.cg-bilingual .cg-info { color:var(--sub); font-size:12px; padding:8px 18px }
-			.cg-bilingual .cg-error { color:light-dark(#ac3415,#ffb39d); padding:4px 18px; overflow-wrap:anywhere }
-			.cg-bilingual .cg-pages { min-height:72px; flex:1; overflow:auto; padding:6px 12px 30px; overscroll-behavior:contain }
-			.cg-bilingual .cg-paragraph {
-				display:block; width:100%; max-width:720px; margin:0 auto 8px; text-align:start;
-				font:15px/1.85 system-ui,sans-serif; overflow-wrap:anywhere; padding:10px 12px;
-				user-select:text; white-space:pre-wrap; box-sizing:border-box;
+			.cg-bilingual .cg-glossary { width:28px; flex:none; padding:5px; color:var(--sub) }
+			.cg-bilingual .cg-progress {
+				color:var(--sub); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+				font-variant-numeric:tabular-nums;
 			}
-			.cg-bilingual .cg-paragraph[aria-current=true] { background:var(--wash) }
-			.cg-bilingual .cg-source,.cg-bilingual .cg-target { display:block }
-			.cg-bilingual .cg-source:has(+ .cg-target) { font-size:14px; color:var(--sub); margin-bottom:6px }
-			.cg-bilingual .cg-stripe { display:inline-block; vertical-align:middle; width:5px; height:1em; border-radius:3px; margin-inline-end:5px }
+			.cg-bilingual .cg-retry-all { font-size:12px; white-space:nowrap; color:LinkText; flex:none }
+			.cg-bilingual .cg-editor {
+				position:absolute; z-index:1; inset:40px 10px auto auto; width:min(330px,100% - 20px);
+				padding:14px; border-radius:10px; background:Canvas; box-sizing:border-box;
+				box-shadow:0 4px 22px #0002,0 0 0 1px var(--hover); max-height:calc(100% - 44px); overflow:auto;
+			}
+			.cg-bilingual textarea { display:block; box-sizing:border-box; width:100%; padding:8px; margin:6px 0; border-radius:6px; border:1px solid var(--sub); font:inherit; color:CanvasText; background:Canvas; resize:vertical }
+			.cg-bilingual .cg-save { background:var(--hover); font-weight:600 }
+			.cg-bilingual .cg-info { color:var(--sub); font-size:12px; margin:10px 0 0 }
+			.cg-bilingual .cg-error { color:light-dark(#ac3415,#ffb39d); overflow-wrap:anywhere }
+			.cg-bilingual .cg-pages {
+				min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; overflow-anchor:none;
+				scrollbar-color:transparent transparent; padding-inline:clamp(16px,5%,46px); color:light-dark(#27272b,#e8e8ed); scrollbar-width:thin;
+			}
+			.cg-bilingual .cg-pages:is(:hover,:focus-within) { scrollbar-color:light-dark(#20242c47,#fff5) transparent }
+			.cg-bilingual article { max-width:42em; margin:auto; min-height:var(--page-height); padding:14px 0; box-sizing:border-box; font:15px/1.8 system-ui,sans-serif }
+			.cg-bilingual article[data-pending] { min-height:0; color:var(--sub); font-size:13px; padding-block:12px }
+			.cg-bilingual article[data-pending]:not([aria-current]) { display:none }
+			.cg-bilingual .cg-target {
+				display:block; text-align:start; margin:0; padding:5px 0;
+				font:inherit; overflow-wrap:anywhere; user-select:text; white-space:pre-wrap; cursor:text;
+			}
+			.cg-bilingual .cg-target.heading { font-weight:650; font-size:1.16em; line-height:1.45; padding-block:9px }
+			.cg-bilingual .cg-stripe { display:inline-block; vertical-align:middle; width:4px; height:1em; border-radius:3px; margin-inline-end:5px }
 		`);
-		let state, scrollTimer, lastScroll, signature;
+		let state, lastScroll, localPosition;
 		const controls = add(root, "div", "cg-controls");
-		const modes = add(controls, "div", "cg-modes");
-		for (const [mode, label] of Object.entries({ original:"原文", parallel:"双语", interleaved:"逐段", translation:"译文" })) {
-			const node = button(modes, label, "", () => mode === "original" ? actions.close() : actions.setMode(mode));
-			node.dataset.mode = mode;
-		}
-		const glossary = button(controls, "术语表", "cg-glossary", () => edit(editor.hidden));
+		const language = add(controls, "select", "cg-language");
+		language.setAttribute("aria-label", "翻译语言");
+		for (const label of actions.languages) add(language, "option", "", label);
+		language.addEventListener("change", () => {
+			if (!actions.setLanguage(language.value)) language.value = state.language;
+		});
+		const progress = add(controls, "span", "cg-progress");
+		progress.setAttribute("role", "status");
+		const retryAll = button(controls, "", "cg-retry-all", () => actions.retryFailed());
+		const glossary = button(controls, "", "cg-glossary", () => edit(editor.hidden));
 		glossary.setAttribute("aria-expanded", "false");
-		const editor = add(root, "div", "cg-editor", "每行填写一个术语，例如 forest = 森林");
+		glossary.setAttribute("aria-label", "翻译设置");
+		glossary.title = "翻译设置";
+		const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.setAttribute("viewBox", "0 0 24 24");
+		svg.setAttribute("width", "17");
+		svg.setAttribute("height", "17");
+		svg.setAttribute("aria-hidden", "true");
+		const path = doc.createElementNS(svg.namespaceURI, "path");
+		path.setAttribute("d", "M10 2h4l.7 2.6 2.2 1.2 2.6-.7 2 3.5-1.9 2v2.8l1.9 2-2 3.5-2.6-.7-2.2 1.2L14 22h-4l-.7-2.6-2.2-1.2-2.6.7-2-3.5 1.9-2v-2.8l-1.9-2 2-3.5 2.6.7 2.2-1.2L10 2ZM8.5 12a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0");
+		path.setAttribute("fill", "none");
+		path.setAttribute("stroke", "currentColor");
+		path.setAttribute("stroke-width", "1.7");
+		path.setAttribute("stroke-linejoin", "round");
+		svg.append(path);
+		glossary.append(svg);
+		const editor = add(root, "div", "cg-editor");
 		editor.hidden = true;
-		const input = add(editor, "textarea", "");
-		input.setAttribute("aria-label", "术语表");
+		const input = add(add(editor, "label", "", "术语表"), "textarea", "");
+		input.placeholder = "每行一个术语，例如 forest = 森林";
 		input.maxLength = 2000;
-		input.rows = 3;
-		button(editor, "保存", "cg-save", async () => {
-			if (await actions.saveGlossary(input.value)) edit(false);
+		input.rows = 4;
+		const warning = add(editor, "div", "cg-error");
+		warning.setAttribute("role", "alert");
+		button(editor, "保存", "cg-save", () => {
+			if (actions.saveGlossary(input.value)) edit(false);
+			else warning.textContent = "术语表未能保存，请重试。";
 		});
 		button(editor, "取消", "", () => edit(false));
+		add(editor, "p", "cg-info", "开启后，整篇论文的文字及术语表将发送给 Codex 翻译。关闭双语阅读会暂停翻译，已完成的译文保存在本机。");
 		function edit(open) {
 			editor.hidden = !open;
 			glossary.setAttribute("aria-expanded", String(open));
+			warning.textContent = "";
 			if (open) input.value = state.glossary;
-			render(state);
 			(open ? input : glossary).focus();
 		}
-		const nav = add(root, "div", "cg-actions");
-		const prev = button(nav, "‹", "cg-prev", () => actions.go(state.pageIndex - 1));
-		prev.setAttribute("aria-label", "上一页");
-		const label = add(nav, "span", "");
-		const next = button(nav, "›", "cg-next", () => actions.go(state.pageIndex + 1));
-		next.setAttribute("aria-label", "下一页");
-		const translate = button(nav, "翻译本页", "cg-translate", () => actions.translate());
-		const info = add(root, "div", "cg-info");
-		const error = add(root, "div", "cg-error");
-		error.setAttribute("role", "alert");
-		const pages = add(root, "div", "cg-pages");
-		pages.addEventListener("scroll", () => {
-			win.clearTimeout(scrollTimer);
-			if (state.mode !== "parallel" || lastScroll === pages.scrollTop) return;
-			scrollTimer = win.setTimeout(() => {
-				const anchor = pages.getBoundingClientRect().top + pages.clientHeight * 0.35;
-				const index = Array.from(pages.children).findIndex(p => p.getBoundingClientRect().bottom >= anchor);
-				if (index >= 0 && index !== state.activeIndex) actions.locate(index);
-			}, 160);
+		editor.addEventListener("keydown", event => {
+			if (event.key === "Escape") {
+				event.stopPropagation();
+				edit(false);
+			}
 		});
-
-		function draw({ mode, paragraphs }) {
-			pages.replaceChildren();
-			paragraphs.forEach(({ text, translation, colors }, index) => {
-				const row = button(pages, "", "cg-paragraph", () => {
-					if (win.getSelection()?.isCollapsed !== false) actions.locate(index);
-				});
+		const pages = add(root, "div", "cg-pages");
+		pages.tabIndex = 0;
+		pages.setAttribute("aria-label", "译文");
+		const articles = new Map();
+		function draw(article, page) {
+			article.replaceChildren();
+			const translated = page.paragraphs.some(p => p.translation);
+			article.toggleAttribute("data-pending", !translated);
+			if (page.error) {
+				add(article, "span", "cg-error", page.error).setAttribute("role", "alert");
+				button(article, "重试", "cg-retry", () => actions.retry(page.index));
+			}
+			if (!translated) {
+				if (!page.error) add(article, "span", "", page.busy ? "正在翻译…" : "正在准备译文…").setAttribute("role", "status");
+				return;
+			}
+			page.paragraphs.forEach(({ translation, colors, heading }, index) => {
+				const row = add(article, "p", "cg-target", translation);
+				row.dataset.index = index;
+				if (heading) row.classList.add("heading");
+				row.tabIndex = 0;
+				row.setAttribute("role", "link");
 				row.title = "定位到原文";
-				const source = mode === "interleaved" || !translation ? add(row, "span", "cg-source", text) : null;
-				const target = translation && add(row, "span", "cg-target", translation);
+				row.addEventListener("click", () => {
+					if (win.getSelection()?.isCollapsed !== false) actions.locate(page.index, index);
+				});
+				row.addEventListener("keydown", e => {
+					if (e.key === "Enter") actions.locate(page.index, index);
+				});
 				for (const color of colors) {
 					const stripe = add(row, "span", "cg-stripe");
 					stripe.style.backgroundColor = color;
 					stripe.title = "原文高亮";
-					(source || target).prepend(stripe);
+					row.prepend(stripe);
 				}
 			});
 		}
-
-		function render(nextState) {
-			const { mode, pageIndex, pageCount, paragraphs, busy, activeIndex } = nextState;
-			const changed = state?.pageIndex !== pageIndex;
-			const moved = state?.activeIndex !== activeIndex;
-			state = { ...nextState };
-			for (const option of modes.children) option.setAttribute("aria-pressed", String(option.dataset.mode === mode));
-			label.textContent = pageCount ? `第 ${pageIndex + 1} / ${pageCount} 页` : "读取中…";
-			prev.disabled = pageIndex <= 0;
-			next.disabled = pageIndex + 1 >= pageCount;
-			glossary.disabled = busy;
-			translate.disabled = busy || !paragraphs.length || !editor.hidden;
-			const translated = paragraphs.length && paragraphs.every(p => p.translation);
-			translate.textContent = busy ? "翻译中…" : translated ? "重新翻译" : "翻译本页";
-			info.textContent = paragraphs.length ? "点击翻译将向 Codex 发送本页文字与术语表。" : state.error ? "" : "正在读取本页文字…";
-			error.textContent = state.error || "";
-			error.hidden = !state.error;
-			const key = JSON.stringify([mode, pageIndex, paragraphs.map(({ text, translation, colors }) => [text, translation, colors])]);
-			const rebuilt = key !== signature;
-			if (rebuilt) {
-				signature = key;
-				draw(state);
-			}
-			for (const [i, row] of Array.from(pages.children).entries()) row.setAttribute("aria-current", String(i === activeIndex));
-			if (changed || moved || rebuilt) {
-				win.clearTimeout(scrollTimer);
-				const row = pages.children[activeIndex];
-				if (changed) pages.scrollTop = 0;
-				if (row) {
-					const box = row.getBoundingClientRect(), view = pages.getBoundingClientRect();
-					if (box.top < view.top || box.bottom > view.bottom) pages.scrollTop += box.top - view.top - 8;
-				}
-				lastScroll = pages.scrollTop;
-			}
+		function align() {
+			const position = localPosition || state;
+			const current = articles.get(position?.pageIndex)?.node;
+			if (!current) return;
+			const { anchor, progress, edge } = position;
+			const row = anchor && current.querySelector('.cg-target[data-index="' + anchor.index + '"]');
+			const rect = (row || current).getBoundingClientRect();
+			const bounds = pages.getBoundingClientRect();
+			let delta = rect.top + rect.height * (row ? anchor.progress : progress) - bounds.top - pages.clientHeight / 2;
+			if (current.hasAttribute("data-pending") || edge === "start") delta = current.getBoundingClientRect().top - bounds.top;
+			else if (edge === "end") delta = current.getBoundingClientRect().bottom - bounds.bottom;
+			pages.scrollTop += delta;
+			lastScroll = pages.scrollTop;
 		}
-		return { render, dispose() { win.clearTimeout(scrollTimer); root.remove(); } };
+		pages.addEventListener("scroll", () => {
+			if (lastScroll === pages.scrollTop) return;
+			lastScroll = pages.scrollTop;
+			const center = pages.getBoundingClientRect().top + pages.clientHeight / 2;
+			for (const [index, { node }] of articles) {
+				const rect = node.getBoundingClientRect();
+				if (rect.top > center || rect.bottom <= center) continue;
+				let anchor = null;
+				for (const row of node.querySelectorAll(".cg-target")) {
+					const box = row.getBoundingClientRect();
+					if (box.top <= center && center < box.bottom) {
+						anchor = { index: Number(row.dataset.index), progress: (center - box.top) / box.height };
+						break;
+					}
+				}
+				const progress = (center - rect.top) / rect.height;
+				// Multiple columns can share the same PDF y-coordinate. Preserve the row the reader chose.
+				localPosition = { pageIndex: index, progress, anchor };
+				actions.scroll(index, progress, anchor);
+				return;
+			}
+		});
+		function render(next) {
+			if (!next.followTranslation || !next.pages.some(page => page.index === localPosition?.pageIndex)) localPosition = null;
+			const message = next.total && next.completed < next.total ? "已翻译 " + next.completed + "/" + next.total + " 页" : "";
+			if (progress.textContent !== message) progress.textContent = message;
+			progress.hidden = !message;
+			retryAll.hidden = !next.failed;
+			if (next.failed) retryAll.textContent = "重试 " + next.failed + " 页";
+			if (next.pageHeight && pages.style.getPropertyValue("--page-height") !== next.pageHeight + "px") {
+				pages.style.setProperty("--page-height", next.pageHeight + "px");
+			}
+			state = next;
+			language.value = state.language;
+			for (const [index, { node }] of articles) {
+				if (state.pages.some(page => page.index === index)) continue;
+				node.remove();
+				articles.delete(index);
+			}
+			for (const [i, page] of state.pages.entries()) {
+				let entry = articles.get(page.index);
+				if (!entry) {
+					const node = add(pages, "article", "");
+					if (pages.children[i] !== node) pages.insertBefore(node, pages.children[i]);
+					entry = { node };
+					articles.set(page.index, entry);
+				}
+				entry.node.hidden = page.index > state.pageIndex && !!state.pages[i - 1]?.busy;
+				if (page.index === state.pageIndex) entry.node.setAttribute("aria-current", "page");
+				else entry.node.removeAttribute("aria-current");
+				if (entry.page !== page) draw(entry.node, page);
+				entry.page = page;
+			}
+			align();
+		}
+		const resize = new win.ResizeObserver(align);
+		resize.observe(pages);
+		return { render, dispose() { resize.disconnect(); root.remove(); } };
 	}
 };

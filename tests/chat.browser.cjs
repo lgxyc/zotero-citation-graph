@@ -119,6 +119,30 @@ async function checkChat(browser) {
 	assert.equal(await page.locator(".assistant h1").textContent(), "Heading");
 	assert.equal(await page.locator(".assistant [data-page]").count(), 2);
 	assert.equal(await page.locator("pre code").textContent(), equation + "\n");
+	const formula = "x_{123}+".repeat(25) + "1";
+	const columns = Array(8).fill("监测点温度").join("|");
+	const wide = [
+		"Inline $" + formula + "$ end.", "", "$$" + formula + "$$", "",
+		"~~~", "y".repeat(250), "~~~", "", "https://example.invalid/" + "a".repeat(300), "",
+		columns, Array(8).fill("---").join("|"), columns
+	].join("\n");
+	await notify({ ...state, sessions: [{ id: "a", title: "A", messages: [{ role: "assistant", text: wide }] }] });
+	await page.locator(".assistant table").waitFor();
+	for (const width of [450, 280]) {
+		await page.setViewportSize({ width, height: 760 });
+		await page.emulateMedia({ colorScheme: width === 280 ? "dark" : "light" });
+		for (const selector of ["#messages", ".assistant", ".assistant p:last-of-type"]) {
+			assert.ok(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth), selector);
+		}
+		const regions = page.locator(".assistant :is(pre,table,.katex)");
+		assert.equal(await regions.count(), 4);
+		assert.ok(await regions.evaluateAll(nodes => nodes.every(el => {
+			el.scrollLeft = el.scrollWidth;
+			return el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight;
+		})));
+	}
+	await page.setViewportSize({ width: 450, height: 760 });
+	await page.emulateMedia({ colorScheme: "light" });
 	await notify({ ...state, error: "已停止生成" });
 	await page.locator("#error").waitFor();
 	assert.equal(await page.locator("#effort").inputValue(), "high");
@@ -197,7 +221,12 @@ async function checkChat(browser) {
 	const messages = page.locator("#messages");
 	await page.waitForFunction(() => document.querySelector(".assistant")?.textContent.length > 3000);
 	await messages.evaluate(el => { el.scrollTop = 0; });
-	await page.locator("#latest").click();
+	const latest = page.locator("#latest");
+	await latest.waitFor();
+	const [log, settings, down] = await Promise.all([messages, page.locator("#settings"), latest].map(el => el.boundingBox()));
+	assert.ok(log.y + log.height <= down.y);
+	assert.ok(settings.x + settings.width <= down.x && settings.y === down.y);
+	await latest.click();
 	await page.waitForFunction(() => {
 		const el = document.getElementById("messages");
 		return el.scrollHeight - el.scrollTop - el.clientHeight < 5;

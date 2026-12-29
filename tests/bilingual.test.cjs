@@ -5,7 +5,7 @@ const vm = require("node:vm");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function setup() {
+async function setup({ texts = ["Snow", "Tree", ""], current = 1, respond } = {}) {
 	const calls = [], moves = [], cache = new Map(), annotations = [], errors = [];
 	const pdf = { libraryID: 1, id: 9, key: "SAMPLE", isPDFAttachment: () => true, getAnnotations: () => annotations };
 	const events = {};
@@ -14,17 +14,20 @@ async function setup() {
 			style: {}, isConnected: true, classList: { toggle() {}, add() {}, remove() {} },
 			addEventListener(key, fn) { events[key] = fn; },
 			removeEventListener(key) { delete events[key]; },
-			append() {}, remove() {}, getBoundingClientRect: () => ({ top: 0, height: 200 })
+			setAttribute() {}, append() {}, remove() {}, getBoundingClientRect: () => ({ top: 0, height: 200, bottom: 200 })
 		};
 	}
 	const viewer = {
-		pagesCount: 3, currentPageNumber: 1, container: element(),
-		getPageView: () => ({ div: element(), viewport: { convertToViewportPoint: (x, y) => [x, y] } })
+		pagesCount: texts.length, currentPageNumber: current, container: element(),
+		getPageView(index) {
+			const top = (index + 1 - this.currentPageNumber) * 400;
+			return { div: { getBoundingClientRect: () => ({ top, bottom: top + 400, height: 400 }) } };
+		}
 	};
 	const view = {
-		_iframeWindow: { PDFViewerApplication: { pdfViewer: viewer } },
+		_iframeWindow: { ...element(), PDFViewerApplication: { pdfViewer: viewer } },
 		_ensureBasicPageData: async () => {},
-		_pdfPages: ["Snow", "Tree", ""].map(c => ({
+		_pdfPages: texts.map(c => ({
 			chars: c ? [
 				{ c, rect: [0, 90, 10, 100], spaceAfter: true },
 				{ c: "depth", rect: [11, 90, 20, 100], paragraphBreakAfter: true },
@@ -34,12 +37,18 @@ async function setup() {
 		navigateToPosition(position) { moves.push(structuredClone(position)); }
 	};
 	const doc = {
-		createElement: element, body: element(),
-		defaultView: { ...element(), requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate }
+		createElement: element, createElementNS: element, body: element(),
+		defaultView: {
+			...element(), requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate }
 	};
 	const f = {
 		calls, annotations, errors, events, viewer, cache, moves, view,
-		answer: '["积雪深度","森林"]', glossary: "",
+		respond, prefs: {},
+		get page() { return f.state.pages.find(p => p.index === f.state.pageIndex); },
+		async settle() {
+			await tick();
+			await tick();
+		},
 		async open() {
 			f.plugin.toolbar({ doc, reader: { itemID: 9, _internalReader: { _primaryView: view } }, append() {} });
 			await events.click();
@@ -60,8 +69,8 @@ async function setup() {
 			}
 		}),
 		Prefs: {
-			get: () => f.glossary,
-			set(key, value) { f.glossary = value; events.pref(); },
+			get: key => f.prefs[key],
+			set(key, value) { f.prefs[key] = value; if (key.endsWith("glossary")) events.pref(); },
 			registerObserver(key, onChange) { events.pref = onChange; },
 			unregisterObserver() { delete events.pref; }
 		},
@@ -79,92 +88,188 @@ async function setup() {
 	class CodexClient {
 		cancel() {}
 		close() { f.stopped = true; }
-		async ask({ prompt }) { calls.push(prompt); return f.answer; }
+		async ask({ prompt }, onDelta) {
+			calls.push(prompt);
+			const { texts } = JSON.parse(prompt.split("\n").at(-1));
+			return f.respond ? f.respond(texts, onDelta) : JSON.stringify(texts.map(text => "译文 " + text));
+		}
 	}
-	f.plugin = vm.runInNewContext(readFileSync("src/bilingual.js", "utf8") + "\nBilingualReader", {
-		Zotero, BilingualView, CodexClient, Components: { utils: { cloneInto: x => x } }
+	const sources = ["bilingual-text", "bilingual-translation", "bilingual"].map(name => readFileSync("src/" + name + ".js", "utf8"));
+	f.plugin = vm.runInNewContext(sources.join("\n") + "\nBilingualReader", {
+		Zotero, BilingualView, BilingualLayout: { mount: () => () => {} }, setTimeout, clearTimeout, CodexClient, Components: { utils: { cloneInto: x => x } }
 	});
 	await f.open();
 	return f;
 }
 
-test("only an explicit translation sends the current page and glossary, then restores a validated local translation", async () => {
-	const f = await setup();
-	assert.equal(f.calls.length, 0);
-	assert.equal(f.actions.saveGlossary("forest = 森林"), true);
-	await tick();
-	assert.equal(f.calls.length, 0);
-	await f.actions.translate();
-	assert.equal(f.calls.length, 1);
+test("start with the reading position and finish the document without a scroll", async () => {
+	const f = await setup({ texts: ["Snow", "Tree", "Rain", "Sky", "Fog"] });
+	assert.equal(f.calls.length, 3);
 	assert.match(f.calls[0], /Snow depth/);
-	assert.match(f.calls[0], /forest = 森林/);
 	assert.doesNotMatch(f.calls[0], /Tree/);
-	assert.equal(f.state.paragraphs[0].translation, "积雪深度");
-	f.actions.close();
-	await f.open();
-	assert.equal(f.state.paragraphs[1].translation, "森林");
-	assert.equal(f.calls.length, 1);
-	f.view._pdfPages[0].chars[0].c = "Rain";
-	f.actions.go(0);
-	await tick();
-	assert.equal(f.state.paragraphs[0].translation, "");
-	f.view._pdfPages[0].chars[0].c = "Snow";
-	f.actions.saveGlossary("forest = 林地");
-	await tick();
-	assert.equal(f.state.paragraphs[0].translation, "");
-	assert.equal(f.actions.saveGlossary("a".repeat(2001)), false);
-	f.actions.go(2);
-	await tick();
-	assert.match(f.state.error, /OCR/);
-	await f.actions.translate();
-	assert.equal(f.calls.length, 1);
+	assert.match(f.calls[1], /Tree depth.*Rain depth.*Sky depth/);
+	assert.equal(f.state.completed, 5);
+	assert.equal(f.cache.size, 5);
+	assert.equal(f.state.pages.length, 2);
+	f.viewer.currentPageNumber = 5;
+	f.events.scroll();
+	await f.settle();
+	assert.equal(f.page.paragraphs[0].translation, "译文 Fog depth");
+	assert.equal(f.calls.length, 3);
 });
 
-test("link native highlight coordinates and reader page changes, releasing all observers on close", async () => {
+test("reuse matching translations across restarts and isolate languages, glossary and source changes", async () => {
+	const f = await setup({ texts: ["Snow", ""] });
+	assert.equal(f.actions.saveGlossary("forest = 森林"), true);
+	await f.settle();
+	assert.match(f.calls.at(-1), /forest = 森林/);
+	assert.equal(f.actions.setLanguage("../other"), false);
+	assert.equal(f.actions.setLanguage("日本語"), true);
+	f.respond = () => '["積雪深","森林"]';
+	await f.settle();
+	assert.match(f.calls.at(-1), /日本語/);
+	assert.equal(f.page.paragraphs[0].translation, "積雪深");
+	assert.equal(f.cache.size, 2);
+	f.actions.setLanguage("简体中文");
+	await f.settle();
+	assert.equal(f.page.paragraphs[0].translation, "译文 Snow depth");
+	f.plugin.shutdown();
+	delete f.cache.values().next().value.language;
+	await f.open();
+	assert.equal(f.calls.length, 3);
+	f.view._pdfPages[0].chars[0].c = "Rain";
+	f.actions.saveGlossary("forest = 森林");
+	await f.settle();
+	assert.match(f.calls.at(-1), /Rain/);
+	f.actions.saveGlossary("forest = 林地");
+	await f.settle();
+	assert.match(f.calls.at(-1), /林地/);
+	assert.equal(f.actions.saveGlossary("a".repeat(2001)), false);
+	f.viewer.currentPageNumber = 2;
+	f.events.scroll();
+	await f.settle();
+	assert.match(f.page.error, /OCR/);
+	assert.equal(f.calls.length, 5);
+});
+
+test("link native highlights across pages and release all observers on close", async () => {
 	const f = await setup();
 	delete f.view._pdfPages[0].chars[1].paragraphBreakAfter;
-	f.actions.go(0);
-	await tick();
-	assert.deepEqual(f.state.paragraphs.map(p => p.text), ["Snow depth", "Forest"]);
+	await f.settle();
+	assert.deepEqual(f.page.paragraphs.map(p => p.text), ["Snow depth", "Forest"]);
 	f.annotations.push(
 		{ annotationType: "underline", annotationPosition: "bad" },
 		{ annotationType: "highlight", annotationColor: "#ffd400",
 			annotationPosition: JSON.stringify({ pageIndex: 0, rects: [[0, 80, 11, 100]], nextPageRects: [[0, 10, 30, 30]] }) }
 	);
 	f.events.notify("add", "item", [10]);
-	assert.deepEqual(f.state.paragraphs.map(p => p.colors), [["#ffd400"], []]);
+	await f.settle();
+	assert.deepEqual(f.page.paragraphs.map(p => p.colors), [["#ffd400"], []]);
 	f.viewer.currentPageNumber = 2;
 	f.events.scroll();
-	await tick();
-	await tick();
-	assert.deepEqual(f.state.paragraphs.map(p => p.colors), [[], ["#ffd400"]]);
-	f.actions.locate(1);
+	await f.settle();
+	assert.equal(f.state.progress, 0.25);
+	assert.deepEqual(f.page.paragraphs.map(p => p.colors), [[], ["#ffd400"]]);
+	f.actions.locate(1, 1);
 	assert.deepEqual(f.moves, [{ pageIndex: 1, rects: [[15, 20, 16, 21]] }]);
+	f.viewer.container.scrollTop = 400;
+	f.actions.scroll(1, 0.5);
+	assert.equal(f.viewer.container.scrollTop, 500);
 	f.annotations.pop();
 	f.events.notify("delete", "item", [10]);
-	assert.deepEqual(f.state.paragraphs[1].colors, []);
-	f.plugin.shutdown();
+	await f.settle();
+	assert.deepEqual(f.page.paragraphs[1].colors, []);
+	await f.events.click();
 	assert.ok(f.closed && f.stopped);
-	assert.equal(f.events.scroll, undefined);
-	assert.equal(f.events.notify, undefined);
-	assert.equal(f.events.pref, undefined);
+	for (const key of ["scroll", "notify", "pref", "resize", "timer"]) assert.equal(f.events[key], undefined);
 });
 
-test("reject misaligned translations and discard obsolete responses after navigation", async () => {
-	const f = await setup();
-	f.answer = '["错位"]';
-	await f.actions.translate();
-	assert.match(f.state.error, /未对齐/);
-	assert.equal(f.cache.size, 0);
+test("show complete strings as they arrive but never cache partial or obsolete translations", async () => {
 	const pending = Promise.withResolvers();
-	f.answer = pending.promise;
-	const operation = f.actions.translate();
-	f.actions.go(1);
-	pending.resolve('["旧译文","错误"]');
-	await operation;
-	await tick();
-	assert.equal(f.state.pageIndex, 1);
-	assert.equal(f.state.busy, false);
+	const f = await setup({ texts: ["Snow"], respond(texts, delta) {
+		delta('["积雪,深度",');
+		delta('"森');
+		return pending.promise;
+	} });
+	assert.ok(f.page.busy);
+	assert.equal(f.page.paragraphs[0].translation, "积雪,深度");
 	assert.equal(f.cache.size, 0);
-	assert.equal(f.state.paragraphs[0].translation, "");
+	f.respond = () => '["错位"]';
+	f.actions.setLanguage("English");
+	pending.resolve('["旧译文","错误"]');
+	await f.settle();
+	assert.equal(f.state.language, "English");
+	assert.equal(f.cache.size, 0);
+	assert.match(f.page.error, /未对齐/);
+	f.respond = null;
+	f.actions.retry(0);
+	await f.settle();
+	assert.equal(f.state.completed, 1);
+	assert.equal(f.cache.size, 1);
+});
+
+test("limit concurrent requests and resume only the untranslated pages after closing", async () => {
+	const pending = Promise.withResolvers();
+	const f = await setup({ texts: ["Snow", "Tree", "Rain", "Sky", "Fog", "Lake", "Hill", "Ice"], respond: () => pending.promise });
+	assert.equal(f.calls.length, 2);
+	f.plugin.shutdown();
+	pending.resolve('["过期","无效"]');
+	await f.settle();
+	assert.equal(f.cache.size, 0);
+	f.respond = null;
+	await f.open();
+	assert.equal(f.cache.size, 8);
+	f.plugin.shutdown();
+	f.cache.delete([...f.cache.keys()].find(key => key.endsWith("-2.json")));
+	const count = f.calls.length;
+	await f.open();
+	assert.equal(f.calls.length, count + 1);
+	assert.match(f.calls.at(-1), /Rain depth/);
+	assert.doesNotMatch(f.calls.at(-1), /Sky depth/);
+});
+
+test("pause after network failures, then retry failed pages without reloading the reader", async () => {
+	const f = await setup({ texts: ["Snow", "Tree", "Rain", "Sky", "Fog"], respond() { throw Error("offline"); } });
+	assert.equal(f.state.failed, 5);
+	assert.ok(f.calls.length <= 2);
+	f.respond = null;
+	f.actions.retryFailed();
+	await f.settle();
+	assert.equal(f.state.failed, 0);
+	assert.equal(f.state.completed, 5);
+});
+
+test("use the source paragraph coordinates for both scroll directions", async () => {
+	const f = await setup({ texts: ["Snow", "Tree"] });
+	f.viewer.getPageView = index => ({
+		viewport: { height: 100, convertToViewportPoint: (x, y) => [x, 100 - y] },
+		div: { getBoundingClientRect: () => ({ top: 400 * index - 220, bottom: 400 * index + 180, height: 400 }) }
+	});
+	f.viewer.container.scrollTop = 220;
+	f.viewer.container.getBoundingClientRect = () => ({ top: 0, height: 200, bottom: 200 });
+	f.events.scroll();
+	await f.settle();
+	assert.equal(f.state.anchor.index, 1);
+	f.actions.scroll(0, .5, { index: 0, progress: .5 });
+	assert.equal(f.viewer.container.scrollTop, -80);
+});
+
+test("prioritize a mid-document start and recover from a malformed multi-page response", async () => {
+	const texts = Array.from({ length: 18 }, (_, i) => "Page " + (i + 1));
+	let malformed = false;
+	const f = await setup({ texts, current: 7, respond(items) {
+		if (!malformed && items.length > 2) {
+			malformed = true;
+			return "[]";
+		}
+		return JSON.stringify(items.map(text => "译 " + text));
+	} });
+	assert.match(f.calls[0], /Page 7 depth/);
+	assert.ok(malformed);
+	assert.equal(f.state.completed, 18);
+	assert.equal(f.state.failed, 0);
+	assert.equal(f.page.paragraphs[0].translation, "译 Page 7 depth");
+	for (const entry of f.cache.values()) {
+		assert.deepEqual(entry.lines, entry.texts.map(text => "译 " + text));
+	}
 });

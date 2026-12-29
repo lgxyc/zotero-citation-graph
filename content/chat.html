@@ -52,11 +52,15 @@
 	</header>
 	<main id="messages" role="log" aria-label="对话记录" aria-live="polite" tabindex="0"></main>
 	<footer>
-		<button id="latest" hidden title="回到最新消息" aria-label="回到最新消息"><svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></button>
 		<div id="notice" role="status" hidden></div>
 		<div id="status" role="status">正在连接…</div>
 		<div id="error" role="alert"></div>
 		<div id="imageWarning" role="alert" hidden>请在设置中选择支持图片的模型</div>
+		<div class="row composer-tools" role="group" aria-label="输入工具">
+			<button id="capture" type="button" disabled aria-label="框选截图" title="在 PDF 中框选截图"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/><rect x="7" y="8" width="10" height="8" rx="1.5"/></svg></button>
+			<button id="settings" aria-controls="settingsPanel" aria-expanded="false" type="button" aria-label="问答设置" title="问答设置"><svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></button>
+			<button id="latest" hidden title="回到最新消息" aria-label="回到最新消息"><svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></button>
+		</div>
 		<form id="composer">
 			<div class="row" id="revision" hidden>编辑后将创建新分支<button type="button" id="cancelRevision" aria-label="取消编辑">×</button></div>
 			<div class="row" id="selection" hidden>
@@ -65,8 +69,6 @@
 			</div>
 			<div id="attachments" class="images"></div>
 			<div class="row input">
-				<button id="capture" type="button" disabled aria-label="框选截图" title="在 PDF 中框选截图"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/><rect x="7" y="8" width="10" height="8" rx="1.5"/></svg></button>
-				<button id="settings" aria-controls="settingsPanel" aria-expanded="false" type="button" aria-label="问答设置" title="问答设置"><svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></button>
 				<textarea id="question" rows="1" aria-label="问题" placeholder="询问这篇论文…" title="可粘贴截图，Enter 发送，Shift + Enter 换行"></textarea>
 				<button id="send" type="submit" disabled aria-label="发送" title="发送"><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
 				<button id="stop" type="button" aria-label="停止" title="停止生成" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>

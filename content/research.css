@@ -1,4 +1,4 @@
-#research { width: 34px; height: 34px; border-radius: 50%; font: 25px/1 system-ui; padding: 0 0 3px; }
+#research { font: 25px/1 system-ui; padding: 0 0 3px; }
 #researchPanel {
 	bottom: min(calc(100% - 4px), 30vh); left: var(--gutter);
 	width: min(410px, 100% - 2 * var(--gutter)); padding: 0 10px 10px; z-index: 3;

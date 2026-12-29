@@ -51,7 +51,7 @@ Expand **高亮摘录** in a paper’s details to see its annotations. This sect
 
 ## Ask about a PDF
 
-Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. In the reader, click **框选截图** to capture a figure or paste an image into the input. Click a page citation to check the original passage. Reopen the same PDF to resume a saved conversation.
+Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. The tools above the input provide attachments, screenshot capture and settings. Click **框选截图** to capture a figure or paste an image into the input. Click a page citation to check the original passage. Reopen the same PDF to resume a saved conversation.
 
 Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Put the opening delimiter on its own line. Reopening a conversation renders saved answers again.
 
@@ -63,9 +63,11 @@ Sending a question shares the current images, relevant paper content and recent 
 
 ## Bilingual reading
 
-Select **双语阅读** on the Zotero PDF reader toolbar to inspect the current page. Only an explicit translation request sends the page text and glossary to the model through Codex CLI. Run `codex login` and sign in with ChatGPT before translating.
+Run `codex login` and sign in with ChatGPT. Click the **双语阅读** icon in the PDF toolbar to send extractable text from the entire paper and the glossary to the model in batches via Codex CLI. Translation uses the account’s allowance. The current page takes priority and the remaining pages follow automatically. Progress disappears when all pages are ready. Select a target language above the translation (Simplified Chinese by default) or open settings to edit the glossary.
 
-Switch between side-by-side, interleaved and translation-only views, or return to the original PDF to annotate it. Save glossary entries before translating to keep terminology consistent. Translations are cached locally. Changes to the page text or glossary require a new translation. Changing pages or closing bilingual reading cancels a pending request. Scanned pages without extractable text require OCR first.
+Drag the divider or focus it and use the arrow keys to resize the panes. Double-click to reset the ratio. The reader remembers the width and fits the original PDF to the left pane, where annotations remain available. Scroll either pane to synchronize the reading position. Multiple columns can share a vertical position. Click a translation to locate the source. Paragraphs with source coordinates show the corresponding highlight colors.
+
+Click the toolbar icon again to close the pane and pause translation. Completed pages are cached locally by language and reused when the source text and glossary still match. Retry failed pages individually or together. The reader can reuse existing local MinerU output. Scanned pages without a text layer or usable cached text require OCR.
 
 ## Reading status
 

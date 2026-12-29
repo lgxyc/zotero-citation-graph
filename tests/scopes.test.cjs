@@ -146,7 +146,7 @@ test("open only an available PDF of a paper in the current graph, in Zotero read
 	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachments[2], ""]]);
 });
 
-test("reader chat uses the displayed PDF and only the current selection", async t => {
+test("reader chat only appears for selected text in the displayed PDF", async t => {
 	const attachment = { isPDFAttachment: () => true, fileExists: async () => true };
 	t.mock.method(Zotero.Items, "get", id => id === 42 ? attachment : null);
 	const win = { alert: t.mock.fn() };
@@ -158,14 +158,14 @@ test("reader chat uses the displayed PDF and only the current selection", async 
 	const event = { doc, reader: { itemID: 42 }, append: button => buttons.push(button) };
 	plugin.renderChatButton(event);
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  Selected text  " } } });
-	plugin.renderChatButton({ ...event, reader: {} });
-	assert.equal(buttons.length, 2);
+	plugin.renderChatButton({ ...event, params: { annotation: { text: "  " } } });
+	plugin.renderChatButton({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
+	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex"]);
 	await buttons[0].click();
-	await buttons[1].click();
 	attachment.deleted = true;
-	await buttons[1].click();
+	await buttons[0].click();
 	assert.equal(win.alert.mock.callCount(), 1);
-	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachment, ""], [win, attachment, "Selected text"]]);
+	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachment, "Selected text"]]);
 });
 
 test("opening a saved search runs it once and refreshing runs it again", async () => {
