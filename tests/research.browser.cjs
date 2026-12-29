@@ -42,6 +42,24 @@ async function checkComposer(browser) {
 		return item;
 	}
 
+	await plus.waitFor();
+	for (const width of [450, 280]) {
+		await page.setViewportSize({ width, height: 530 });
+		await input.fill("读书笔记与摘录。".repeat(50));
+		const [form, add, capture, settings, question, send] = await Promise.all(
+			["#composer", "#research", "#capture", "#settings", "#question", "#send"].map(id => page.locator(id).boundingBox())
+		);
+		assert.equal(add.x, form.x);
+		assert.ok(add.x + add.width <= capture.x && capture.x + capture.width <= settings.x);
+		for (const tool of [add, capture, settings]) {
+			assert.equal(tool.y, add.y);
+			assert.ok(tool.y + tool.height <= form.y);
+		}
+		assert.ok(question.x - form.x <= 16 && question.x + question.width <= send.x);
+		assert.ok(send.x + send.width >= form.x + form.width - 12 && send.y + send.height >= form.y + form.height - 12);
+		assert.ok(await input.evaluate(el => el.scrollHeight > el.clientHeight));
+	}
+
 	await input.fill("比较@ice cap");
 	await page.waitForFunction(() => window.actions.at(-1)?.query === "ice cap");
 	assert.equal((await last("search")).query, "ice cap");
@@ -102,6 +120,7 @@ async function checkComposer(browser) {
 	assert.deepEqual(commands, [{ name: "采样", prompt: "解释采样方法。" }]);
 	await page.keyboard.press("Escape");
 	await notify({ ...state, commands, options: { range: "auto" } });
+	await page.getByRole("button", { name: "修改阅读范围" }).waitFor({ state: "hidden" });
 	await input.fill("/采");
 	await input.press("Enter");
 	assert.equal(await input.inputValue(), "解释采样方法。");

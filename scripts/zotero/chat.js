@@ -166,8 +166,8 @@ async function exercise(data) {
 	rail().click();
 	doc = null;
 	await wait(() => !win.document.querySelector(".citation-graph-chat"), "close");
-	await wait(() => reader._iframeWindow?.document.querySelector('button[title="询问当前论文"]'), "reader toolbar");
-	rail().click();
+	if (reader._iframeWindow.document.querySelector('button[title="询问当前论文"]')) throw Error("Duplicate reader chat action");
+	(await wait(rail, "reader side navigation")).click();
 	await open();
 	const sessions = await wait(() => doc.querySelector("#session").options.length === 2 && doc.querySelector("#session"), "saved sessions");
 	await wait(() => doc.querySelector("#question").value === "Draft question", "restored draft");

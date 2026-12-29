@@ -54,11 +54,7 @@ var CitationGraph = {
 		await step("menus", () => this.registerMenus());
 		await step("section", () => this.registerSection());
 		await step("preferences", () => this.registerPrefPane());
-		await step("reader chat", () => {
-			for (const type of ["renderToolbar", "renderTextSelectionPopup"]) {
-				Zotero.Reader.registerEventListener(type, this.renderChatButton, this.id);
-			}
-		});
+		await step("reader chat", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", this.renderChatButton, this.id));
 		await step("bilingual reader", () => Zotero.Reader.registerEventListener("renderToolbar", BilingualReader.toolbar, this.id));
 		for (let win of Zotero.getMainWindows()) {
 			this.onMainWindowLoad(win);
@@ -811,11 +807,12 @@ var CitationGraph = {
 	renderChatButton({ reader, doc, params, append }) {
 		const attachment = reader.itemID && Zotero.Items.get(reader.itemID);
 		if (!attachment || attachment.deleted || !attachment.isPDFAttachment()) return;
-		const selection = params?.annotation?.text?.trim() || "";
+		const selection = params?.annotation?.text?.trim();
+		if (!selection) return;
 		const button = doc.createElement("button");
 		button.type = "button";
-		button.textContent = selection ? "询问 Codex" : "Codex";
-		button.title = selection ? "就选中文字提问" : "询问当前论文";
+		button.textContent = "询问 Codex";
+		button.title = "就选中文字提问";
 		button.style.cssText = "width:auto;padding:2px 7px;white-space:nowrap;color:inherit;font:inherit;cursor:pointer";
 		button.addEventListener("click", async () => {
 			const win = Zotero.getMainWindow();
