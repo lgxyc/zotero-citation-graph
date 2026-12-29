@@ -371,7 +371,7 @@
 					</section>
 					</div>
 					<section class="panel" id="panel" hidden></section>
-					<div id="research" role="group" aria-label="跨文献问答" hidden>
+					<div id="research" role="group" aria-label="文献发现与问答" hidden>
 						<button class="btn" id="discover" hidden aria-haspopup="dialog">文献发现</button>
 						<button class="btn" id="ask-scope" title="询问当前分类中的全部文献">分类问答</button>
 						<button class="btn" id="ask-related" title="询问当前论文及 Zotero 关联文献">关联问答</button>
@@ -476,18 +476,19 @@
 		},
 
 		updateResearch() {
-			if (!this.host.openResearch) return;
 			const bar = this.el.research;
 			bar.querySelector("[role=alert]").hidden = true;
-			bar.hidden = !this.nodes.length;
+			const canAsk = !!this.host.openResearch && this.nodes.length > 0;
+			bar.hidden = !this.host.discover && !canAsk;
 			const selected = this.state.comparison;
 			const toggle = bar.querySelector("#compare-select");
+			toggle.hidden = !canAsk;
 			toggle.setAttribute("aria-pressed", !!selected);
 			toggle.textContent = selected ? "取消" : "多选对比";
-			bar.querySelector("#ask-scope").hidden = !!selected;
-			bar.querySelector("#ask-related").hidden = !!selected || !this.state.pinned;
+			bar.querySelector("#ask-scope").hidden = !canAsk || !!selected;
+			bar.querySelector("#ask-related").hidden = !canAsk || !!selected || !this.state.pinned;
 			const compare = bar.querySelector("#ask-compare");
-			compare.hidden = !selected;
+			compare.hidden = !canAsk || !selected;
 			if (selected) {
 				compare.disabled = selected.size < 2;
 				compare.textContent = compare.disabled ? "请点选至少两篇论文" : "对比 " + selected.size + " 篇论文";
