@@ -31,11 +31,12 @@
 			<div id="title"></div>
 		</div>
 		<section id="historyPanel" class="popover" aria-label="会话历史" hidden>
-			<input id="searchHistory" type="search" aria-label="搜索会话" placeholder="搜索会话" autocomplete="off">
+			<input id="searchHistory" type="search" aria-label="搜索会话" placeholder="搜索会话、侧聊或来源" autocomplete="off">
 			<select id="session" aria-label="当前会话" title="切换会话" size="2" disabled></select>
 			<div id="noResults" hidden>没有匹配的会话</div>
 			<div class="row" id="historyTools">
 				<div id="activeTitle"></div>
+				<button id="exportSession" title="导出当前会话、侧聊和图片为 HTML" aria-label="导出当前会话、侧聊和图片为 HTML"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></button>
 				<button id="pin" title="置顶会话" aria-label="置顶会话"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3l-2 9-3 3h14l-3-3-2-9M12 15v6"/></svg></button>
 				<button id="rename" disabled aria-label="重命名会话" title="重命名会话"><svg viewBox="0 0 24 24"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg></button>
 				<button id="deleteSession" title="删除会话" aria-label="删除会话"><svg viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
@@ -110,6 +111,7 @@
 				<div id="sideStatus" role="status"></div>
 				<button id="sideRetry" hidden>重试</button>
 			</div>
+			<label id="sideImageChoice" hidden><input type="checkbox" id="sideImages">本次附上主问题图片 <span id="sideImageCount"></span></label>
 			<form id="sideComposer" class="row input">
 				<textarea id="sideQuestion" rows="1" aria-label="侧聊问题" placeholder="继续追问…" title="Enter 发送，Shift + Enter 换行"></textarea>
 				<button id="sideSend" type="submit" aria-label="发送侧聊" title="发送侧聊" disabled></button>

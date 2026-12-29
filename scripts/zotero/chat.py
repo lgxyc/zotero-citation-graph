@@ -41,4 +41,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         (root / "sample.pdf").write_text(sample_pdf())
-        run(sys.argv[1], Path(sys.argv[2]), root, Path(__file__).with_suffix(".js"))
+        run(sys.argv[1], Path(sys.argv[2]), root, Path(__file__).with_name("chat-evidence.js" if "--evidence" in sys.argv else "chat.js"))

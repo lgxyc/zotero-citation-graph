@@ -1003,7 +1003,7 @@ var CitationGraph = {
 				if (next === chatItemID) return;
 				chatItemID = next;
 				const win = PaperChat.panel?.frame.ownerGlobal;
-				if (!PaperChat.panel?.floating && win && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this) PaperChat.shutdown();
+				if (!PaperChat.panel?.floating && win && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this) PaperChat.panel?.close();
 			},
 			openPDF: id => self.openPDF(id, papers, libraryID),
 			openChat: id => self.openPDF(id, papers, libraryID, true),

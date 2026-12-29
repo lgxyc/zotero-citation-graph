@@ -442,3 +442,39 @@ test("side summaries cannot enter main memory, and deleting a main session cance
 	assert.equal(state().sessions.length, 1);
 	assert.equal(state().sideThreads.length, 0);
 });
+
+test("side image consent lasts one request and history searches side answers", async () => {
+	const { open, state, calls } = sideFixture();
+	const panel = await open("FIRST");
+	const session = state().active;
+	await panel.handle({ ...request, images: [{ url: png, page: 1 }] });
+	await panel.handle({ action: "sideOpen", session, index: 1 });
+	const id = state().side.id;
+	const ask = { action: "sideAsk", session, id, question: "Details?" };
+	await panel.handle({ ...ask, reuseImages: true });
+	assert.equal(calls[1].images[0].url, png);
+	assert.doesNotMatch(JSON.stringify(state().side), /iVBOR/);
+	await panel.handle(ask);
+	assert.equal(calls[2].images.length, 0);
+	await panel.handle({ action: "searchHistory", query: "Side answer" });
+	assert.equal(state().ids[0], session);
+	panel.close();
+});
+
+test("offline transcript keeps evidence, side threads and captures without active content or drafts", async () => {
+	const notes = vm.runInNewContext(readFileSync("src/chat-notes.js", "utf8") + "\nChatNotes", {
+		Zotero: { Libraries: { userLibraryID: 1 } }
+	});
+	const answer = { role: "assistant", text: "[p. 1]⟦<quote>⟧ [p. 1]⟦unknown⟧ [p. 9]",
+		sources: [{ title: "Example", key: "FIRST", pages: [1], quotes: [{ page: 1, text: "<quote>" }] }] };
+	const html = notes.transcript({ libraryID: 1, key: "FIRST", getField: () => "Paper" }, {
+		title: "<script>", draft: { text: "secret" },
+		messages: [{ role: "user", text: "Question", images: [{ url: png, page: 1 }] }, answer],
+		sideThreads: [{ index: 1, quote: "<iframe>", messages: [{ role: "user", text: "Follow up" }] }]
+	});
+	assert.match(html, /资料摘录.*&lt;quote&gt;.*引文待核对.*未匹配来源/);
+	assert.match(html, /FIRST\?page=1/);
+	assert.match(html, /Follow up/);
+	assert.ok(html.includes(png));
+	assert.doesNotMatch(html, /secret|<script>|<iframe>|FIRST\?page=9/);
+});

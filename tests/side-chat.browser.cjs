@@ -22,7 +22,7 @@ async function checkSideChat(browser) {
 	}
 	await action("ready");
 	const turns = [
-		{ role: "user", text: "Explain the winter observations." },
+		{ role: "user", text: "Explain the winter observations.", images: [{ url: "data:image/png;base64,iVBORw0KGgo=" }] },
 		{ role: "assistant", text: "The sampling interval is $t^2$.\n\n".repeat(60) },
 		{ role: "user", text: "Continue." },
 		{ role: "assistant", text: "In spring", interrupted: true }
@@ -62,12 +62,15 @@ async function checkSideChat(browser) {
 	await divider.waitFor();
 
 	const scroll = await main.evaluate(el => el.scrollTop = 755);
+	await page.locator("#sideImages").check();
 	await question.fill("Why squared?");
 	assert.equal((await action("sideDraft")).text, "Why squared?");
 	await question.press("Shift+Enter");
 	assert.equal(await question.inputValue(), "Why squared?\n");
 	await question.press("Enter");
 	const request = await action("sideAsk");
+	assert.equal(request.reuseImages, true);
+	assert.equal(await page.locator("#sideImages").isChecked(), false);
 	assert.deepEqual([request.session, request.id, request.question, request.model, request.effort],
 		["a", "one", "Why squared?", "model", "high"]);
 	const user = { role: "user", text: request.question };
@@ -90,6 +93,8 @@ async function checkSideChat(browser) {
 	const done = { ...original, messages: [user, { role: "assistant", text: "$t^2$ [S2 p. 4]⟦Sample time⟧" }] };
 	await show(done);
 	await output.locator("math").waitFor();
+	await page.locator("#sideMessages .note").click();
+	assert.equal((await action("sideNote")).index, 1);
 	await output.locator("[data-page]").click();
 	assert.deepEqual(await action("sidePage"), {
 		type: "chat", action: "sidePage", session: "a", id: original.id, index: 1, page: 4, source: 2, quote: "Sample time"

@@ -89,7 +89,13 @@ Search, pin or delete conversations from history. Edits and retries create branc
 
 Select text or click a formula in an answer, then choose **侧边聊天** to ask follow-up questions, even while the main answer is streaming. The side chat button below an answer opens a discussion of the whole answer or resumes its most recent thread. Its count shows how many threads belong to that answer. Use **+** to start another thread on the same passage. The history button lists threads in the current conversation and lets you switch or delete them.
 
-Drag the divider to resize the panes. Narrow windows show one pane at a time. Press Esc or click the close button to return to the main conversation. A pending reply continues after the side pane closes. Threads and drafts are stored locally with the parent conversation and deleted with it. Side questions use the main model settings and share the selection, original question and answer, relevant paper material and side thread context with the model. Main chat screenshots are not resent. Side messages stay out of the main conversation.
+Drag the divider to resize the panes. Narrow windows show one pane at a time. Press Esc or click the close button to return to the main conversation. A pending reply continues after the side pane closes. Threads and drafts are stored locally with the parent conversation and deleted with it. Side questions use the main model settings and share the selection, original question and answer, relevant paper material and side thread context with the model. Side messages stay out of the main conversation. Select **本次附上主问题图片** to resend all original images for one follow-up. Each retry or new question requires a fresh selection.
+
+Detach a conversation to keep it open while discussing a different paper in the sidebar. Opening the same attachment focuses its existing window. Close or detach the other conversation before docking a window.
+
+Search history by message, side discussion or source title. The export button saves the active conversation and its side discussions to an offline HTML file. This includes submitted selections, images and quotations. Drafts are excluded. The file may contain private material.
+
+Use the note button below a main or side answer to save the answer or a selected passage. Notes and exported files retain quotations and PDF page links. **资料摘录** identifies text found in the material supplied for that page, which may include annotations or parsed text. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
 
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
 

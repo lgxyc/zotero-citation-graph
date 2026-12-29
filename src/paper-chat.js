@@ -4,16 +4,29 @@
 
 var PaperChat = {
 	panel: null,
+	windows: new Map(),
 	pending: Promise.resolve(),
 
-	open(win, attachment, selection = "", seed) {
+	async open(win, attachment, selection = "", seed) {
+		const existing = this.windows.get(attachment.id);
+		if (existing) {
+			existing.frame.ownerGlobal.focus();
+			if (seed) {
+				if (existing.turn || existing.sideTurns.size) return existing.fail(Error("请在当前回答结束后再发起比较"));
+				existing.selection = selection;
+				await existing.seed(seed);
+				return existing.render();
+			}
+			existing.selection = selection;
+			return existing.render();
+		}
 		if (!seed && this.panel?.attachment.id === attachment.id && this.panel.win === win) {
 			this.panel.selection = selection;
 			this.panel.render();
 			this.panel.frame.focus();
 			return;
 		}
-		this.shutdown();
+		this.panel?.close();
 		const panel = new PaperPanel(win, attachment, selection);
 		this.panel = panel;
 		panel.start(this.pending, seed).catch(error => {
@@ -25,6 +38,7 @@ var PaperChat = {
 	},
 
 	shutdown() {
+		for (const panel of this.windows.values()) panel.close();
 		this.panel?.close();
 		this.panel = null;
 	}
@@ -90,12 +104,22 @@ class PaperPanel {
 		try {
 			const next = floating ? await ChatWindow.open(this.win, pinned) : this.dockFrame();
 			if (this.closed) return ChatWindow.close(next);
-			if (!floating) ChatDock.mount(this.win, next);
+			if (!floating) {
+				if (PaperChat.panel && PaperChat.panel !== this) throw Error("请先关闭或分离侧栏中另一篇论文的问答");
+				ChatDock.mount(this.win, next);
+				PaperChat.windows.delete(this.attachment.id);
+				PaperChat.panel = this;
+			}
+			else {
+				PaperChat.windows.set(this.attachment.id, this);
+				if (PaperChat.panel === this) PaperChat.panel = null;
+			}
 			const old = this.frame, wasFloating = this.floating;
 			this.showSide(false);
 			this.frame = next;
 			this.floating = floating;
 			this.alwaysOnTop = pinned;
+			if (floating) next.ownerGlobal.document.title = this.title + " · 论文问答";
 			if (floating) next.ownerGlobal.addEventListener("unload", () => {
 				if (this.frame === next) this.close();
 			}, { once: true });
@@ -131,12 +155,20 @@ class PaperPanel {
 			this.active = active;
 		}
 		if (this.closed) return;
+		await this.seed(seed);
+		await this.loadModels();
+	}
+
+	async seed(seed) {
 		if (!this.current || seed) this.createSession();
 		if (seed) {
 			this.current.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []) };
 			if (seed.images) await this.save();
 			else await this.add(seed);
 		}
+	}
+
+	async loadModels() {
 		this.render();
 		this.collections = await Sources.collections(this.attachment);
 		this.render();
@@ -192,7 +224,10 @@ class PaperPanel {
 		if (this.turn || this.sideTurns.size || this.timer) this.save();
 		this.showSide(false);
 		this.win.removeEventListener("unload", this.unload);
-		if (this.floating) ChatWindow.close(this.frame);
+		if (this.floating) {
+			PaperChat.windows.delete(this.attachment.id);
+			ChatWindow.close(this.frame);
+		}
 		else ChatDock.unmount(this.frame);
 		this.client.close();
 		if (PaperChat.panel === this) PaperChat.panel = null;
@@ -320,6 +355,9 @@ class PaperPanel {
 				if (typeof m.text !== "string") return;
 				thread.draft = m.text;
 				return this.saveDraft();
+			case "sideNote":
+				await ChatNotes.save(this.attachment, thread.messages[m.index], m.selection);
+				return this.post({ type: "notice", text: "已保存到论文子笔记" });
 			case "sidePage":
 				if (!Number.isSafeInteger(m.index) || thread.messages[m.index]?.role !== "assistant") return;
 				try { await this.navigate(m, thread); }
@@ -345,6 +383,12 @@ class PaperPanel {
 		}
 		const last = thread.messages.at(-1);
 		let question = m.question, interrupted;
+		const original = parent.messages[thread.index - 1];
+		const images = m.reuseImages === true ? validatedImages(original?.images || []) : [];
+		if (images.length && option.supportsImages === false) {
+			thread.error = "当前模型不支持图片";
+			return this.renderSide();
+		}
 		if (m.action === "sideRetry") {
 			if (last?.role === "assistant" && last.interrupted) interrupted = thread.messages.pop();
 			if (thread.messages.at(-1)?.role !== "user") return;
@@ -356,10 +400,12 @@ class PaperPanel {
 			if (!thread.quote && thread.messages.length === 1) thread.title = question.trim().slice(0, 48);
 			thread.draft = "";
 		}
-		const original = parent.messages[thread.index - 1];
+		const request = thread.messages.at(-1);
+		if (images.length) request.reuseImages = true;
+		else delete request.reuseImages;
 		const answer = parent.messages[thread.index];
 		const context = { ...original?.context };
-		// Source retrieval may need the original page numbers, but never resends the screenshot bytes.
+		// Page numbers guide retrieval even when the user leaves the images out.
 		if (original?.images) context.imagePages = original.images.map(image => image.page ?? null);
 		const page = answer.sources?.[0]?.pages?.[0];
 		if (context.options?.range === "current" && page)
@@ -370,7 +416,7 @@ class PaperPanel {
 		this.sideTurns.set(thread, turn);
 		thread.error = "";
 		try {
-			await this.respond({ session: thread, turn, client: turn.client, context, question, model, effort, focus });
+			await this.respond({ session: thread, turn, client: turn.client, context, question, model, effort, focus, images });
 		}
 		finally {
 			this.sideTurns.delete(thread);
@@ -404,12 +450,19 @@ class PaperPanel {
 		if (m.action === "searchHistory") {
 			const query = m.query.toLowerCase();
 			const ids = this.sessions.filter(s => s.title.toLowerCase().includes(query) ||
-				s.messages.some(message => message.text.toLowerCase().includes(query))).map(s => s.id);
+				[s, ...(s.sideThreads || [])].some(thread => thread.quote?.toLowerCase().includes(query) ||
+					thread.messages.some(message => message.text.toLowerCase().includes(query) ||
+						message.sources?.some(source => source.title?.toLowerCase().includes(query))))).map(s => s.id);
 			return this.post({ type: "historyResults", query: m.query, ids });
 		}
 		if (m.action === "search") {
 			const items = await Sources.search(this.attachment, m.query);
 			return this.post({ type: "results", query: m.query, items });
+		}
+		if (m.action === "exportSession" && m.id === this.active) {
+			if (await ChatNotes.exportSession(this.frame.ownerGlobal, this.attachment, session))
+				this.post({ type: "notice", text: "已导出会话" });
+			return;
 		}
 		if (m.action === "note") {
 			await ChatNotes.save(this.attachment, session.messages[m.index], m.selection);
@@ -543,7 +596,7 @@ class PaperPanel {
 			reply.warnings = result.warnings || [];
 			if (warning) reply.warnings.push(warning);
 			const multi = result.sources.length > 1;
-			const noText = focus && !result.paper.trim();
+			const noText = focus && !images.length && !result.paper.trim();
 			if (noText) reply.warnings.push("未提取到论文正文，本次仅根据选中内容和原回答解释");
 			if (this.closed || turn.cancelled) return;
 			const prompt = [
@@ -574,6 +627,7 @@ class PaperPanel {
 			if (!this.closed && !turn.cancelled) {
 				if (!reply.text) session.messages.push(reply);
 				reply.text = answer;
+				result.checkQuotes?.(answer);
 				delete reply.interrupted;
 			}
 		}
