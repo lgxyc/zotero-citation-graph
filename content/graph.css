@@ -261,7 +261,8 @@ section[data-relation] h3 { color: var(--ink); }
 
 /* ---------- ego view (item pane) ---------- */
 body:has(.ego) { background: var(--panel); }
-.ego { max-height: 100vh; overflow: auto; padding: 4px 2px 2px; display: flex; flex-direction: column; gap: 6px; }
+.ego { max-height: 100vh; overflow: auto; }
+.ego-content { padding: 4px 2px 2px; display: flex; flex-direction: column; gap: 6px; }
 .ego header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .ego header h3 { margin: 0; }
 .ego #open { padding: 2px 8px; font-size: .76rem; }

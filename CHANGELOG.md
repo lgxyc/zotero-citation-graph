@@ -3,6 +3,7 @@
 ## 0.5.0
 
 - Rename the plugin to Zotero Research Workspace. Existing installations retain the same add-on ID and preferences.
+- Show CCF A and B venue badges from the 2026 directory and fit the related papers pane to its contents.
 - Browse highlights, navigate PDF elements, translate passages or pages and export bilingual PDFs.
 - Ask Codex about selected text, figures or multiple papers. Follow citations back to the PDF and continue discussions in side conversations.
 - Discover papers, track conference deadlines and review batch imports and missing metadata.

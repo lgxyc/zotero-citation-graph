@@ -33,12 +33,15 @@
 	const readingTitle = n => [n.title, ...visibleReadings(n).map(r => r.name)].join(" · ");
 	function relationSections(related, renderList, action = "") {
 		const groups = [["earlier", "参考文献"], ["later", "引用本文"], ["unknown", "其他"]];
+		if (action && !related.length) return `<header><p class="rel-empty">暂无关联文献</p>${action}</header>`;
+		let first = true;
 		return groups.map(([key, title]) => {
 			const rows = related.filter(item => item.relation === key);
-			if (!rows.length && key === "unknown") return "";
+			if (!rows.length && (action || key === "unknown")) return "";
 			const list = rows.length ? renderList(rows) : '<p class="rel-empty">暂无</p>';
 			const heading = `<h3>${title}</h3>`;
-			const header = key === "earlier" && action ? `<header>${heading}${action}</header>` : heading;
+			const header = first && action ? `<header>${heading}${action}</header>` : heading;
+			first = false;
 			return `<section data-relation="${key}">${header}${list}</section>`;
 		}).join("");
 	}
@@ -1425,12 +1428,20 @@
 			app.hidden = false;
 			document.getElementById("boot").hidden = true;
 			app.className = "ego";
+			if (!this.content) {
+				this.content = app.appendChild(document.createElement("div"));
+				this.content.className = "ego-content";
+				new ResizeObserver(([entry]) => {
+					const height = Math.ceil(entry.borderBoxSize[0].blockSize);
+					if (height && this.content.firstElementChild) this.host.setHeight(height);
+				}).observe(this.content);
+			}
 			try {
 				await this.refresh();
 			}
 			catch (e) {
 				host.log(`ego load failed: ${e}`);
-				app.innerHTML = `<div class="empty">无法加载关联文献，请重新选择文献。</div>`;
+				this.content.innerHTML = `<div class="empty">无法加载关联文献，请重新选择文献。</div>`;
 			}
 		},
 
@@ -1440,6 +1451,7 @@
 			const request = this.request = {};
 			const graph = JSON.parse(await this.host.getGraph());
 			if (this.request !== request) return;
+			if (graph.focus !== this.graph?.focus) document.getElementById("app").scrollTop = 0;
 			this.graph = graph;
 			this.render();
 		},
@@ -1449,7 +1461,7 @@
 			const focus = g.nodes.find(n => n.id === g.focus);
 			const byID = new Map(g.nodes.map(n => [n.id, n]));
 			const links = viewLinks(g.edges, byID);
-			app.innerHTML = relationSections(neighbors(links, focus), rows =>
+			this.content.innerHTML = relationSections(neighbors(links, focus), rows =>
 				rows.map(({ other: node }) =>
 					`<button class="entry" data-id="${esc(node.id)}" aria-label="${esc(readingTitle(node))}"><span>${esc(withIcon(node, paperLabel(node)))}</span></button>`
 				).join(""), '<button class="btn" id="open">完整图谱</button>');
@@ -1477,7 +1489,6 @@
 				clearTimeout(this.timer);
 				this.host.closePreview();
 			};
-			this.host.setHeight(app.scrollHeight + 4);
 		}
 	};
 

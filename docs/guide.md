@@ -12,7 +12,7 @@ Check the destination, titles, authors and years. Select entries and click **确
 
 ## Check your first link
 
-After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Use **完整图谱** beside **参考文献** to open the graph. Click a related paper in the item pane to select it in the library.
+After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Only groups with papers appear in the item pane. The list fits its contents as you switch papers or resize the pane. Scroll within a long list to see the remaining papers. **完整图谱** opens the graph even when there are no related papers. Click a related paper in the item pane to select it in the library.
 
 Solid lines come from Zotero Related Items. An arrow points from the earlier paper to the later one. Ties and missing publication years leave the line undirected.
 
