@@ -411,7 +411,8 @@ try {
 		const search = page.getByPlaceholder("搜索期刊与会议");
 		const labels = page.locator(".facet-options label[title]");
 		await search.fill("CCS");
-		assert.deepEqual(await labels.allTextContents(), ["CCS"]);
+		assert.equal(await labels.locator("input").evaluate(input => input.nextSibling.textContent), "CCS");
+		assert.equal(await labels.locator("small[data-ccf]").innerText(), "CCF A");
 		assert.equal(await labels.locator("..").locator(".status-count").innerText(), "5");
 		await labels.click();
 		assert.equal(await page.locator("#hits").innerText(), "命中 5 / 15 篇");
