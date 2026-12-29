@@ -24,9 +24,10 @@ const Zotero = {
 	Prefs: { get: () => undefined, set: () => {} }
 };
 const PaperChat = { open() {} };
+const ResearchNotes = { selection() {} };
 const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
 const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
-	Zotero, PaperChat, CitationGraphResolver: { buildEdges: () => [] }
+	Zotero, PaperChat, ResearchNotes, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
 
@@ -173,9 +174,12 @@ test("reader chat and translation only appear for selected text in the displayed
 		}
 	};
 	plugin.renderChatButton(event);
-	plugin.renderChatButton({ ...event, params: { annotation: { text: "  Selected text  " } } });
+	const notes = t.mock.method(ResearchNotes, "selection");
+	const annotation = { text: "  Selected text  ", position: { pageIndex: 7 } };
+	plugin.renderChatButton({ ...event, params: { annotation } });
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  " } } });
 	plugin.renderChatButton({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
+	assert.deepEqual(notes.mock.calls.map(call => [...call.arguments]), [[doc, attachment, annotation, event.append]]);
 	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex", "翻译选区"]);
 	assert.equal(buttons[0].firstChild.tag, "svg");
 	assert.equal(buttons[0].firstChild["aria-hidden"], "true");

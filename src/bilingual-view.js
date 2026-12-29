@@ -2,7 +2,7 @@
 "use strict";
 
 var BilingualView = {
-	selection(doc, text, languages, language, translate, close) {
+	selection(doc, text, languages, language, translate, close, pin) {
 		const popup = doc.createElement("aside");
 		popup.className = "cg-selection-translation";
 		popup.setAttribute("aria-label", "选区翻译");
@@ -14,16 +14,19 @@ var BilingualView = {
 		};
 		add("style", `
 			.cg-selection-translation { position:fixed; inset:auto 16px 16px auto; z-index:10000;
-				box-sizing:border-box; width:min(380px,100vw - 32px); max-height:55vh; overflow:auto;
+				box-sizing:border-box; display:flex; flex-wrap:wrap; gap:8px; align-items:center; width:min(380px,100vw - 32px); max-height:55vh; overflow:auto;
 				padding:14px; border-radius:12px; background:Canvas; color:CanvasText; color-scheme:light dark;
 				font:14px/1.65 system-ui,sans-serif; box-shadow:0 4px 26px #0003; user-select:text }
 			.cg-selection-translation :is(button,select) { font:inherit; color:inherit; background:transparent;
 				border:1px solid #8886; border-radius:6px; padding:3px 8px; cursor:pointer }
-			.cg-selection-translation button { float:right; margin-left:6px }
-			.cg-selection-translation p { clear:both; overflow-wrap:anywhere; white-space:pre-wrap; margin:10px 0 0; user-select:text }
+			.cg-selection-translation button:disabled { opacity:.65; cursor:default }
+			.cg-selection-translation select { margin-inline-end:auto }
+			.cg-selection-translation small { width:100%; overflow-wrap:anywhere; opacity:.8 }
+			.cg-selection-translation p { position:static; width:100%; overflow-wrap:anywhere; white-space:pre-wrap; margin:0; user-select:text }
 			.cg-selection-translation p:first-of-type { opacity:.7; font-size:13px; max-height:6.6em; overflow:auto }
 			.cg-selection-translation [hidden] { display:none }
 		`);
+		let online = false;
 		const select = add("select");
 		select.setAttribute("aria-label", "选区翻译语言");
 		for (const label of languages) {
@@ -32,13 +35,35 @@ var BilingualView = {
 			select.append(option);
 		}
 		select.value = language;
-		select.addEventListener("change", () => translate(select.value));
+		select.addEventListener("change", () => { online = false; translate(select.value); });
 		const dismiss = add("button", "关闭");
 		dismiss.addEventListener("click", close);
 		const retry = add("button", "重试");
-		retry.addEventListener("click", () => translate(select.value));
+		retry.addEventListener("click", () => translate(select.value, online));
 		add("p", text);
 		const result = add("p");
+		const save = add("button", "固定译文");
+		const lookup = add("button", "用 Codex 翻译");
+		const origin = add("small");
+		save.title = "在本机保存，稍后从图表 → 固定译文找回";
+		lookup.addEventListener("click", () => {
+			online = !online;
+			translate(select.value, online);
+		});
+		save.addEventListener("click", async () => {
+			save.disabled = true;
+			select.disabled = lookup.disabled = true;
+			try {
+				await pin(select.value, result.textContent);
+				save.textContent = "已固定";
+				origin.textContent = "图表 → 固定译文";
+			}
+			catch {
+				save.disabled = false;
+				origin.textContent = "未能固定，请检查位置及本机存储后重试。";
+			}
+			finally { select.disabled = lookup.disabled = false; }
+		});
 		result.setAttribute("role", "status");
 		popup.addEventListener("keydown", event => {
 			if (event.key !== "Escape") return;
@@ -48,7 +73,15 @@ var BilingualView = {
 		doc.body.append(popup);
 		dismiss.focus();
 		return {
-			show(value, error = false, busy = false) {
+			show(value, error = false, busy = false, source = "") {
+				save.hidden = !pin || error || busy;
+				save.disabled = false;
+				save.textContent = "固定译文";
+				if (source) online = false;
+				lookup.hidden = !source && !online;
+				lookup.textContent = online ? "查看本地释义" : "用 Codex 翻译";
+				lookup.title = online ? "切换回本机查询结果" : "将选区文字和术语表发给 Codex";
+				origin.textContent = source;
 				result.textContent = value;
 				result.setAttribute("aria-busy", String(busy));
 				retry.hidden = !error;
@@ -220,6 +253,10 @@ var BilingualView = {
 				row.tabIndex = 0;
 				row.setAttribute("role", "link");
 				row.title = "定位到原文";
+				for (const name of ["mouseenter", "focus"]) {
+					row.addEventListener(name, () => actions.preview?.(page.index, index));
+				}
+				for (const name of ["mouseleave", "blur"]) row.addEventListener(name, () => actions.preview?.());
 				row.addEventListener("click", () => {
 					if (win.getSelection()?.isCollapsed !== false) actions.locate(page.index, index);
 				});

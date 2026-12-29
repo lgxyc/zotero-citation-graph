@@ -73,11 +73,25 @@ Expand **高亮摘录** in a paper’s details to see its annotations. This sect
 
 In a Zotero PDF tab, click **图表** on the toolbar. The panel reads text locally, one page at a time. Filter by figure, table, algorithm, equation, reference or paragraph and search by keyword. Click an entry to locate and briefly highlight the source. Move the panel to the opposite side if it covers the text.
 
-Select a single citation number such as `[12]` in the PDF and click **预览参考文献** to preview the matching entry before navigating. The references list also accepts numbers or author names. Number lookup requires a separate references heading and entries numbered with square brackets or a period.
+Select a citation such as `[12]` or `[4–7,9]` and click **预览参考文献**. Jump to each entry or use **打开来源** to inspect its DOI or arXiv record. **预览导入** opens the record for review. For entries without identifiers, use **按题名查找**, keep only the title in the import window and enable title search. Matching requires a separate references heading and entries numbered with square brackets or a period. After visiting a figure or reference, click **返回跳转前位置** to resume reading.
+
+Select a cross-reference such as `Fig. 2`, `表 3` or `(4)` to preview a figure, table or equation. **库内摘要** checks the reference DOI or arXiv ID against the current library. Only a unique match enables library navigation.
+
+Choose **添加书签** to store the reading position. Find, rename or remove it under **书签**. **高亮建议** uses local Chinese and English phrase patterns to identify possible contributions, results and limitations. Review each passage and click **添加高亮** to create a Zotero annotation.
 
 Check text across categories and click **加入问答** to review the selected passages and page numbers in a new conversation before sending. Captions include text only. To include the actual figure or equation layout, click **框选截图** and drag on the current page. Add up to four images totaling 8 MiB. Click a thumbnail to remove it or press Esc to cancel a capture.
 
 Navigation uses extractable Chinese and English captions, equation numbers and text coordinates. For pages without a text layer, matching local MinerU advanced cache entries support page-level navigation. Capture scans directly or reopen a searchable PDF after OCR. Unnumbered equations, complex columns and scattered glyphs can cause missed or incorrect matches. Closing the panel stops analysis and discards selections that have not been added to chat.
+
+## Research notes
+
+Click **笔记** in the PDF toolbar. Choose **新建论文笔记** for a child note or **新建独立笔记** for a standalone note in the same library. The first line is the title. Click **保存** or press Cmd+S or Ctrl+S. Reopen with **查找笔记** and search titles or text across the library.
+
+- **Collect evidence.** Start a standalone note from the first paper. Use **插入批注** to choose a highlight or image annotation. In a second PDF in the same library, select text and click **摘入笔记**, or select passages and capture figures in **图表**, then click **摘记**. Each library reuses its note window. Check the active note and save. Follow page links in **预览** to the PDF or annotation. Use **插入来源** for a record link alone.
+- **Connect notes.** Type `[[` or click **链接笔记** to search and select a note or Markdown heading. Save and follow the link in preview. **反向链接** lists notes that refer to the current note. A handwritten `[[title#heading]]` requires a unique note title.
+- **Read and export.** **预览** renders Markdown and KaTeX expressions such as `$x^2$` and `$$x^2$$`. Select text and choose **选区提问** to review it in chat before sending. **导出 .md** embeds images. Zotero links require the corresponding library and files.
+
+Edit existing rich text with **原生编辑器**. Changes to the underlying format in Zotero transfer editing to its native editor. Read-only libraries cannot save edits. If the note is open elsewhere or has changed, export the draft before reopening. The first save of a note with images creates a text note before importing its images. If only text was saved, keep the window open and retry.
 
 ## Ask about a PDF
 
@@ -105,7 +119,9 @@ Sending a question shares the current images, relevant paper content and recent 
 
 Run `codex login` and sign in with ChatGPT. Click the **双语阅读** icon in the PDF toolbar to send extractable text from the entire paper and the glossary to the model in batches via Codex CLI. Translation uses the account’s allowance. The current page takes priority and the remaining pages follow automatically. Progress disappears when all pages are ready. Select a target language above the translation (Simplified Chinese by default) or open settings to edit the glossary.
 
-Select text in a PDF and click **翻译选区**. This sends only the selection (up to 12,000 characters) and glossary to Codex. An exact paragraph match in the current bilingual pane reuses the translation if its language and glossary match. Change the language in the popup for this selection, or press Esc inside it to close.
+Select text and click **翻译选区**. The plugin checks the local glossary (one `term = definition` per line), built-in Simplified Chinese research terms and exact matches in the current bilingual pane. A miss or an explicit click on **用 Codex 翻译** sends the selection (up to 12,000 characters) and glossary to Codex. On macOS, use **系统词典** directly for short terms. Language changes in the popup affect only this selection. Press Esc to close.
+
+When text coordinates are available, **固定译文** stores the original, translation and location. Reopen the PDF to see the marked passage. Search either language under **图表 → 固定译文** to locate or remove pins. Bookmarks and pins are stored as plain text under `citation-graph-marks` in the local profile and leave the PDF unchanged. Hover or focus a translated paragraph with coordinates to highlight its source, or click it to navigate.
 
 Shift-click **双语阅读** to translate only the current page. Scrolling does not submit other pages. Click the page button to translate another page, or **翻译全文** for the rest.
 

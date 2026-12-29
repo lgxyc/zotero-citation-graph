@@ -345,3 +345,18 @@ test("reuse source paragraphs only within the same language and glossary, cancel
 	f.plugin.shutdown();
 	assert.ok(f.popup.removed);
 });
+
+test("look up research terms locally, prefer custom glossary entries and allow an explicit online translation", async () => {
+	const f = await setup({ texts: ["Leaf"] });
+	const calls = f.calls.length;
+	f.select("Baseline");
+	assert.match(f.popup.result, /基线/);
+	f.prefs["citationgraph.glossary"] = "baseline = 参比组";
+	f.select("BASELINE");
+	assert.equal(f.popup.result, "参比组");
+	assert.equal(f.calls.length, calls);
+	await f.popup.translate("简体中文", true);
+	assert.equal(f.calls.length, calls + 1);
+	assert.equal(f.popup.result, "译文 BASELINE");
+	f.plugin.shutdown();
+});

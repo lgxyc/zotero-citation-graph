@@ -1,5 +1,5 @@
 /* exported BilingualReader */
-/* global Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient */
+/* global Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, ReaderMarks */
 
 var BilingualReader = (() => {
 	const panels = new Map();
@@ -71,7 +71,25 @@ var BilingualReader = (() => {
 			glossary: Zotero.Prefs.get(glossaryKey) || "", pages: [], pageIndex: -1, progress: 0
 		};
 		let disposed = false, frame, task, translationScroll;
+		let highlights = [];
+		function clearPreview() {
+			for (const node of highlights) node.remove();
+			highlights = [];
+		}
 		const panel = BilingualView.mount(container, {
+			preview(pageIndex, index) {
+				clearPreview();
+				const points = task?.pages[pageIndex]?.paragraphs[index]?.points;
+				if (!points?.length) return;
+				const page = viewer.getPageView(pageIndex);
+				const lines = [];
+				for (const [x, y] of points) {
+					const rect = lines.at(-1);
+					if (!rect || Math.abs(y - rect[1] - 5) > 4 || x - rect[2] > 24) lines.push([x - 3, y - 5, x + 3, y + 5]);
+					else { rect[0] = Math.min(rect[0], x - 3); rect[2] = Math.max(rect[2], x + 3); }
+				}
+				highlights = lines.map(rect => ReaderMarks.band(page, rect, "#5898ff40"));
+			},
 			languages,
 			async exportPDF(bilingual) {
 				if (!task || task.pages.some(page => page.busy)) return "请等待翻译完成。";
@@ -134,6 +152,7 @@ var BilingualReader = (() => {
 		});
 
 		function reset() {
+			clearPreview();
 			task?.close();
 			task = null;
 			translationScroll = undefined;
@@ -181,6 +200,7 @@ var BilingualReader = (() => {
 		function close() {
 			if (disposed) return;
 			disposed = true;
+			clearPreview();
 			task?.close();
 			button.setAttribute("aria-pressed", "false");
 			win.cancelAnimationFrame(frame);
@@ -263,20 +283,60 @@ var BilingualReader = (() => {
 		});
 		append(button);
 	}
-	function selection(doc, pdf, text, append) {
+	const terms = new Map([
+		["ablation", "消融实验，用于检验移除某个组件对结果的影响。"],
+		["ablation study", "消融实验，通过移除或替换组件来评估各部分的贡献。"],
+		["baseline", "基线，用于比较新方法表现的参照方法或结果。"],
+		["benchmark", "基准测试，通常包含统一的数据、任务与评价标准。"],
+		["bias", "偏差，估计量的期望与目标值之差。也可指模型中的偏置项。"],
+		["confidence interval", "置信区间，按给定置信水平构造的区间估计。"],
+		["convergence", "收敛，序列或迭代结果逐渐趋近某个极限。"],
+		["dataset", "数据集，一组供分析、训练或评估使用的数据。"],
+		["embedding", "嵌入，将对象表示为向量空间中的点。"],
+		["epoch", "训练轮次，通常指遍历一遍训练集。"],
+		["federated learning", "联邦学习，多方保留本地训练数据，协同训练模型。"],
+		["gradient", "梯度，由函数对各变量的偏导数组成的向量。"],
+		["inference", "推断。在机器学习中也指用训练好的模型进行预测。"],
+		["latency", "延迟，从发出请求到收到响应的时间。"],
+		["loss", "损失，衡量预测与目标之间差异的量。"],
+		["overfitting", "过拟合，模型过度适应训练样本，泛化能力下降。"],
+		["precision", "查准率，预测为正的样本中实际为正的比例。也可指精度。"],
+		["recall", "召回率，所有实际为正的样本中被正确识别的比例。"],
+		["robustness", "鲁棒性，系统在扰动或条件变化下维持性能的能力。"],
+		["throughput", "吞吐量，单位时间内完成的工作量。"],
+		["variance", "方差，随机变量与其期望之差的平方的期望。"]
+	]);
+
+	function definition(text, language, glossary) {
+		const key = text.normalize("NFKC").trim().toLowerCase();
+		for (const line of glossary.split(/\r?\n/)) {
+			const parts = line.match(/^(.+?)\s*=\s*(.+)$/);
+			if (parts && parts[1].trim().normalize("NFKC").toLowerCase() === key && parts[2].trim()) {
+				return [parts[2].trim(), "本机术语表"];
+			}
+		}
+		if (language === "简体中文" && terms.has(key)) return [terms.get(key), "本地科研词典"];
+	}
+
+	function selection(doc, pdf, text, append, position) {
 		const button = doc.createElement("button");
 		button.type = "button";
 		button.className = "toolbar-button wide-button";
 		button.style.width = "100%";
 		button.setAttribute("data-tabstop", "1");
 		button.textContent = "翻译选区";
-		button.title = "仅将选中文字和术语表发送给 Codex";
+		button.title = "优先查本机术语表、科研词典与已打开的译文，未命中时将选区和术语表发送给 Codex";
 		button.addEventListener("click", () => {
 			if (pdf.deleted) return;
 			selections.get(doc)?.();
 			const win = doc.defaultView;
 			let client;
-			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close);
+			const pin = position?.rects?.length ? (language, translation) => ReaderMarks.save(pdf, {
+				type: "固定译文", page: position.pageIndex + 1, text, language, translation,
+				rects: Array.from(position.rects, rect => Array.from(rect)),
+				nextPageRects: position.nextPageRects && Array.from(position.nextPageRects, rect => Array.from(rect))
+			}) : null;
+			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close, pin);
 			function close() {
 				client?.close();
 				client = null;
@@ -284,14 +344,18 @@ var BilingualReader = (() => {
 				win.removeEventListener("pagehide", close);
 				selections.delete(doc);
 			}
-			async function translate(language) {
+			async function translate(language, online = false) {
 				if (!languages.includes(language)) return;
 				client?.close();
 				client = null;
 				if (text.length > 12000) return popup.show("选区过长，请选择不超过 12000 个字符。", true);
 				const glossary = Zotero.Prefs.get(glossaryKey) || "";
-				const cached = panels.get(doc)?.lookup(text, language, glossary);
-				if (cached) return popup.show(cached);
+				if (!online) {
+					const local = definition(text, language, glossary);
+					if (local) return popup.show(local[0], false, false, local[1]);
+					const cached = panels.get(doc)?.lookup(text, language, glossary);
+					if (cached) return popup.show(cached, false, false, "本页译文");
+				}
 				popup.show("正在翻译…", false, true);
 				const request = new CodexClient();
 				client = request;
