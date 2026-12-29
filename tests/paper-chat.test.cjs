@@ -4,7 +4,7 @@ const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-function fixture(Capture) {
+function fixture(Capture, overrides = {}) {
 	const files = new Map();
 	const states = [];
 	const queries = [];
@@ -37,7 +37,8 @@ function fixture(Capture) {
 			models() { return [{ id: "example", efforts: ["low", "high"] }]; }
 			ask() { return "Answer"; }
 			close() {}
-		}
+		},
+		...overrides
 	});
 	return {
 		async open(key) {
@@ -45,7 +46,7 @@ function fixture(Capture) {
 			await panel.start(chat.pending);
 			return panel;
 		},
-		state: () => states.at(-1), queries
+		state: () => states.at(-1), queries, states
 	};
 }
 
@@ -226,4 +227,218 @@ test("note export escapes untrusted text and links the cited PDF in its library"
 	assert.equal(saved.parentID, 5);
 	assert.match(saved.html, /&lt;img&gt;.*class="math".*OTHER\?page=3.*A &amp; B/);
 	await assert.rejects(notes.save(pdf, message, "unrelated"));
+});
+
+function sideFixture(readPaper = pdf => "Evidence for " + pdf.key) {
+	const clients = [], calls = [], dock = [], jumps = [];
+	const app = fixture(null, {
+		ChatDock: { mount() {}, unmount() {}, side: (frame, visible) => dock.push(visible) },
+		PaperIndex: { pageCount: () => 10 },
+		Passage: { open: (pdf, page, quote) => jumps.push([pdf.key, page, quote]) },
+		Sources: {
+			collections: () => [],
+			resolve: () => [{ key: "OTHER" }],
+			attachment: (_, key) => ({ id: 12, key }),
+			context: async (pdf, query, options) => ({
+				paper: readPaper(pdf, options),
+				sources: [pdf.key, ...options.keys].map(key => ({ key, pages: [3] }))
+			})
+		},
+		CodexClient: class {
+			constructor() { clients.push(this); }
+			models() { return [{ id: "example", efforts: ["low", "high"] }]; }
+			ask({ prompt, images }, delta) {
+				const input = JSON.parse(prompt.split("\n").at(-1));
+				calls.push({ input, images });
+				return this.reply?.(input, delta) || (input.focus ? "Side answer" : "Main answer");
+			}
+			close() { this.closed = true; }
+		}
+	});
+	return { ...app, clients, calls, dock, jumps };
+}
+
+test("side threads survive reopen with citations, drafts and scoped context without copying images", async () => {
+	const { open, state, calls, dock, jumps } = sideFixture();
+	let panel = await open("FIRST");
+	const session = state().active;
+	const send = (action, fields) => panel.handle({ action, session, ...fields });
+	await send("add", { ids: [12] });
+	await panel.handle({ ...request, images: [{ url: png }] });
+	await send("remove", { key: "*" });
+	await send("sideOpen", { index: 0, quote: "invalid user message" });
+	await send("sideOpen", { index: 1, session: "stale", quote: "stale" });
+	assert.equal(state().side, null);
+	await send("sideOpen", { index: 1, quote: "x+y" });
+	const id = state().side.id;
+	assert.equal(state().type, "sideState");
+	assert.equal(state().sessions, undefined);
+	await send("sideAsk", { id, question: "Term?" });
+	await send("sideAsk", { id, question: "More?" });
+	assert.deepEqual(calls[1].input.focus, { question: "Compare", answer: "Main answer", quote: "x+y" });
+	assert.equal(calls[1].input.paper, "Evidence for FIRST");
+	assert.equal(calls[1].images.length, 0);
+	assert.equal(calls[2].input.history.at(-1).text, "Side answer");
+	assert.doesNotMatch(JSON.stringify(state().side), /iVBOR/);
+	assert.equal(panel.current.messages.length, 2);
+	await send("sidePage", { id, index: 1, source: 2, page: 3, quote: "phrase" });
+	assert.deepEqual(jumps, [["OTHER", 3, "phrase"]]);
+	await send("sideOpen", { index: 1, quote: "Another term" });
+	const other = state().side.id;
+	assert.deepEqual(Array.from(state().sideThreads, t => t.id), [other, id]);
+	await send("sideDraft", { id: other, text: "unfinished" });
+	await send("sideClose", { id: other });
+	assert.equal(state().side, null);
+	assert.deepEqual(dock, [true, false]);
+	panel.close();
+	panel = await open("FIRST");
+	assert.equal(state().sideThreads.length, 2);
+	await send("sideOpen", { id: other });
+	assert.equal(state().side.draft, "unfinished");
+	await send("sideDelete", { id: other });
+	await send("sideOpen", { id });
+	assert.equal(state().side.messages.length, 4);
+	await panel.handle(request);
+	assert.doesNotMatch(JSON.stringify(calls.at(-1).input), /Side answer|Term\?|More\?/);
+	await send("branch", { index: 1 });
+	assert.equal(state().side, null);
+	assert.equal(state().sideThreads.length, 0);
+	await send("sideDelete", { id });
+	await send("switch", { id: session });
+	assert.equal(state().sideThreads.length, 1);
+	panel.close();
+});
+
+test("side chat streams alongside a live main answer and independently stops, retries and cleans up", async () => {
+	const { open, state, clients, states } = sideFixture();
+	const panel = await open("FIRST");
+	const session = state().active;
+	const live = Promise.withResolvers(), finish = Promise.withResolvers();
+	panel.client.reply = (_, delta) => {
+		delta("Partial main");
+		live.resolve(delta);
+		return finish.promise;
+	};
+	const main = panel.handle(request);
+	const mainDelta = await live.promise;
+	await panel.handle({ action: "sideOpen", session, index: 1, quote: "Partial" });
+	const id = state().side.id;
+	const send = (action, fields) => panel.handle({ action, session, id, ...fields });
+	const started = Promise.withResolvers(), reply = Promise.withResolvers();
+	const ask = send("sideAsk", { question: "Explain" });
+	clients[1].reply = (input, delta) => {
+		assert.equal(input.focus.answer, "Partial main");
+		delta("Partial side");
+		started.resolve(delta);
+		return reply.promise;
+	};
+	const late = await started.promise;
+	assert.equal(state().type, "sideDelta");
+	assert.equal(state().id, id);
+	await send("sideStop");
+	late("late");
+	reply.resolve("late");
+	await ask;
+	assert.ok(clients[1].closed);
+	assert.ok(!clients[0].closed);
+	assert.equal(state().side.error, "已停止生成");
+	assert.equal(state().side.messages[1].text, "Partial side");
+	assert.equal(state().side.messages[1].interrupted, true);
+	const retry = send("sideRetry");
+	clients[2].reply = () => { throw Error("Unavailable"); };
+	await retry;
+	assert.equal(state().side.error, "Unavailable");
+	assert.equal(panel.error, "");
+	await send("sideRetry");
+	assert.equal(state().side.messages.length, 2);
+	assert.equal(state().side.messages[1].text, "Side answer");
+	mainDelta(" completed");
+	assert.equal(state().type, "delta");
+	finish.resolve("Partial main completed");
+	await main;
+	assert.equal(state().sessions[0].messages[1].text, "Partial main completed");
+	assert.equal(state().side.messages[1].text, "Side answer");
+	assert.ok(!states.some(m => m.text === "late"));
+	panel.close();
+});
+
+test("hidden side streams stay scoped and are cancelled on delete and shutdown", async () => {
+	const { open, state, clients } = sideFixture();
+	let panel = await open("FIRST");
+	await panel.handle(request);
+	const session = state().active;
+	const send = (action, fields) => panel.handle({ action, session, ...fields });
+	for (const end of ["delete", "close"]) {
+		await send("sideOpen", { index: 1, quote: "Term" });
+		const id = state().side.id;
+		const started = Promise.withResolvers(), finish = Promise.withResolvers();
+		const task = send("sideAsk", { id, question: "Explain" });
+		const client = clients.at(-1);
+		client.reply = (_, delta) => { started.resolve(delta); return finish.promise; };
+		const delta = await started.promise;
+		await send("sideClose", { id });
+		await send("sideOpen", { index: 1, quote: "Other" });
+		delta("hidden response");
+		assert.equal(state().side.quote, "Other");
+		assert.equal(state().side.messages.length, 0);
+		await send("sideOpen", { id });
+		assert.equal(state().side.messages[1].text, "hidden response");
+		if (end === "delete") await send("sideDelete", { id });
+		else panel.close();
+		assert.ok(client.closed);
+		delta("late");
+		finish.resolve("late");
+		await task;
+		if (end === "delete") assert.equal(state().side, null);
+		else {
+			panel = await open("FIRST");
+			await send("sideOpen", { id });
+			assert.equal(state().side.messages[1].text, "hidden response");
+			assert.equal(state().side.busy, false);
+			panel.close();
+		}
+	}
+});
+
+test("side chat retains page context for image-only questions without resending the image", async () => {
+	const { open, state, calls } = sideFixture((_, { imagePages }) => {
+		assert.deepEqual(Array.from(imagePages), [8]);
+		return "";
+	});
+	const panel = await open("FIRST");
+	await panel.handle({ ...request, images: [{ url: png, page: 8 }] });
+	const session = state().active;
+	await panel.handle({ action: "sideOpen", session, index: 1, quote: "formula" });
+	const id = state().side.id;
+	await panel.handle({ action: "sideAsk", session, id, question: "Explain?" });
+	assert.equal(calls[1].images.length, 0);
+	assert.equal(calls[1].input.imageSources.length, 0);
+	assert.equal(calls[1].input.focus.quote, "formula");
+	assert.match(state().side.messages[1].warnings[0], /未提取到论文正文/);
+	panel.close();
+});
+
+test("side summaries cannot enter main memory, and deleting a main session cancels its hidden clients", async () => {
+	const { open, state, clients } = sideFixture();
+	const panel = await open("FIRST");
+	const session = state().active;
+	await panel.handle(request);
+	await panel.handle({ action: "sideOpen", session, index: 1, quote: "term" });
+	const id = state().side.id;
+	const ask = () => panel.handle({ action: "sideAsk", session, id, question: "Explain?" });
+	for (let i = 0; i < 8; i++) await ask();
+	assert.ok(panel.current.sideThreads[0].memory.summary);
+	assert.equal(panel.current.memory, undefined);
+	assert.equal(panel.current.messages.length, 2);
+	const task = ask();
+	const client = clients.at(-1);
+	await panel.handle({ action: "new" });
+	assert.equal(state().side, null);
+	await panel.handle({ action: "delete", id: session });
+	assert.equal(client.closed, true);
+	await task;
+	panel.close();
+	await open("FIRST");
+	assert.equal(state().sessions.length, 1);
+	assert.equal(state().sideThreads.length, 0);
 });

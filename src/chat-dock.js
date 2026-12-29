@@ -138,6 +138,39 @@ var ChatDock = {
 		};
 	},
 
+	// Keep the user's persisted pane width intact while a second conversation is visible.
+	side(frame, visible) {
+		if (!visible) {
+			frame._restoreSide?.();
+			delete frame._restoreSide;
+			return;
+		}
+		if (frame._restoreSide) return;
+		const child = frame._chatWindow;
+		if (child && !child.closed) {
+			const { outerWidth, screenX, screen } = child;
+			const width = Math.min(screen.availWidth, 920, outerWidth + 390);
+			if (width <= outerWidth) return;
+			child.moveTo(Math.max(screen.availLeft, screenX + outerWidth - width), child.screenY);
+			child.resizeTo(width, child.outerHeight);
+			frame._restoreSide = () => {
+				if (child.closed) return;
+				child.resizeTo(outerWidth, child.outerHeight);
+				child.moveTo(screenX, child.screenY);
+			};
+			return;
+		}
+		const pane = frame.closest("#zotero-context-pane, #zotero-item-pane");
+		if (!pane) return;
+		const width = pane.getBoundingClientRect().width;
+		const original = pane.style.getPropertyValue("min-width");
+		const priority = pane.style.getPropertyPriority("min-width");
+		const target = Math.min(940, Math.max(755, width + 390));
+		if (target <= width) return;
+		pane.style.setProperty("min-width", "min(" + target + "px, 100vw - 350px)", "important");
+		frame._restoreSide = () => pane.style.setProperty("min-width", original, priority);
+	},
+
 	unmount(frame) {
 		frame._chatRestore?.();
 		frame.remove();

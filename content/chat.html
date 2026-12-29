@@ -10,6 +10,10 @@
 	<script defer src="lib/chat/katex.min.js"></script>
 	<link rel="stylesheet" href="research.css">
 	<script defer src="research.js"></script>
+	<link rel="stylesheet" href="side-selection.css">
+	<link rel="stylesheet" href="side-chat.css">
+	<script defer src="side-selection.js"></script>
+	<script defer src="side-chat.js"></script>
 	<script defer src="chat.js"></script>
 </head>
 <body>
@@ -86,6 +90,34 @@
 			</section>
 		</form>
 	</footer>
+	<div id="sideDivider" role="separator" aria-label="调整侧聊宽度" aria-orientation="vertical" aria-controls="sideChat" tabindex="0" hidden></div>
+	<aside id="sideChat" aria-label="侧边聊天" hidden>
+		<div class="row side-tools">
+			<h2>侧边聊天</h2>
+			<button id="sideHistory" title="侧聊记录" aria-label="侧聊记录" aria-controls="sideList" aria-expanded="false"></button>
+			<button id="sideNew" title="围绕同一内容新建侧聊" aria-label="新建侧聊"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+			<button id="sideExpand" title="展开侧聊" aria-label="展开侧聊"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6M20 4l-6 6M4 20l6-6"/></svg></button>
+			<button id="sideClose" title="返回主对话" aria-label="返回主对话"></button>
+		</div>
+		<section id="sideList" class="popover" aria-label="侧聊记录" hidden></section>
+		<div class="side-source">
+			<button id="sideOrigin" aria-expanded="false" aria-controls="sideQuote">来自主回答</button>
+			<div id="sideQuote"></div>
+		</div>
+		<div id="sideMessages" tabindex="0" role="log" aria-label="侧聊消息" aria-live="polite"></div>
+		<div class="side-footer">
+			<div class="row side-feedback">
+				<div id="sideStatus" role="status"></div>
+				<button id="sideRetry" hidden>重试</button>
+			</div>
+			<form id="sideComposer" class="row input">
+				<textarea id="sideQuestion" rows="1" aria-label="侧聊问题" placeholder="继续追问…" title="Enter 发送，Shift + Enter 换行"></textarea>
+				<button id="sideSend" type="submit" aria-label="发送侧聊" title="发送侧聊" disabled></button>
+				<button id="sideStop" type="button" aria-label="停止侧聊" title="停止侧聊" hidden></button>
+			</form>
+		</div>
+	</aside>
+	<template id="sideOpenIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a9 9 0 0 1-12.5 8.3L3 21l1.2-5.4A9 9 0 1 1 21 11.5ZM8.5 12h7M12 8.5v7"/></svg></template>
 	<dialog id="preview" aria-label="查看截图">
 		<button type="button" title="关闭预览" aria-label="关闭预览">×</button>
 		<img alt="">

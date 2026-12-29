@@ -1,0 +1,21 @@
+#sideSelection {
+	position: fixed;
+	z-index: 3;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 11px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--paper);
+	color: var(--ink);
+	box-shadow: 0 3px 14px #0002, 0 1px 3px #0001;
+	font-size: 13px;
+	font-weight: 550;
+	white-space: nowrap;
+	user-select: none;
+}
+#sideSelection svg { width: 16px; height: 16px; }
+#sideSelection:is(:hover, :focus-visible) { color: var(--accent); background: var(--tint); }
+#messages .assistant .katex { cursor: pointer; border-radius: 4px; }
+#messages .assistant .katex:hover { background: var(--tint); }

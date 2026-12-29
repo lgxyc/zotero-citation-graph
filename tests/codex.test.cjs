@@ -12,7 +12,8 @@ function fixture({ isolated = true, account = "chatgpt", fail = false, mac = fal
 			assert.ok(PATH.includes("/fixture/.local/bin"));
 			return "/fixture/.local/bin/" + name;
 		},
-		async call({ command, environment, arguments: args }) {
+		async call({ command, environment, arguments: args, workdir }) {
+			assert.equal(workdir, "/fixture");
 			if (mac) assert.equal(command, "/fixture/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex");
 			assert.ok(environment.PATH.includes("/fixture/.local/bin"));
 			assert.equal(args[0], "app-server");

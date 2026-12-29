@@ -38,6 +38,14 @@
 	const tooltip = element("citationPreview");
 	const current = () => state.sessions.find(s => s.id === state.active);
 	const history = () => current()?.messages ?? [];
+	const side = window.SideChat.mount({
+		messages, post, renderAnswer, copyButton, citationAt, sourceList, resizeQuestion,
+		answerAt: index => history()[index]?.text,
+		options: () => ({ model: model.value, effort: effort.value })
+	});
+	const sideSelection = window.SideSelection.mount(messages, side.open, () => {
+		if (stream && !frame) frame = requestAnimationFrame(flush);
+	});
 
 	// Only the renderer creates interactive markup. Paper text cannot load remote resources.
 	const markdown = markdownit({ breaks: true }).disable(["link", "image", "autolink"]);
@@ -284,7 +292,7 @@
 	}
 
 	document.addEventListener("paste", async event => {
-		if (!state || event.target.closest("input, dialog") || preview.open) return;
+		if (!state || event.target.closest("input, dialog, #sideChat") || preview.open) return;
 		const files = [...event.clipboardData.files].filter(file => /^image\/(png|jpeg)$/.test(file.type));
 		if (!files.length) return;
 		event.preventDefault();
@@ -357,11 +365,14 @@
 			if (snippet) post("note", { index, selection: snippet });
 			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
 		};
-		bar.append(copyButton(text), retry, branch, note);
+		const discuss = actionButton("sideOpen", "侧边聊天");
+		discuss.dataset.index = index;
+		discuss.onclick = () => side.resume(index);
+		bar.append(copyButton(text), retry, branch, note, discuss);
 		return bar;
 	}
 
-	function sourceList(message, index) {
+	function sourceList(message, index, container = messages) {
 		const { sources = [], warnings = [] } = message;
 		if (!sources.length && !warnings.length) return;
 		const details = document.createElement("details");
@@ -393,7 +404,7 @@
 			}
 			details.append(row);
 		});
-		messages.append(details);
+		container.append(details);
 	}
 
 	function append(role, text, index, complete = false, pictures = []) {
@@ -440,7 +451,7 @@
 		cancelAnimationFrame(frame);
 		frame = null;
 		stream = null;
-		const pinned = changed || atBottom();
+		const pinned = changed || (element("sideChat").hidden && atBottom());
 		messages.replaceChildren();
 		tooltip.hidden = true;
 		const turns = history();
@@ -483,18 +494,19 @@
 
 	function flush() {
 		frame = null;
-		const pinned = atBottom();
+		if (sideSelection.holds(stream.node)) return;
+		const pinned = element("sideChat").hidden && atBottom();
 		renderAnswer(stream.node, stream.text.replace(/(\[(?:S(\d{1,4})\s+)?p\.\s*\d{1,6}\])⟦[^⟧\n]{0,500}$/i, "$1"));
 		if (pinned) messages.scrollTop = messages.scrollHeight;
 		updateLatest();
 	}
 
-	function resizeQuestion() {
-		question.rows = 1;
-		if (!question.value) return;
-		const style = getComputedStyle(question);
-		const height = question.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-		question.rows = Math.max(1, Math.round(height / parseFloat(style.lineHeight)));
+	function resizeQuestion(input = question) {
+		input.rows = 1;
+		if (!input.value) return;
+		const style = getComputedStyle(input);
+		const height = input.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+		input.rows = Math.max(1, Math.round(height / parseFloat(style.lineHeight)));
 	}
 
 	function updateSend() {
@@ -641,7 +653,10 @@
 		const changed = state?.active !== next.active;
 		const restore = changed || !state?.models.length;
 		state = next;
-		if (changed) restoreDraft(state.draft);
+		if (changed) {
+			sideSelection.clear();
+			restoreDraft(state.draft);
+		}
 		research.render(state);
 		element("alwaysOnTop").hidden = !state.floating;
 		element("alwaysOnTop").disabled = element("float").disabled = state.busy;
@@ -676,10 +691,13 @@
 		stop.disabled = false;
 		element("full").disabled = state.busy;
 		renderMessages(changed);
+		side.render(state);
 	}
 
 	window.addEventListener("message", ({ data }) => {
 		if (data?.type === "state") render(data);
+		else if (data?.type === "sideState" && data.active === state?.active) side.render(data);
+		else if (data?.type === "sideDelta") side.delta(data);
 		else if (data?.type === "restoreDraft") restoreDraft(data.draft);
 		else if (data?.type === "historyResults" && data.query === search.value.trim()) showHistory(data.ids);
 		else if (data?.type === "notice") {
@@ -751,7 +769,7 @@
 		resizeQuestion();
 		updateSend();
 	};
-	window.addEventListener("resize", resizeQuestion);
+	new ResizeObserver(() => resizeQuestion()).observe(messages);
 	question.onkeydown = event => {
 		if (event.defaultPrevented) return;
 		if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {

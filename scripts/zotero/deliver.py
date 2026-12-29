@@ -125,7 +125,8 @@ def install(profile, candidate, baseline, commit):
             stopped()
             require(target.read_bytes() == baseline.read_bytes(), "Installed XPI changed during delivery")
             os.replace(stage, target)
-        app = subprocess.Popen([str(BINARY), "-profile", str(profile)],
+        # Zotero outlives the feature worktree removed after merge.
+        app = subprocess.Popen([str(BINARY), "-profile", str(profile)], cwd=Path.home(),
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         for _ in range(180):
             require(app.poll() is None, "Zotero exited before verification")

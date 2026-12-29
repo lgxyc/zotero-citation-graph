@@ -32,6 +32,7 @@ class Delivery(unittest.TestCase):
     def attempt(self, mode):
         def launch(command, **kwargs):
             self.assertEqual(command[-1], str(self.profile))
+            self.assertEqual(kwargs.get("cwd"), Path.home())
             self.assertEqual(self.target.read_bytes(), self.new.read_bytes())
             self.assertEqual(list(self.profile.rglob("*.xpi")), [self.target])
             if mode != "missing":
