@@ -16,7 +16,7 @@ async function checkReaderMarks(browser) {
 		header button{width:auto!important;border:0;border-radius:4px;padding:6px;background:#f1f3f6}
 		main{height:calc(100vh - 44px);overflow:auto}
 		article{position:relative;margin:12px auto;background:white;width:680px;height:810px;font:17px Georgia}
-		p{position:absolute;margin:0;left:50px}
+		article p{position:absolute;margin:0;left:50px}
 	</style><header></header><main></main>`);
 	for (const script of ["bilingual-text", "reader-marks", "reader-elements", "bilingual-view", "bilingual"]) {
 		await page.addScriptTag({ path: "src/" + script + ".js" });
@@ -24,7 +24,7 @@ async function checkReaderMarks(browser) {
 	await page.evaluate(() => {
 		const text = [
 			["Snow depth across the northern forest", "We propose a baseline for measuring snow depth [4–6].", "Figure 1. Snow depth near the field station."],
-			["References", "[4] Cloud Atlas. 10.1234/ice.", "[5] Snow in the Valley. arXiv:2801.12345v2.", "[6] Mountain weather in winter."]
+			["References", "[4] Cloud Atlas. (doi:10.1234/ice).", "[5] Snow in the Valley. arXiv:2801.12345v2.", "[6] 北部森林冬季气候与积雪厚度的季节性变化。", "[7] Ice cover (doi:10.1234/frost(2024)(07))."]
 		];
 		const container = document.querySelector("main");
 		const pages = text.map(lines => {
@@ -69,7 +69,7 @@ async function checkReaderMarks(browser) {
 			header.replaceChildren();
 			const append = node => header.append(node);
 			window.ReaderElements.toolbar({ reader, doc: document, append });
-			window.ReaderElements.preview({ reader, doc: document, params: { annotation: { text: "[4–6, 8]" } }, append });
+			window.ReaderElements.preview({ reader, doc: document, params: { annotation: { text: "[4]–[6], [8]" } }, append });
 			window.BilingualReader.selection(document, pdf, "baseline", append, { pageIndex: 0, rects: [[146, 655, 200, 675]] });
 		};
 		window.reopen();
@@ -78,6 +78,8 @@ async function checkReaderMarks(browser) {
 	const panel = page.locator("#citation-graph-elements");
 	const group = panel.getByRole("combobox");
 	const open = () => page.locator(".citation-graph-elements").click();
+	const extra = panel.getByRole("button", { name: /^更多操作/ });
+	const search = panel.getByRole("searchbox");
 	await button("翻译选区").click();
 	await page.getByText("本地科研词典").waitFor();
 	await button("固定译文").click();
@@ -97,27 +99,40 @@ async function checkReaderMarks(browser) {
 	await panel.getByRole("searchbox").press("Escape");
 	page.once("dialog", dialog => dialog.accept("Field notes"));
 	await open();
+	assert.equal(await button("摘记").isVisible(), false);
+	await button("更多").press("Enter");
 	await button("添加书签").click();
 	await panel.getByText("Field notes").waitFor();
 	await page.evaluate(() => window.reopen());
 	await button("预览参考文献 [4, 5, 6, 8]").click();
 	await panel.getByText(/未匹配 \[8\]/).waitFor();
 	assert.equal(await panel.getByRole("checkbox").count(), 3);
-	await button("库内摘要").first().click();
-	await panel.getByText("Atmospheric ice measurements.").waitFor();
-	await button("预览导入").nth(1).click();
+	assert.equal(await button("预览导入").count(), 0);
+	await extra.nth(1).press("Enter");
+	await button("预览导入").press("Enter");
 	assert.equal(await page.evaluate(() => window.imported), "arXiv:2801.12345");
-	await button("预览导入").first().click();
+	await extra.first().press("Space");
+	await button("库内摘要").click();
+	await panel.getByText("Atmospheric ice measurements.").waitFor();
+	await button("预览导入").click();
 	assert.equal(await page.evaluate(() => window.imported), "10.1234/ice");
 	await panel.locator(".jump").filter({ hasText: "Cloud Atlas" }).click();
 	await shot("references");
 	assert.ok(await page.locator("main").evaluate(el => el.scrollTop > 800));
 	await button("返回跳转前位置").click();
 	assert.equal(await page.locator("main").evaluate(el => el.scrollTop), 0);
-	await panel.getByRole("searchbox").fill("");
+	await search.fill("[6], [7]");
+	await extra.nth(1).press("Enter");
+	assert.equal(await button("打开来源").getAttribute("title"), "https://doi.org/10.1234/frost(2024)(07)");
+	await button("预览导入").press("Enter");
+	assert.equal(await page.evaluate(() => window.imported), "10.1234/frost(2024)(07)");
+	await button("预览导入").press("Escape");
+	assert.equal(await extra.nth(1).evaluate(node => node === document.activeElement), true);
+	await search.fill("");
 	await group.selectOption("书签");
 	await panel.getByText("Field notes").waitFor();
 	page.once("dialog", dialog => dialog.accept("Measurements"));
+	await extra.first().click();
 	await button("改名").click();
 	await panel.getByText("Measurements").waitFor();
 	await group.selectOption("插图");
@@ -133,12 +148,33 @@ async function checkReaderMarks(browser) {
 	assert.equal(await page.evaluate(() => window.notes.length), 1);
 	assert.deepEqual(await page.evaluate(() => JSON.parse(window.notes[0].annotationPosition).pageIndex), 0);
 	await page.setViewportSize({ width: 300, height: 410 });
+	await group.selectOption("参考文献");
+	await search.fill("[6], [7]");
+	await search.press("Tab");
+	await page.keyboard.press("Space");
+	assert.equal(await panel.getByRole("checkbox").first().isChecked(), true);
+	await page.keyboard.press("Tab");
+	await page.keyboard.press("Tab");
+	await page.keyboard.press("Enter");
+	await button("按题名查找").waitFor();
+	await button("按题名查找").press("Enter");
+	assert.equal(await page.evaluate(() => window.imported), "北部森林冬季气候与积雪厚度的季节性变化。");
+	assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.querySelector(".list").scrollWidth <= el.querySelector(".list").clientWidth));
+	await shot("narrow");
+	await page.keyboard.press("Escape");
+	assert.equal(await extra.first().getAttribute("aria-expanded"), "false");
+	await button("清空").press("Enter");
+	assert.equal(await search.evaluate(el => el === document.activeElement), true);
 	await group.selectOption("固定译文");
+	await extra.first().click();
 	assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
 	page.once("dialog", dialog => dialog.accept());
 	await button("移除").click();
 	await panel.getByText(/选中文字/).waitFor();
 	assert.equal(await page.locator(".cg-pinned-text").count(), 0);
+	await page.keyboard.press("Escape");
+	assert.equal(await panel.count(), 0);
+	assert.ok(await page.locator(".citation-graph-elements").evaluate(el => el === document.activeElement));
 	assert.deepEqual(errors, []);
 }
 

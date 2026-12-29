@@ -78,11 +78,12 @@ test("expand grouped numeric citations without treating prose, reversed or exces
 		Zotero: { Items: { get: () => ({ isPDFAttachment: () => true }) } }
 	});
 	const labels = [];
-	for (const text of ["[4–7, 9, 7]", "［４、８］", "[4][5]", "[5-1]", "[1-99999]", "p. 6", "[]"]) {
+	for (const text of ["[4–7, 9, 7]", "［４、８］", "[4][5]", "[4], [5]", "[4]–[6]", "［４］，［５］—［７］", "[4], [", "[4]]–[6]", "[5-1]", "[1-99999]", "p. 6", "[]"]) {
 		api.preview({ reader: { itemID: 1 }, doc: { createElement: () => ({ setAttribute() {}, addEventListener() {} }) },
 			params: { annotation: { text } }, append: node => labels.push(node.textContent) });
 	}
-	assert.deepEqual(labels, ["预览参考文献 [4, 5, 6, 7, 9]", "预览参考文献 [4, 8]", "预览参考文献 [4, 5]"]);
+	assert.deepEqual(labels, ["预览参考文献 [4, 5, 6, 7, 9]", "预览参考文献 [4, 8]", "预览参考文献 [4, 5]",
+		"预览参考文献 [4, 5]", "预览参考文献 [4, 5, 6]", "预览参考文献 [4, 5, 6, 7]"]);
 });
 
 test("offer direct macOS dictionary access without translation or clipboard use", () => {

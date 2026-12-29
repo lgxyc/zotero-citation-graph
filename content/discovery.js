@@ -16,38 +16,48 @@ function DiscoveryDialog(host, papers, ids) {
 				<option value="references">参考文献</option><option value="shared">共同参考文献</option>
 				<option value="similar">相似论文</option><option value="calendar">CCF 截稿</option>
 			</select>
-			<input id="category" aria-label="arXiv 分类代码" value="cs.CR" list="arxiv-subjects" maxlength="15">
-			<datalist id="arxiv-subjects"><option>cs.CR</option><option>cs.LG</option><option>cs.DC</option><option>cs.AI</option><option>cs.CL</option><option>cs.CV</option><option>cs.IR</option><option>stat.ML</option></datalist>
-			<select id="period" aria-label="榜单"><option value="trending">热门</option><option value="date">每日</option><option value="week">每周</option><option value="month">每月</option></select>
-			<input type="date" aria-label="榜单日期" id="date">
-			<input type="search" aria-label="OpenAlex 关键词" placeholder="输入研究关键词" id="keywords" maxlength="300">
-			<select id="days" aria-label="发表时间"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option><option value="365">近一年</option></select>
+			<div id="criteria">
+				<input id="category" aria-label="arXiv 分类代码" value="cs.CR" list="arxiv-subjects" maxlength="15">
+				<datalist id="arxiv-subjects"><option>cs.CR</option><option>cs.LG</option><option>cs.DC</option><option>cs.AI</option><option>cs.CL</option><option>cs.CV</option><option>cs.IR</option><option>stat.ML</option></datalist>
+				<select id="period" aria-label="榜单"><option value="trending">热门</option><option value="date">每日</option><option value="week">每周</option><option value="month">每月</option></select>
+				<input type="date" aria-label="榜单日期" id="date">
+				<input type="search" aria-label="OpenAlex 关键词" placeholder="输入研究关键词" id="keywords" maxlength="300">
+				<select id="days" aria-label="发表时间"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option><option value="365">近一年</option></select>
+				<select id="first" aria-label="论文一"></select><select id="second" aria-label="论文二"></select>
+			</div>
 			<button class="btn" id="query">查询</button>
 			<button type="button" class="btn" id="stop" hidden>取消</button>
-			<select id="first" aria-label="论文一"></select><select id="second" aria-label="论文二"></select>
 		</form>
 		<p id="privacy"></p>
 		<section id="filters" hidden>
-			<input type="search" aria-label="筛选结果" placeholder="搜索结果" id="lookup">
-			<select aria-label="CCF 等级" id="rank"><option value="">所有等级</option><option>A</option><option>B</option><option>C</option></select>
-			<select aria-label="会议领域" id="subject"></select>
-			<label><input type="checkbox" id="only"> <span></span></label>
-			<select id="sort" aria-label="已加载结果排序"></select>
-			<label id="code-filter"><input type="checkbox" id="code-only"> 仅 GitHub</label>
-			<label id="pdf-filter"><input type="checkbox" id="pdf-only"> 仅有 PDF 链接</label>
-		</section>
-		<section id="actions" hidden>
-			<button id="compare" class="btn" disabled>比较摘要</button>
-			<button id="collect" class="btn" disabled>导入所选</button>
-			<button id="more" class="btn" hidden>加载下一页</button>
+			<div class="filter-bar">
+				<input type="search" aria-label="筛选结果" placeholder="搜索已加载结果" id="lookup">
+				<select id="sort" aria-label="已加载结果排序"></select>
+				<button class="btn" id="refine" aria-controls="refinements" aria-expanded="false">筛选</button>
+			</div>
+			<div id="refinements" hidden>
+				<select aria-label="CCF 等级" id="rank"><option value="">所有等级</option><option>A</option><option>B</option><option>C</option></select>
+				<select aria-label="会议领域" id="subject"></select>
+				<label><input type="checkbox" id="only"> <span></span></label>
+				<label id="code-filter"><input type="checkbox" id="code-only"> 仅 GitHub</label>
+				<label id="pdf-filter"><input type="checkbox" id="pdf-only"> 仅有 PDF 链接</label>
+			</div>
 		</section>
 		<section id="screening" hidden>
 			<textarea rows="2" id="question" aria-label="筛选问题" maxlength="2000">比较各篇工作的研究问题、方法与实验依据，说明哪些值得阅读全文。</textarea>
 			<small>勾选 2 至 8 篇。仅将问题、题名和摘要发给 Codex，不读取全文。</small>
 			<button id="send" class="btn">发送摘要给 Codex</button>
 		</section>
-		<div role="status" id="status"></div>
-		<div id="results" tabindex="0" aria-label="发现结果"></div>`;
+		<div id="result-summary">
+			<div role="status" id="status"></div>
+			<button id="more" class="btn" hidden>加载下一页</button>
+		</div>
+		<div id="results" tabindex="0" aria-label="发现结果"></div>
+		<footer id="actions" hidden>
+			<span id="selected-count"></span>
+			<button id="compare" class="btn" disabled>比较摘要</button>
+			<button id="collect" class="btn" disabled>导入所选</button>
+		</footer>`;
 	document.body.append(dialog);
 	const $ = name => dialog.querySelector("#" + name);
 	const kind = $("kind"), status = $("status"), list = $("results");
@@ -91,6 +101,7 @@ function DiscoveryDialog(host, papers, ids) {
 	function reset() {
 		stop();
 		const mode = kind.value;
+		$("criteria").hidden = mode === "calendar";
 		$("category").hidden = mode !== "daily";
 		$("keywords").hidden = mode !== "search";
 		$("period").hidden = mode !== "popular";
@@ -100,12 +111,13 @@ function DiscoveryDialog(host, papers, ids) {
 		$("second").hidden = mode !== "shared";
 		$("privacy").textContent = ({
 			daily: "向 arXiv 请求分类公告。当前图谱的标题、标签和摘要仅用于本地排序。",
-			popular: "向 Hugging Face 请求榜单，按所选日期所在的周或月查询。搜索和排序仅作用于已加载条目。",
+			popular: "只向 Hugging Face 请求所选榜单。搜索和排序在本地完成。",
 			search: "只向 OpenAlex 发送输入的关键词。查询后可在已加载结果中筛选。",
 			recent: "查询将向 OpenAlex 分批发送当前图谱全部 " + papers.length + " 篇的 DOI 或由 arXiv 链接生成的 DOI，按发表日期查找引用。标题、标签和摘要保留在本地。",
 			calendar: "从 GitHub 获取 CCFDDL 的会议数据。按本地时间显示，变动请核对会议官网。"
 		})[mode] || "仅向 OpenAlex 发送所选论文的 DOI（含 arXiv 链接生成的 DOI）和公开文献编号。";
-		$("filters").hidden = $("actions").hidden = $("screening").hidden = true;
+		$("filters").hidden = $("actions").hidden = $("screening").hidden = $("more").hidden = true;
+		$("refine").setAttribute("aria-expanded", "false");
 		reviewing = false;
 		review = data = [];
 		report = note = status.textContent = "";
@@ -117,14 +129,15 @@ function DiscoveryDialog(host, papers, ids) {
 
 	function selection() {
 		$("collect").disabled = busy || !selected.size;
-		$("collect").textContent = "导入所选 (" + selected.size + ")";
+		$("selected-count").textContent = "已选 " + selected.size + " 篇";
+		$("actions").hidden = !reviewing && !selected.size;
 		$("compare").textContent = reviewing ? "返回结果" : "比较摘要";
 		$("compare").disabled = busy || (!reviewing && !selected.size);
 		$("send").disabled = busy || selected.size < 2 || selected.size > 8;
 	}
 	function pending(value) {
 		busy = value;
-		$("query").disabled = $("more").disabled = value;
+		$("query").hidden = $("query").disabled = $("more").disabled = value;
 		$("stop").hidden = !value;
 		$("question").disabled = value;
 		list.inert = value;
@@ -180,6 +193,9 @@ function DiscoveryDialog(host, papers, ids) {
 			clock.dataset.venue = "CCF " + row.rank + " · " + (subjects[row.sub] || row.sub);
 			add("p", "截稿 " + new Date(row.due).toLocaleString() + (row.abstractDue ? "　摘要 " + new Date(row.abstractDue).toLocaleString() : ""));
 		}
+		add("p", [row.match && "图谱内" + row.match, row.detail, row.identifier].filter(Boolean).join(" · "));
+		if (row.cited?.length) add("small", "引用了　" + row.cited.join("、"));
+		if (row.reason) add("small", "匹配词　" + row.reason);
 		if (!row.key) {
 			const links = add("nav", "");
 			for (const [action, label] of [["pdf", "阅读 PDF"], ["original", "原文页面"], ["code", "GitHub"]]) {
@@ -192,9 +208,6 @@ function DiscoveryDialog(host, papers, ids) {
 			if (!row.identifier) add("small", "无 DOI，按来源题录导入", links);
 			if (!row.abstract) add("small", "来源未提供摘要", links);
 		}
-		add("p", [row.match && "图谱内" + row.match, row.detail, row.identifier].filter(Boolean).join(" · "));
-		if (row.cited?.length) add("small", "引用了　" + row.cited.join("、"));
-		if (row.reason) add("small", "匹配词　" + row.reason);
 		if (row.abstract) {
 			const details = add("details", "");
 			details.open = reviewing;
@@ -204,6 +217,8 @@ function DiscoveryDialog(host, papers, ids) {
 		return node;
 	}
 	function render(firstNew) {
+		const filterCount = $("refinements").querySelectorAll("input:checked").length;
+		$("refine").textContent = filterCount ? "筛选 (" + filterCount + ")" : "筛选";
 		const query = $("lookup").value.trim().toLowerCase();
 		const visible = reviewing ? review : data.filter(row => {
 			if ($("only").checked && (row.key ? !row.starred : row.known)) return false;
@@ -251,6 +266,10 @@ function DiscoveryDialog(host, papers, ids) {
 	}
 	function showError(e) { status.textContent = e.message || "请求失败，请重试。"; }
 	$("filters").oninput = () => render();
+	$("refine").onclick = () => {
+		$("refinements").hidden = !$("refinements").hidden;
+		$("refine").setAttribute("aria-expanded", String(!$("refinements").hidden));
+	};
 	$("compare").onclick = () => {
 		reviewing = !reviewing;
 		review = reviewing ? data.filter(row => selected.has(row.token)) : [];
@@ -303,7 +322,8 @@ function DiscoveryDialog(host, papers, ids) {
 		run(kind.value, arg, "正在查询…", page => {
 			$("filters").hidden = false;
 			$("rank").hidden = $("subject").hidden = !calendar;
-			$("actions").hidden = $("sort").hidden = $("pdf-filter").hidden = calendar;
+			$("refine").hidden = $("sort").hidden = $("pdf-filter").hidden = calendar;
+			$("refinements").hidden = !calendar;
 			$("code-filter").hidden = kind.value !== "popular";
 			$("lookup").value = $("rank").value = "";
 			$("only").checked = $("code-only").checked = $("pdf-only").checked = false;
@@ -317,4 +337,5 @@ function DiscoveryDialog(host, papers, ids) {
 		});
 	};
 	dialog.showModal();
+	kind.focus();
 }

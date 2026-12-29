@@ -63,7 +63,7 @@ Open **文献发现** in the full graph sidebar. Rankings, feeds and keyword sea
 - **图谱新增引用** checks the current graph. Switch to a library, collection or saved search, then select the last 7, 30, 90 or 365 days. The plugin sends batches of DOIs, including those derived from arXiv links, and public work IDs to OpenAlex. Results identify recently published papers and the local titles they cite, with counts of matched and skipped records. The date filter uses publication dates, so repeat queries can return the same papers. Zotero relationships stay unchanged.
 - **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds by field, grade or name. Star individual rounds locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
 
-Filters, sorting and result searches apply to loaded records. **显示更多** reveals more of the current batch and **加载下一页** requests the next page. **隐藏图谱匹配** hides identifier and normalized title matches. Check title matches for ambiguity. The title, **阅读 PDF**, **原文页面** and **GitHub** open external links where available. Records without DOIs can use the source metadata.
+Click **筛选** to display the extra filters. Select a paper to reveal the comparison and import buttons. Filters, sorting and result searches apply to loaded records. **显示更多** reveals more of the current batch and **加载下一页** requests the next page. **隐藏图谱匹配** hides identifier and normalized title matches. Check title matches for ambiguity. The title, **阅读 PDF**, **原文页面** and **GitHub** open external links where available. Records without DOIs can use the source metadata.
 
 ### Screen abstracts before reading full texts
 
@@ -81,7 +81,9 @@ Expand **高亮摘录** in a paper’s details to see its annotations. This sect
 
 In a Zotero PDF tab, click **图表** on the toolbar. The panel reads text locally, one page at a time. Filter by figure, table, algorithm, equation, reference or paragraph and search by keyword. Click an entry to locate and briefly highlight the source. Move the panel to the opposite side if it covers the text.
 
-Select a citation such as `[12]` or `[4–7,9]` and click **预览参考文献**. Jump to each entry or use **打开来源** to inspect its DOI or arXiv record. **预览导入** opens the record for review. For entries without identifiers, use **按题名查找**, keep only the title in the import window and enable title search. Matching requires a separate references heading and entries numbered with square brackets or a period. After visiting a figure or reference, click **返回跳转前位置** to resume reading.
+Use **更多** for bookmarks, region capture and panel placement. The **⋯** button on each result opens its actions. Press Esc to dismiss these actions before closing the panel.
+
+Select a citation such as `[12]`, `[4–7,9]`, `[4], [5]` or `[4]–[6]` and click **预览参考文献**. Jump to each entry or use **打开来源** to inspect its DOI or arXiv record. **预览导入** opens the record for review. For entries without identifiers, use **按题名查找**, keep only the title in the import window and enable title search. Matching requires a separate references heading and entries numbered with square brackets or a period. After visiting a figure or reference, click **返回跳转前位置** to resume reading.
 
 Select a cross-reference such as `Fig. 2`, `表 3` or `(4)` to preview a figure, table or equation. **库内摘要** checks the reference DOI or arXiv ID against the current library. Only a unique match enables library navigation.
 

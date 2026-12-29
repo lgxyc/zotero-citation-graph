@@ -76,7 +76,9 @@ var ReaderElements = (() => {
 	function citations(text) {
 		const source = text?.normalize("NFKC").trim();
 		if (!source || source.length > 300) return;
-		const parts = source.replace(/^\[(.+)\]$/, "$1").split(/\s*(?:\]\s*\[|[,、;])\s*/);
+		if ((source.includes("[") || source.includes("]")) && !(source.startsWith("[") && source.endsWith("]"))) return;
+		const group = source.replace(/\]\s*([,、;–—−-]?)\s*\[/g, (_, separator) => separator || ",");
+		const parts = group.replace(/^\[(.+)\]$/, "$1").split(/[,、;]/);
 		const numbers = new Set();
 		for (const part of parts) {
 			const match = part.trim().match(/^(\d{1,5})(?:\s*[-–—−]\s*(\d{1,5}))?$/);
@@ -100,8 +102,20 @@ var ReaderElements = (() => {
 	function source(text) {
 		const arxiv = text.match(/(?:arxiv\s*:\s*|arxiv\.org\/(?:abs|pdf)\/)([a-z.-]+\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?\b/i);
 		if (arxiv) return { id: "arXiv:" + arxiv[1], url: "https://arxiv.org/abs/" + arxiv[1] };
-		const doi = text.match(/\b10\.\d{4,9}\/[-._;()/:a-z\d]+/i)?.[0].replace(/[.,;]+$/, "");
-		if (doi) return { id: doi, url: "https://doi.org/" + doi };
+		const token = text.match(/\b10\.\d{4,9}\/[-._;()/:a-z\d]+/i)?.[0];
+		if (!token) return;
+		// A DOI suffix can contain balanced parentheses, including at its end.
+		let depth = 0, end = 0;
+		for (const char of token) {
+			if (char === "(") depth++;
+			if (char === ")") {
+				if (!depth) break;
+				depth--;
+			}
+			end++;
+		}
+		const doi = token.slice(0, end).replace(/[.;]+$/, "");
+		if (!depth && !doi.endsWith("/")) return { id: doi, url: "https://doi.org/" + doi };
 	}
 
 	function reason(entry) {
@@ -159,35 +173,75 @@ var ReaderElements = (() => {
 				box-sizing: border-box; overflow: auto; display: flex; flex-direction: column; gap: 9px;
 				border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
 				background: Canvas; color: CanvasText; border-radius: 10px; padding: 12px;
-				box-shadow: 0 5px 25px #0003; font: 13px/1.5 system-ui; user-select: text;
+				box-shadow: 0 5px 25px #0003; font: 13px/1.5 system-ui; user-select: text; color-scheme: light dark;
+				--reader-rule: color-mix(in srgb, currentColor 14%, transparent);
 			}
-			#citation-graph-elements [hidden], #citation-graph-elements[hidden] { display: none }
+			#citation-graph-elements [hidden], #citation-graph-elements[hidden] { display: none !important }
 			#citation-graph-elements .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 			#citation-graph-elements .grow { flex: 1; min-width: 0 }
 			#citation-graph-elements :is(button,select,input) {
 				color: inherit; font: inherit; background: color-mix(in srgb,currentColor 7%,transparent);
-				border-radius: 5px; border: 0; padding: 5px 8px; width: auto; height: auto;
+				border-radius: 5px; border: 0; padding: 5px 8px; width: auto; height: auto; max-width: 100%; box-sizing: border-box;
 			}
 			#citation-graph-elements input[type=checkbox] { appearance: auto; flex: none; width: 15px; height: 15px; padding: 0 }
-			#citation-graph-elements button { cursor: pointer; white-space: normal }
+			#citation-graph-elements button { cursor: pointer; white-space: normal; overflow-wrap: anywhere; background: transparent }
+			#citation-graph-elements :focus-visible { outline: 2px solid Highlight; outline-offset: -2px }
+			#citation-graph-elements .head strong { font-size: 14px }
+			#citation-graph-elements .head button { padding-inline: 5px }
+			#citation-graph-elements button[aria-expanded=true] { background: color-mix(in srgb,Highlight 13%,transparent) }
+			#citation-graph-elements .item-line { align-items: flex-start; flex-wrap: nowrap }
+			#citation-graph-elements .item-line input { margin: 7px 0 0 }
+			#citation-graph-elements .extra { min-width: 26px; padding-inline: 4px; font-weight: bold }
+			#citation-graph-elements .aux { margin: 2px 0 4px 20px; gap: 2px; font-size: 12px }
+			#citation-graph-elements .aux button { color: LinkText; padding: 4px 6px }
+			#citation-graph-elements .abstract { width: 100%; padding: 6px; background: color-mix(in srgb, currentColor 4%, transparent); border-radius: 6px }
+			#citation-graph-elements .footer { border-top: 1px solid var(--reader-rule); padding-top: 8px }
+			#citation-graph-elements .footer .ask { flex: 1 1 auto }
+			#citation-graph-elements .jump small { margin-bottom: 3px }
+			#citation-graph-elements .tools { gap: 2px; font-size: 12px }
+			#citation-graph-elements .tools button { background: color-mix(in srgb,currentColor 6%,transparent) }
 			#citation-graph-elements button:disabled { cursor: default; opacity: .55 }
 			#citation-graph-elements button:enabled:hover { background: color-mix(in srgb,Highlight 16%,transparent) }
 			#citation-graph-elements .list { min-height: 64px; overflow: auto; overscroll-behavior: contain }
-			#citation-graph-elements .entry { overflow-wrap: anywhere; padding: 4px 0; border-top: 1px solid color-mix(in srgb,currentColor 12%,transparent) }
+			#citation-graph-elements .entry { overflow-wrap: anywhere; padding: 4px 0; border-top: 1px solid var(--reader-rule) }
 			#citation-graph-elements .jump { display: block; text-align: start; background: transparent; overflow-wrap: anywhere }
 			#citation-graph-elements small { overflow-wrap: anywhere; display: block; opacity: .75; font-size: 12px }
 			#citation-graph-elements .pictures img { width: 42px; height: 32px; object-fit: contain; vertical-align: middle }
 			#citation-graph-elements .ask:enabled { color: HighlightText; background: Highlight }
 		`;
-		const head = create(doc, "div", "", "bar");
+		let expanded;
+		function disclosure(label, content, aria) {
+			const toggle = create(doc, "button", label);
+			if (aria) toggle.setAttribute("aria-label", aria);
+			toggle.setAttribute("aria-expanded", "false");
+			content.hidden = true;
+			function collapse(focus = false) {
+				toggle.setAttribute("aria-expanded", "false");
+				content.hidden = true;
+				expanded = null;
+				if (focus) toggle.focus();
+			}
+			toggle.addEventListener("click", () => {
+				if (!content.hidden) return collapse();
+				expanded?.();
+				toggle.setAttribute("aria-expanded", "true");
+				content.hidden = false;
+				expanded = collapse;
+			});
+			return toggle;
+		}
+		const head = create(doc, "div", "", "bar head");
 		const flip = create(doc, "button", "移至右侧");
 		const dismiss = create(doc, "button", "关闭");
-		head.append(create(doc, "strong", "论文导航", "grow"), flip, dismiss);
-		const tools = create(doc, "div", "", "bar");
+		const tools = create(doc, "div", "", "bar tools");
 		const bookmark = create(doc, "button", "添加书签");
 		const back = create(doc, "button", "返回跳转前位置");
 		back.hidden = !history.length;
-		tools.append(bookmark, back);
+		const capture = create(doc, "button", "框选截图");
+		tools.append(bookmark, capture, flip);
+		const more = disclosure("更多", tools);
+		more.title = "添加书签、框选截图、移动面板";
+		head.append(create(doc, "strong", "论文导航", "grow"), back, more, dismiss);
 		const filters = create(doc, "div", "", "bar");
 		const group = create(doc, "select");
 		group.setAttribute("aria-label", "元素类型");
@@ -201,12 +255,11 @@ var ReaderElements = (() => {
 		status.setAttribute("role", "status");
 		const list = create(doc, "div", "", "list");
 		const pictures = create(doc, "div", "", "bar pictures");
-		const actions = create(doc, "div", "", "bar");
-		const capture = create(doc, "button", "框选截图");
+		const actions = create(doc, "div", "", "bar footer");
 		const clear = create(doc, "button", "清空");
 		const ask = create(doc, "button", "", "grow ask");
 		const note = create(doc, "button", "摘记");
-		actions.append(capture, clear, note, ask);
+		actions.append(clear, note, ask);
 		root.append(style, head, tools, filters, status, list, pictures, actions);
 		doc.body.append(root);
 		const matches = [], selected = new Set(), images = [];
@@ -225,8 +278,8 @@ var ReaderElements = (() => {
 			panels.delete(doc);
 		}
 		function controls() {
-			note.disabled = clear.disabled = ask.disabled = !selected.size && !images.length;
-			ask.textContent = ask.disabled ? "加入问答" : "加入问答 (" + (selected.size + images.length) + ")";
+			actions.hidden = !selected.size && !images.length;
+			ask.textContent = actions.hidden ? "加入问答" : "加入问答 (" + (selected.size + images.length) + ")";
 			capture.disabled = images.length >= 4;
 			pictures.hidden = !images.length;
 			pictures.replaceChildren();
@@ -244,10 +297,11 @@ var ReaderElements = (() => {
 		function action(parent, label, run) {
 			const node = create(doc, "button", label);
 			node.addEventListener("click", async () => {
-				node.disabled = true;
+				if (node.hasAttribute("aria-busy")) return;
+				node.setAttribute("aria-busy", "true");
 				try { await run(node); }
 				catch (error) { status.textContent = "操作失败，请重试。" + error.message; }
-				finally { node.disabled = false; }
+				finally { node.removeAttribute("aria-busy"); }
 			});
 			parent.append(node);
 			return node;
@@ -257,7 +311,7 @@ var ReaderElements = (() => {
 		}
 		function entryRow(entry) {
 			const row = create(doc, "div", "", "entry");
-			const line = create(doc, "div", "", "bar");
+			const line = create(doc, "div", "", "bar item-line");
 			const check = create(doc, "input");
 			check.type = "checkbox";
 			check.checked = selected.has(entry);
@@ -283,11 +337,13 @@ var ReaderElements = (() => {
 			const type = group.value === "高亮建议" ? reason(entry) : entry.type;
 			jump.prepend(create(doc, "small", type + " · p. " + entry.page + (!entry.rect && kinds.includes(entry.type) ? " · MinerU 页码定位" : "")));
 			jump.title = "定位原文";
-			const buttons = create(doc, "div", "", "bar");
+			const buttons = create(doc, "div", "", "bar aux");
+			let abstract;
 			if (entry.type === "参考文献") {
 				const link = source(entry.text);
 				if (link) {
-					const abstract = create(doc, "div");
+					abstract = create(doc, "div", "", "abstract");
+					abstract.hidden = true;
 					action(buttons, "库内摘要", async button => {
 						if (abstract.childElementCount && !abstract.hidden) {
 							abstract.hidden = true;
@@ -308,7 +364,6 @@ var ReaderElements = (() => {
 						button.textContent = "收起摘要";
 					});
 					action(buttons, "打开来源", () => Zotero.launchURL(link.url)).title = link.url;
-					row.append(abstract);
 				}
 				action(buttons, link ? "预览导入" : "按题名查找", () =>
 					PaperImport.open(main, link?.id || entry.text.replace(refNumber, "").trim())).title = link
@@ -329,7 +384,17 @@ var ReaderElements = (() => {
 					button.textContent = "已高亮";
 				}).title = "将这段文字保存为 Zotero 高亮批注";
 			}
-			if (buttons.childElementCount) row.append(buttons);
+			if (buttons.childElementCount) {
+				if (abstract) buttons.append(abstract);
+				if (group.value !== "高亮建议") {
+					const label = "更多操作 · " + entry.text.slice(0, 60);
+					const toggle = disclosure("⋯", buttons, label);
+					toggle.title = label;
+					toggle.className = "extra";
+					line.append(toggle);
+				}
+				row.append(buttons);
+			}
 			return row;
 		}
 		let indexed = 0;
@@ -337,7 +402,11 @@ var ReaderElements = (() => {
 			indexed = entries.length;
 			const local = ["书签", "固定译文"].includes(group.value);
 			if (local && from) return;
-			if (!from) matches.length = 0;
+			if (!from) {
+				if (tools.hidden) expanded?.();
+				if (list.contains(doc.activeElement)) query.focus();
+				matches.length = 0;
+			}
 			const previous = matches.length;
 			const text = query.value.normalize("NFKC").trim().toLowerCase();
 			const numbers = group.value === "参考文献" && citations(text);
@@ -361,7 +430,7 @@ var ReaderElements = (() => {
 			if (previous > visible || (previous && previous === matches.length)) return;
 			const rows = matches.slice(previous, visible).map(entryRow);
 			if (!matches.length && (local || scanned === total)) rows.push(create(doc, "p", local
-				? group.value === "书签" ? "点击添加书签，保存当前阅读位置。" : "选中文字，点击翻译选区，再固定译文。"
+				? group.value === "书签" ? "点更多 → 添加书签，保存当前阅读位置。" : "选中文字，点击翻译选区，再固定译文。"
 				: entries.length ? "没有匹配项。可切换到段落搜索正文，或框选原图。"
 					: "没有可提取的文字。可直接框选截图，或在 OCR 后重新打开。"));
 			if (matches.length > visible) {
@@ -389,6 +458,7 @@ var ReaderElements = (() => {
 				ReaderMarks.restore(viewer, history.at(-1));
 				history.pop();
 				back.hidden = !history.length;
+				if (back.hidden) query.focus();
 			}
 			catch { status.textContent = "返回失败，请重新打开 PDF。"; }
 		});
@@ -399,6 +469,7 @@ var ReaderElements = (() => {
 			bookmark.disabled = true;
 			try {
 				await ReaderMarks.save(pdf, { type: "书签", text, ...origin });
+				expanded?.(true);
 				group.value = "书签";
 				query.value = "";
 				filter();
@@ -457,17 +528,27 @@ var ReaderElements = (() => {
 			}
 			catch (error) { root.hidden = false; status.textContent = error.message; }
 		});
-		clear.addEventListener("click", () => { selected.clear(); images.length = 0; controls(); render(); });
+		clear.addEventListener("click", () => {
+			selected.clear();
+			images.length = 0;
+			controls();
+			render();
+			query.focus();
+		});
 		flip.addEventListener("click", () => {
 			const right = root.style.right !== "8px";
 			root.style.left = right ? "auto" : "8px";
 			root.style.right = right ? "8px" : "auto";
 			flip.textContent = right ? "移至左侧" : "移至右侧";
 		});
-		dismiss.addEventListener("click", close);
+		dismiss.addEventListener("click", () => { close(); button?.focus(); });
 		root.addEventListener("keydown", event => {
 			event.stopPropagation();
-			if (event.key === "Escape") { close(); button?.focus(); }
+			if (event.key === "Escape") {
+				event.preventDefault();
+				if (expanded) expanded(true);
+				else { close(); button?.focus(); }
+			}
 		});
 		win.addEventListener("pagehide", close);
 		query.addEventListener("input", filter);
