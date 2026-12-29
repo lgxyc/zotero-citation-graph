@@ -119,6 +119,7 @@ var ResearchNotes = (() => {
 			return { text: blocks.join("\n\n"), pictures };
 		}
 		async function annotations() {
+			if (active.isRegularItem()) return [];
 			await Zotero.Items.loadDataTypes([active], ["childItems"]);
 			const ids = active.getAnnotations(false, true);
 			if (!ids.length) return [];
@@ -280,10 +281,10 @@ var ResearchNotes = (() => {
 			}
 		}
 		return { handle, async context(pdf, items) {
-			if (!valid(pdf) || !pdf.isPDFAttachment()) throw Error("PDF 已移除");
+			if (!valid(pdf) || !(pdf.isPDFAttachment() || pdf.isRegularItem())) throw Error("来源文献已移除");
 			const insert = await evidence(pdf, items);
 			active = pdf;
-			return { scope, comparison: items.some(item => item.key), editable: library.editable, parent: pdf.parentItem?.key, pdf: pdf.key, title: title(pdf), insert };
+			return { scope, comparison: items.some(item => item.key), editable: library.editable, parent: pdf.isRegularItem() ? pdf.key : pdf.parentItem?.key, pdf: pdf.key, title: title(pdf), insert };
 		} };
 	}
 

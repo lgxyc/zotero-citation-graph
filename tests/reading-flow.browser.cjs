@@ -9,7 +9,7 @@ module.exports = async function readingFlow(browser) {
 	const errors = [];
 	page.on("pageerror", error => errors.push(error.message));
 	await page.goto(pathToFileURL("content/graph.html").href + "#full");
-	for (const file of ["import", "discovery", "sources", "paper-chat", "plugin"]) {
+	for (const file of ["import", "discovery", "sources", "chat-dock", "paper-chat", "plugin"]) {
 		await page.addScriptTag({ path: "src/" + file + ".js" });
 	}
 	await page.evaluate(async () => {
@@ -64,7 +64,9 @@ module.exports = async function readingFlow(browser) {
 		};
 		window.IOUtils = { exists: async () => false, makeDirectory() {}, writeUTF8(_, data) { window.snapshot = JSON.parse(data); } };
 		window.PathUtils = { join: () => "", parent: () => "" };
-		window.ChatDock = { mount() {}, side() {} };
+		window.Zotero_Tabs = { selectedID: "library", selectedType: "library" };
+		window.ZoteroPane.getSelectedItems = () => records;
+		Object.assign(window.ChatDock, { mount() {}, side() {}, unmount() {} });
 		PaperPanel.prototype.dockFrame = () => ({});
 		PaperPanel.prototype.bind = async () => {};
 		PaperPanel.prototype.post = message => { window.chatState = message; };
@@ -102,6 +104,17 @@ module.exports = async function readingFlow(browser) {
 	await preview.getByText("确认保存").click();
 	await preview.getByRole("button", { name: "继续精读" }).click();
 	await preview.getByText(/尚无可用的本地 PDF/).waitFor();
+	await page.evaluate(() => window.ChatDock.open(window, CitationGraph));
+	const initial = await page.evaluate(() => window.chatState);
+	assert.equal(initial.options.range, "abstract");
+	assert.equal(initial.sources.length, 1);
+	assert.equal(initial.sources[0].missingPDF, true);
+	const screening = await browser.newPage({ viewport: { width: 400, height: 610 } });
+	await screening.goto(pathToFileURL("content/chat.html").href);
+	await screening.evaluate(state => window.postMessage(state, "*"), initial);
+	await screening.locator("#sourceChips").getByText("Marsh", { exact: true }).waitFor({ timeout: 3000 });
+	assert.match(await screening.locator("#question").inputValue(), /仅根据摘要/);
+	await capture(screening, "library-abstract-draft");
 	await preview.getByText("查找可用全文", { exact: true }).click();
 	await page.evaluate(() => PaperChat.windows.set(31, { turn: {}, sideTurns: new Map() }) && true);
 	await preview.getByRole("button", { name: "继续精读" }).click();

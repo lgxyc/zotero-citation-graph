@@ -205,6 +205,16 @@ class PaperPanel {
 		if (this.closed) return;
 		if (await IOUtils.exists(this.path)) {
 			const { sessions, active } = await IOUtils.readJSON(this.path);
+			// Earlier sessions matched citations against text mixed with annotations or parser output.
+			for (const session of sessions) for (const thread of [session, ...(session.sideThreads || [])]) {
+				for (const message of thread.messages) for (const source of message.sources || []) {
+					if (source.bodyOnly || !/批注|MinerU|选文/.test(source.kind)) continue;
+					if (!source.quotes && !source.excerpts) continue;
+					delete source.quotes;
+					delete source.excerpts;
+					(message.warnings ||= []).push(source.title + " 的历史引文未按 PDF 原文单独核验，请重新提问或核对原文");
+				}
+			}
 			this.sessions = sessions;
 			this.active = active;
 		}
@@ -217,7 +227,7 @@ class PaperPanel {
 		if (!this.current || seed) this.createSession();
 		if (seed) {
 			const session = this.current;
-			if (seed.options?.range === "full") session.options = { range: "full" };
+			if (["abstract", "full"].includes(seed.options?.range)) session.options = { range: seed.options.range };
 			this.current.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []) };
 			const saved = seed.images ? await this.save() : await this.add(seed);
 			if (saved === false) throw Error("无法保存问答草稿，请检查本机存储后重试。");
@@ -356,7 +366,7 @@ class PaperPanel {
 			else sources[index] = item;
 		}
 		const saved = await this.save();
-		if (!added.length && !request.ids?.includes(this.attachment.parentID)) this.error = "没有找到其他可用文献";
+		if (!added.length && !request.ids?.includes(this.attachment.parentID || this.attachment.id)) this.error = "没有找到其他可用文献";
 		this.render();
 		return saved;
 	}

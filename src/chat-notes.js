@@ -13,7 +13,7 @@ var ChatNotes = (() => {
 		return '<a href="zotero://open-pdf/' + library + '/items/' + key + '?page=' + page + '">' + escape(label) + "</a>";
 	}
 
-	function answer(attachment, message, text = message.text) {
+	function answer(attachment, message, text = message.text, saving = false) {
 		let start = 0, html = "";
 		for (const match of text.matchAll(citation)) {
 			const [raw, ordinal, number, quote] = match;
@@ -26,14 +26,15 @@ var ChatNotes = (() => {
 			const source = message.sources?.[Number(ordinal || 1) - 1];
 			const page = Number(number);
 			if (!page || (!ordinal && message.sources?.length > 1) || (source ? !source.pages.includes(page) : ordinal || message.sources?.length)) {
-				html += escape(raw) + "（未匹配来源）";
+				html += escape(saving ? raw.split("⟦")[0] : raw) + "（未匹配来源）";
 				continue;
 			}
 			const title = source?.title || (attachment.parentItem || attachment).getField("title");
 			html += link(attachment, source?.key || attachment.key, page, title + " · p. " + page);
 			if (quote) {
 				const verified = source?.quotes?.some(q => q.page === page && q.text === quote);
-				html += "（" + (verified ? "资料摘录" : "引文待核对") + "）「" + escape(quote) + "」";
+				html += verified ? "（资料摘录）" : "（引文待核对）";
+				if (verified || !saving) html += "「" + escape(quote) + "」";
 			}
 		}
 		return (html + escape(text.slice(start))).replaceAll("\n", "<br>");
@@ -43,13 +44,13 @@ var ChatNotes = (() => {
 		if (message?.role !== "assistant" || !message.text) throw Error("请先选择回答");
 		const text = selection || message.text;
 		if (typeof text !== "string" || !message.text.includes(text)) throw Error("请选择同一回答中的原文");
-		const parent = attachment.parentItem;
+		const parent = attachment.isRegularItem?.() ? attachment : attachment.parentItem;
 		if (!parent) throw Error("请先为独立 PDF 创建父条目");
 		if (parent.deleted || attachment.deleted || Zotero.Libraries.get?.(attachment.libraryID)?.editable === false) throw Error("当前文库或条目不可写");
 		const note = new Zotero.Item("note");
 		note.libraryID = attachment.libraryID;
 		note.parentID = parent.id;
-		note.setNote('<div data-schema-version="9"><p>' + answer(attachment, message, text) + "</p>" + coverage(attachment, message) + "</div>");
+		note.setNote('<div data-schema-version="9"><p>' + answer(attachment, message, text, true) + "</p>" + coverage(attachment, message) + "</div>");
 		await note.saveTx();
 	}
 

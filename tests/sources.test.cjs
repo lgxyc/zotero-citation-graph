@@ -116,6 +116,31 @@ test("a failed primary extraction does not attribute the second paper to the fir
 	await assert.rejects(api.context(main, "", { keys: ["MISSING"] }), /OCR/);
 });
 
+test("a library item can anchor an abstract conversation before its PDF is available", async () => {
+	const { api, papers, pdfs, Zotero } = fixture();
+	const main = papers[0];
+	for (const paper of papers) {
+		const original = paper.getField;
+		paper.isRegularItem = () => true;
+		paper.getField = name => name === "abstractNote" ? "Abstract for " + original("title") : original(name);
+	}
+	Zotero.Items.getByLibraryAndKeyAsync = async (_, key) => [...papers, ...pdfs].find(p => p.key === key);
+	Zotero.CitationGraph.localPDF = async item => item === main ? null : pdfs[item.id - 1];
+	assert.equal((await api.search(main, "Rivers")).length, 0);
+	for (const request of [{ ids: [1, 2] }, { collection: 4 }, { related: true }]) {
+		assert.deepEqual(Array.from(await api.resolve(main, request), s => s.key), ["FILE1"]);
+	}
+	const abstracts = await api.context(main, "", { range: "abstract", keys: ["FILE1"] });
+	assert.match(abstracts.paper, /Abstract for Rivers[\s\S]*Abstract for Mountains/);
+	const mixed = await api.context(main, "", { range: "full", keys: ["FILE1"] });
+	assert.deepEqual([...mixed.unavailable], ["Rivers"]);
+	assert.equal(mixed.sources[0].key, "FILE1");
+	await assert.rejects(api.context(main, "", { range: "full" }), /无本地 PDF/);
+	Zotero.CitationGraph.localPDF = async item => pdfs[item.id - 1];
+	const restored = await api.context(main, "", { range: "full", keys: ["FILE1"] });
+	assert.deepEqual(Array.from(restored.sources, s => s.key), ["FILE0", "FILE1"]);
+});
+
 test("only same-library local papers can enter the comparison, including incoming relations and descendants", async () => {
 	const { api, main } = fixture();
 	assert.equal((await api.search(main, "Lee mountains 2025"))[0].id, 2);
@@ -227,5 +252,38 @@ test("quoted evidence must occur on the retrieved page of the named source", asy
 	result.checkQuotes("[S2 p. 3]⟦Methods A new algorithm⟧ [S1 p. 2]⟦algorithm⟧ [S4 p. 1]⟦Cover⟧");
 	assert.equal(result.sources[1].quotes[0].text, "Methods A new algorithm");
 	assert.equal(result.sources[0].quotes, undefined);
+	assert.match(result.warnings.at(-1), /^2 处/);
+});
+
+test("annotations alone remain question context, never page evidence, excerpts or verified quotations", async () => {
+	const { api, main, pages } = fixture();
+	pages[2] = "";
+	for (const range of ["pages", "auto", "full"]) {
+		const result = await api.context(main, "Follow up", { range, pages: "3", annotations: true });
+		assert.match(result.paper, /划线.*algorithm[\s\S]*用户批注.*Follow up/);
+		result.checkQuotes("[p. 3]⟦Follow up⟧ [p. 3]⟦algorithm⟧ [p. 3]");
+		assert.equal(result.sources[0].quotes, undefined);
+		assert.ok(!result.sources[0].pages.includes(3));
+		assert.doesNotMatch(JSON.stringify(result.sources[0]), /Follow up|algorithm/);
+		assert.match(result.warnings.at(-1), /^3 处/);
+	}
+});
+
+test("mixed pages verify only the corresponding original text within the supplied range", async () => {
+	const { api, main } = fixture();
+	const result = await api.context(main, "Follow up", { range: "section", section: "Methods", annotations: true });
+	assert.match(result.paper, /Follow up/);
+	result.checkQuotes("[p. 3]⟦Follow up⟧ [p. 3]⟦algorithm [划线] algorithm⟧ [p. 4]⟦Measurements⟧ [p. 3]⟦A new algorithm⟧");
+	assert.deepEqual(Array.from(result.sources[0].quotes, q => q.text), ["A new algorithm"]);
+	assert.doesNotMatch(JSON.stringify(result.sources[0].excerpts), /Follow up|划线/);
+	assert.match(result.warnings.at(-1), /^3 处/);
+});
+
+test("a parser-only phrase cannot be verified as a verbatim PDF quotation", async () => {
+	const { api, main } = fixture();
+	const result = await api.context(main, "", { range: "full", mineru: true });
+	assert.match(result.paper, /Optical formula/);
+	result.checkQuotes("[p. 3]⟦Optical formula⟧ [p. 3]⟦A new algorithm⟧ [p. 1]⟦Cover⟧");
+	assert.deepEqual(Array.from(result.sources[0].quotes, q => q.text), ["Cover"]);
 	assert.match(result.warnings.at(-1), /^2 处/);
 });

@@ -376,3 +376,19 @@ test("import waits for an actual comparison draft and can retry after a busy mai
 	panel.seed = async () => { panel.closed = true; };
 	await assert.rejects(open(), /重试/);
 });
+
+test("comparison with no local files opens an abstract draft only for records containing abstracts", async t => {
+	const instance = Object.create(plugin);
+	const records = items.slice(0, 2).map(i => ({ ...i, getField: () => "" }));
+	instance.localPDF = async () => null;
+	const chat = t.mock.method(PaperChat, "open");
+	const compare = () => instance.openResearch({}, "compare", records, () => true);
+	assert.equal(await compare(), false);
+	records[1].getField = key => key === "abstractNote" ? "A field study." : "";
+	assert.equal(await compare(), true);
+	const [, primary, , seed] = chat.mock.calls[0].arguments;
+	assert.equal(primary, records[0]);
+	assert.equal(seed.options.range, "abstract");
+	assert.deepEqual([...seed.ids], [1, 2]);
+	assert.equal(await instance.readImported({}, records), false);
+});

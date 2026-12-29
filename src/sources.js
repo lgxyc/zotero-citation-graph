@@ -30,7 +30,7 @@ var Sources = (() => {
 		const terms = normalize(String(query || "")).split(" ");
 		const results = [];
 		for (const item of await library(main)) {
-			if (item.libraryID !== main.libraryID || item.id === main.parentID) continue;
+			if (item.libraryID !== main.libraryID || item.id === (main.parentID || main.id)) continue;
 			const title = titleOf(item);
 			const year = CitationGraphResolver.yearOf(item);
 			const text = normalize([title, year, item.getField("firstCreator"), item.getField("DOI")].join(" "));
@@ -65,7 +65,7 @@ var Sources = (() => {
 		}
 		const result = new Map();
 		for (const item of Zotero.CitationGraph.regular(items)) {
-			if (item.libraryID !== main.libraryID || item.id === main.parentID) continue;
+			if (item.libraryID !== main.libraryID || item.id === (main.parentID || main.id)) continue;
 			const pdf = await Zotero.CitationGraph.localPDF(item);
 			if (pdf && (pdf.libraryID !== main.libraryID || pdf.key === main.key)) continue;
 			const key = pdf?.key || item.key;
@@ -154,13 +154,14 @@ var Sources = (() => {
 		const title = titleOf(pdf);
 		let index = await PaperIndex.indexFor(pdf);
 		const count = index.pages.length;
-		let pages = index.pages;
+		const original = index.pages;
+		let pages = original;
 		let kind = "PDF";
 		if (range === "selection") {
 			const selection = options.selection?.trim();
 			if (!selection) throw Error("请先选择原文");
 			const page = selectionPage(pages, selection);
-			return { key: pdf.key, title, kind: "选文", totalPages: count, chunks: [{ page, text: selection }] };
+			return { key: pdf.key, title, kind: "选文", totalPages: count, chunks: [{ page, text: selection, original: original[page - 1] }] };
 		}
 		if (options.mineru) {
 			const cached = await MinerU.pages(pdf, count).catch(() => null);
@@ -172,6 +173,7 @@ var Sources = (() => {
 			else warnings.push(title + " 未找到可用的 MinerU 缓存，使用 PDF 文字");
 		}
 		if (range === "section") pages = sectionPages(pages, options.section);
+		const body = pages;
 		let notes;
 		if (options.annotations) {
 			notes = annotations(pdf, count);
@@ -198,14 +200,23 @@ var Sources = (() => {
 		else throw Error("无法识别阅读范围");
 		selected = selected.filter(i => pages[i]);
 		if (!selected.length && !imagePages.length) throw Error("所选范围没有可提取的文字，请先进行 OCR");
-		if (range === "full" && selected.length < count) warnings.push(title + " 有 " + (count - selected.length) + " 页未提取到文字");
+		const covered = selected.filter(i => body[i].trim()).length;
+		if (range === "full" && covered < count) warnings.push(title + " 有 " + (count - covered) + " 页未提取到文字");
+		if (covered < selected.length) warnings.push(title + " 的部分页面只有批注，不能作为论文原文引用");
 		const limit = Math.floor(budget / Math.max(1, selected.length));
-		const chunks = selected.map(i => ({ page: i + 1, text: pages[i] }));
-		const partial = range === "auto" && chunks.some(c => c.text.length > limit);
-		if (partial) {
-			warnings.push(title + " 已提取相关片段");
-			for (const chunk of chunks) chunk.text = PaperIndex.excerpt(chunk.text, wanted, limit);
-		}
+		// Annotations affect retrieval, but never enter the text used for quotation checks.
+		let partial = false;
+		const chunks = selected.map(i => {
+			let text = body[i], note = notes?.[i] || "";
+			if (range === "auto" && text.length + note.length > limit) {
+				partial = true;
+				const noteLimit = Math.max(limit - text.length, Math.floor(limit / 2));
+				note = PaperIndex.excerpt(note, wanted, noteLimit);
+				text = PaperIndex.excerpt(text, wanted, limit - note.length);
+			}
+			return { page: i + 1, text, note, original: original[i] };
+		});
+		if (partial) warnings.push(title + " 已提取相关片段");
 		return { key: pdf.key, title, kind, totalPages: count, partial, chunks };
 	}
 
@@ -232,13 +243,15 @@ var Sources = (() => {
 					sources.push({ title, key: paper.key, kind: "摘要", pages: [], abstract: abstract.slice(0, budget) });
 					continue;
 				}
-				const pdf = key === main.key ? main : await attachment(main, key);
-				const config = pdf === main ? options : { ...options, imagePages: [] };
+				const pdf = key === main.key && !main.isRegularItem?.() ? main : await attachment(main, key);
+				const config = key === main.key ? options : { ...options, imagePages: [] };
 				const { chunks, ...source } = await read(pdf, wanted, config, warnings, budget);
 				source.year = CitationGraphResolver.yearOf(pdf.parentItem || pdf);
 				evidence.push(chunks);
-				source.pages = chunks.map(c => c.page).filter(Boolean);
-				source.excerpts = chunks.filter(c => c.page).slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, wanted, 240) }));
+				const readable = chunks.filter(c => c.page && c.text.trim());
+				source.pages = readable.map(c => c.page);
+				source.excerpts = readable.slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, wanted, 240) }));
+				source.bodyOnly = true;
 				sources.push(source);
 			}
 			catch (error) {
@@ -258,7 +271,10 @@ var Sources = (() => {
 				parts.push(chunks[0]?.text || "（无摘要）");
 				continue;
 			}
-			for (const { page, text } of chunks) parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
+			for (const { page, text, note } of chunks) {
+				if (text.trim()) parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
+				if (note) parts.push("[" + label + "第 " + page + " 页批注，仅供参考，不作为论文原文引用]\n" + note.trim());
+			}
 		}
 		// Match within a single retrieved page, without retaining the full text in chat storage.
 		function checkQuotes(answer) {
@@ -268,7 +284,8 @@ var Sources = (() => {
 				const page = Number(number);
 				const chunk = evidence[index]?.find(c => c.page === page);
 				const compact = value => value.replace(/\s+/g, " ").trim();
-				if (!chunk || (!ordinal && sources.length > 1) || (text && (!compact(text) || !compact(chunk.text).includes(compact(text))))) {
+				if (!chunk?.text.trim() || (!ordinal && sources.length > 1) || (text && (!compact(text)
+					|| !compact(chunk.text).includes(compact(text)) || !compact(chunk.original).includes(compact(text))))) {
 					missed++;
 					continue;
 				}

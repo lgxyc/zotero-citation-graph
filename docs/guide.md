@@ -111,7 +111,7 @@ Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Pu
 
 Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and save answers or selections as child notes.
 
-In the library, select multiple papers from one library and click **ChatGPT** in the right rail. At least one local PDF is required. Click an added paper’s label to open its PDF or locate a record without a local PDF. Click × or focus the label and press Delete or Backspace to remove it.
+In the library, select multiple papers from one library and click **ChatGPT** in the right rail. If none of the selected papers has a local PDF, comparison starts in abstract mode when at least one record has an abstract. Click an added paper’s label to open its PDF or locate a record without a local PDF. Click × or focus the label and press Delete or Backspace to remove it.
 
 Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. **跨篇笔记** sends the answer, warnings and matched quotations to the note window for review and saving.
 
@@ -125,7 +125,7 @@ Detach a conversation to keep it open while discussing a different paper in the 
 
 Search history by message, side discussion or source title. The export button saves the active conversation and its side discussions to an offline HTML file. This includes submitted selections, images and quotations. Drafts are excluded. The file may contain private material.
 
-Use the note button below a main or side answer to save the answer or a selected passage. Notes and exported files retain quotations and PDF page links. **资料摘录** identifies text found in the material supplied for that page, which may include annotations or parsed text. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
+Use the note button below a main or side answer to save the answer or a selected passage. Notes retain verified quotations and page links. **资料摘录** requires a match in both the supplied passage and the PDF text on that page. Annotations can guide retrieval but cannot establish a match. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
 
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
 
