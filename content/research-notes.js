@@ -197,7 +197,32 @@
 		return href ? '<button data-source="' + md.utils.escapeHtml(href) + '">' + label + '</button>' : "[[" + label + "]]";
 	};
 	md.renderer.rules.text = (tokens, index) => md.utils.escapeHtml(tokens[index].content)
-		.replace(/\/\/TODO[:：][^\n]*/g, "<mark data-question>$&</mark>");
+		.replace(/\/\/TODO[:：]/g, "<mark data-question>$&</mark>");
+	function groupQuestions() {
+		// Only text tokens emit markers. Collect the rest of each rendered line, including inline markup.
+		const stop = "br, mark[data-question], ul, ol, p, pre, blockquote, table";
+		for (const mark of preview.querySelectorAll("mark[data-question]")) {
+			const block = mark.closest("p, li, h1, h2, h3, h4, h5, h6, th, td");
+			if (!block) continue;
+			const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT, {
+				acceptNode: node => node.matches(stop) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+			});
+			walker.currentNode = mark;
+			const end = walker.nextNode();
+			const range = document.createRange();
+			range.selectNodeContents(block);
+			range.setStartAfter(mark);
+			if (end) range.setEndBefore(end);
+			mark.append(range.extractContents());
+		}
+	}
+	function questionLabel(mark) {
+		const label = mark.cloneNode(true);
+		for (const math of label.querySelectorAll("math")) {
+			math.replaceWith(math.querySelector("annotation")?.textContent || math.textContent);
+		}
+		return label.textContent.replace(/^\/\/TODO[:：]/, "").trim() || "未填写问题";
+	}
 	function sections(tokens) {
 		const headings = [];
 		for (const [i, token] of tokens.entries()) {
@@ -221,6 +246,7 @@
 		if (editor.value.includes("[[")) catalog = await request("catalog");
 		const tokens = md.parse(editor.value, {});
 		preview.innerHTML = md.renderer.render(tokens, md.options, {});
+		groupQuestions();
 		preview.hidden = false;
 		editor.hidden = true;
 		$("preview").setAttribute("aria-pressed", "true");
@@ -365,7 +391,7 @@
 		if (!marks.length) $("results").textContent = "暂无待问问题。在正文中用 //TODO: 记录问题，改为 //DONE: 后从这里移除。";
 		for (const mark of marks) {
 			const button = document.createElement("button");
-			button.textContent = mark.textContent.replace(/^\/\/TODO[:：]/, "").trim() || "未填写问题";
+			button.textContent = questionLabel(mark);
 			button.onclick = () => {
 				dialog.close();
 				focusTarget(mark);
