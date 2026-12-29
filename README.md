@@ -26,6 +26,8 @@ Zotero Research Workspace turns the **Related** links in your Zotero library int
 
 ## Quick Start
 
+[Download the v0.5.0 plugin](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.5.0/zotero-research-workspace-0.5.0.xpi) and select it in **Tools → Plugins → ⚙ → Install Plugin From File**. To build from source, follow the steps below.
+
 ### 1. Get the project
 
 [Download the complete project as a ZIP](https://github.com/lgxyc/zotero-research-workspace/archive/refs/heads/main.zip) and extract it. Open a terminal in the extracted folder containing `package.json`. Keep the hidden `.agents` directory in place. The build uses it to package the included tools.
