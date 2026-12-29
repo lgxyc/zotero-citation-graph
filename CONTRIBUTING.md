@@ -6,19 +6,29 @@ Use Node.js 22, npm, Python 3.10+, unzip and the zip command. From the repositor
 npm ci && npm run verify
 ```
 
-Run the browser checks with `npx playwright install chromium --only-shell` and `npm run test:browser`. For a browser preview, open [the full graph](content/graph.html?dev#full) or [the item pane](content/graph.html?dev#ego) locally. Both use sample data. Include the Zotero version, steps you tried and any checks you could not run in the pull request.
+Run the browser checks with `npx playwright install chromium --only-shell` and `npm run test:browser`. For a browser preview, open [the full graph](content/graph.html?dev#full) or [the item pane](content/graph.html?dev#ego) locally. Both use sample data. Include the steps you tried, any checks you could not run and, when tested in Zotero, its version in the pull request.
 
 Keep offline regression tests small and use fictional records. Use only the pinned papers for live acceptance. See the [architecture notes](docs/ARCHITECTURE.md) for the boundaries between the host and the graph.
+
+## Development workflow
+
+The coordinator records the requirements, acceptance scope and prior decisions. Clarify material gaps only. A clear user request needs no repeated confirmation. Under the [standing authorization](AGENTS.md#development-workflow), assign a new numbered development session and create a dedicated `.agents/worktrees/<slug>` checkout on `feat/<slug>` from the latest `main`. Respect any narrower instructions for this task throughout the workflow.
 
 ## Independent acceptance
 
 After every development change or fix, the coordinator automatically assigns a separate acceptance subagent who did not implement the change. This review is required even when live E2E is not requested. The developer implements and self-tests the change, supplies the commit, requirements, feature list and build instructions, and fixes reported defects. The developer cannot perform or approve acceptance.
 
-The verifier independently compares the commit with the requirements, runs applicable checks and sends a separate report directly to the coordinator. Identify the revision, verdict, supporting evidence and anything unverified. Report defects to the developer and independently recheck each revised commit. Record live E2E separately as unrun when only offline checks were performed. Offline results cannot satisfy live delivery gates.
+The verifier independently compares the commit with the requirements, runs applicable checks and sends a separate report directly to the coordinator. Identify the revision, verdict, supporting evidence and anything unverified. Report defects to the developer and independently recheck each revised commit. Record live E2E separately as unrun when only offline checks were performed. Development is complete only when the verifier confirms that the exact commit meets every agreed criterion. Unrequested live checks and installation do not gate merging. If a required check is blocked, keep acceptance pending.
+
+## Merge and cleanup
+
+After acceptance, automatically push that SHA and open or update a PR against `main`. Record the GitHub PR number alongside the session number. Wait for required CI and confirm that the PR head is the accepted commit. Send every revision back through independent acceptance before pushing and wait for the new checks. No additional user sign-off is required for push, PR or merge.
+
+Run `npm run feature:merge -- <PR-number>` from the main worktree to merge, fast-forward local `main` and remove the merged branch and worktree. Report any retained resources. Releases, version tags and shared history rewrites require separate approval.
 
 ## Real-paper checks
 
-The independent verifier runs live E2E only at the user's request. Use a disposable library and an isolated desktop that shares no input or clipboard with the daily session. The current macOS commands below use the foreground even with disposable profiles. Obtain explicit permission before opening windows, changing focus, using the host keyboard, mouse or clipboard, or running `feature:deliver`, which also installs and restarts daily Zotero. Without isolation or permission, leave the affected checks and delivery pending. Preserve all delivery and merge gates.
+The independent verifier runs live E2E only at the user's request. Use a disposable library and an isolated desktop that shares no input or clipboard with the daily session. The current macOS commands below use the foreground even with disposable profiles. Obtain explicit permission before opening windows, changing focus, using the host keyboard, mouse or clipboard, or running `feature:deliver`, which also installs and restarts daily Zotero. Without isolation or permission, leave the affected checks and delivery pending. Daily installation and restart each require explicit permission. These operations are separate from the automatic merge workflow.
 
 For every feature, record its user entry point, trusted clicks, selections, typing, scrolling, saves and reopen steps as applicable. Automate setup only for the environment, sample cache and plugin installation. Read application state only to locate controls and check results. Do not invoke internal business functions, set DOM values, write the database, inject history or prefill answers. Use the actual PDF, model output, page references and saved content. Exercise public MCP and CLI commands and verify their effects.
 
