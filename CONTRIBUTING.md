@@ -6,15 +6,19 @@ Use Node.js 22, npm, Python 3.10+, unzip and the zip command. From the repositor
 npm ci && npm run verify
 ```
 
-Run the browser checks with `npx playwright install chromium --only-shell` and `npm run test:browser`. For a browser preview, open [the full graph](content/graph.html?dev#full) or [the item pane](content/graph.html?dev#ego) locally. Both use sample data. For Zotero integration changes, follow the independent acceptance procedure below. Include the Zotero version, steps you tried and any checks you could not run in the pull request.
+Run the browser checks with `npx playwright install chromium --only-shell` and `npm run test:browser`. For a browser preview, open [the full graph](content/graph.html?dev#full) or [the item pane](content/graph.html?dev#ego) locally. Both use sample data. Include the Zotero version, steps you tried and any checks you could not run in the pull request.
 
 Keep offline regression tests small and use fictional records. Use only the pinned papers for live acceptance. See the [architecture notes](docs/ARCHITECTURE.md) for the boundaries between the host and the graph.
 
+## Independent acceptance
+
+After every development change or fix, the coordinator automatically assigns a separate acceptance subagent who did not implement the change. This review is required even when live E2E is not requested. The developer implements and self-tests the change, supplies the commit, requirements, feature list and build instructions, and fixes reported defects. The developer cannot perform or approve acceptance.
+
+The verifier independently compares the commit with the requirements, runs applicable checks and sends a separate report directly to the coordinator. Identify the revision, verdict, supporting evidence and anything unverified. Report defects to the developer and independently recheck each revised commit. Record live E2E separately as unrun when only offline checks were performed. Offline results cannot satisfy live delivery gates.
+
 ## Real-paper checks
 
-Run live E2E only at the user's request. A separate subagent who did not implement the change performs acceptance and writes the report. The developer supplies the revision and feature inventory, fixes reported defects and returns the new revision for independent verification. Developer diagnostics and offline tests cannot establish acceptance.
-
-Prefer an isolated desktop that shares no input or clipboard with the daily session. The current macOS commands below use the foreground even with disposable profiles. Obtain explicit permission before opening windows, changing focus, using the host keyboard, mouse or clipboard, or running `feature:deliver`, which also installs and restarts daily Zotero. Without permission, leave these checks pending. Preserve all delivery and merge gates.
+The independent verifier runs live E2E only at the user's request. Use a disposable library and an isolated desktop that shares no input or clipboard with the daily session. The current macOS commands below use the foreground even with disposable profiles. Obtain explicit permission before opening windows, changing focus, using the host keyboard, mouse or clipboard, or running `feature:deliver`, which also installs and restarts daily Zotero. Without isolation or permission, leave the affected checks and delivery pending. Preserve all delivery and merge gates.
 
 For every feature, record its user entry point, trusted clicks, selections, typing, scrolling, saves and reopen steps as applicable. Automate setup only for the environment, sample cache and plugin installation. Read application state only to locate controls and check results. Do not invoke internal business functions, set DOM values, write the database, inject history or prefill answers. Use the actual PDF, model output, page references and saved content. Exercise public MCP and CLI commands and verify their effects.
 
