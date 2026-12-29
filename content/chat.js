@@ -87,7 +87,7 @@
 			if (!silent) {
 				const token = parser.push("page", "", 0);
 				token.content = page;
-				token.meta = { quote: match?.[1], source: Number(sourceID || 1) };
+				token.meta = { quote: match?.[1], source: Number(sourceID || 1), explicit: !!sourceID };
 			}
 		}
 		else {
@@ -106,18 +106,28 @@
 	});
 	markdown.renderer.rules.page = (tokens, i) => {
 		const page = Number(tokens[i].content);
-		const { quote, source } = tokens[i].meta;
+		const { quote, source, explicit } = tokens[i].meta;
 		const anchor = quote ? ' data-quote="' + markdown.utils.escapeHtml(quote) + '"' : "";
-		const label = (source > 1 ? "S" + source + " " : "") + "p. " + page;
+		const label = (explicit ? "S" + source + " " : "") + "p. " + page;
 		return '<button' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
 	};
 	markdown.renderer.rules.formula = (tokens, i) => katex.renderToString(tokens[i].content, {
 		output: "mathml", displayMode: tokens[i].block, throwOnError: false, trust: false, maxSize: 20
 	});
 
-	function renderAnswer(node, text) {
+	function renderAnswer(node, text, sources) {
 		try {
 			node.innerHTML = markdown.render(text);
+			if (sources?.length) for (const link of node.querySelectorAll("[data-page]")) {
+				const { source, page, quote } = link.dataset;
+				const paper = sources[Number(source) - 1];
+				if (!paper?.pages?.includes(Number(page)) || (sources.length > 1 && !link.textContent.startsWith("[S"))) {
+					link.replaceWith(link.textContent + "（未匹配来源）");
+				}
+				else if (quote && !paper.quotes?.some(q => q.page === Number(page) && q.text === quote)) {
+					link.textContent += " 待核对";
+				}
+			}
 		}
 		catch {
 			node.textContent = text;
@@ -375,6 +385,14 @@
 		discuss.dataset.index = index;
 		discuss.onclick = () => side.resume(index);
 		bar.append(copyButton(text), retry, branch, note, discuss);
+		const message = history()[index];
+		if (!message?.interrupted && message?.sources?.length > 1) {
+			const compare = document.createElement("button");
+			compare.textContent = "跨篇笔记";
+			compare.title = "编辑回答和已匹配的原文摘录";
+			compare.onclick = () => post("comparisonNote", { index, session: state.active });
+			bar.append(compare);
+		}
 		return bar;
 	}
 
@@ -385,7 +403,7 @@
 		details.className = "sources";
 		details.dataset.index = index;
 		const summary = document.createElement("summary");
-		summary.textContent = "来源 " + sources.length + (warnings.length ? " · 有提示" : "");
+		summary.textContent = "来源 " + sources.length + (warnings.length ? " · " + warnings.length + " 条核对提示" : "");
 		details.append(summary);
 		for (const warning of warnings) {
 			const line = document.createElement("blockquote");
@@ -395,7 +413,20 @@
 		sources.forEach((source, i) => {
 			const row = document.createElement("section");
 			row.textContent = "S" + (i + 1) + " · " + source.title;
-			row.append(document.createElement("br"));
+			const coverage = document.createElement("div");
+			if (source.kind === "摘要") coverage.textContent = source.abstract ? "仅摘要 · 无页码" : "缺少摘要";
+			else {
+				const pages = source.pages?.length || 0;
+				coverage.textContent = [source.kind, source.totalPages && (pages + " / " + source.totalPages + " 页"),
+					source.partial && "仅相关片段", (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
+			}
+			coverage.className = "coverage";
+			row.append(coverage);
+			if (source.abstract) {
+				const abstract = document.createElement("blockquote");
+				abstract.textContent = source.abstract;
+				row.append(abstract);
+			}
 			for (const page of source.pages || []) {
 				const button = document.createElement("button");
 				button.textContent = "p. " + page;
@@ -403,9 +434,15 @@
 				button.dataset.source = i + 1;
 				row.append(button);
 			}
-			for (const excerpt of source.excerpts || []) {
+			for (const excerpt of source.quotes?.length ? source.quotes : source.excerpts || []) {
 				const quote = document.createElement("blockquote");
-				quote.textContent = "p. " + excerpt.page + " · " + excerpt.text;
+				const jump = document.createElement("button");
+				jump.textContent = "p. " + excerpt.page;
+				jump.title = "定位原文";
+				jump.dataset.passage = excerpt.page;
+				jump.dataset.source = i + 1;
+				jump.dataset.quote = excerpt.text;
+				quote.append(jump, " · " + excerpt.text);
 				row.append(quote);
 			}
 			details.append(row);
@@ -418,7 +455,7 @@
 		node.className = role;
 		node.dataset.index = index;
 		if (role === "assistant") {
-			renderAnswer(node, text);
+			renderAnswer(node, text, history()[index]?.sources);
 			messages.append(node);
 		}
 		else {
@@ -724,11 +761,11 @@
 		}
 	});
 	function citationAt(target) {
-		const button = target.closest("button[data-page]");
+		const button = target.closest("button[data-page],button[data-passage]");
 		if (!button) return;
 		const { page, source, quote } = button.dataset;
 		const index = Number(button.closest("[data-index]").dataset.index);
-		return { index, page: Number(page), source: Number(source), quote };
+		return { index, page: Number(page || button.dataset.passage), source: Number(source), quote };
 	}
 	messages.addEventListener("click", event => {
 		const citation = citationAt(event.target);

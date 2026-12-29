@@ -5,11 +5,18 @@ var Sources = (() => {
 	const titleOf = item => (item.parentItem || item).getField("title") || "未命名文献";
 	const normalize = text => text.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 
-	async function attachment(main, key) {
+	async function lookup(main, key) {
 		if (typeof key !== "string" || !key) throw Error("附件编号无效");
-		const pdf = await Zotero.Items.getByLibraryAndKeyAsync(main.libraryID, key);
-		if (!pdf || pdf.libraryID !== main.libraryID || pdf.deleted || pdf.parentItem?.deleted
-			|| !pdf.isPDFAttachment() || !await pdf.fileExists()) throw Error("文献 PDF 不可用，请检查本地附件");
+		const item = await Zotero.Items.getByLibraryAndKeyAsync(main.libraryID, key);
+		if (!item || item.libraryID !== main.libraryID || item.deleted || item.parentItem?.deleted
+			|| !(item.isRegularItem?.() || item.isPDFAttachment?.())) throw Error("文献或附件不可用");
+		return item;
+	}
+
+	async function attachment(main, key) {
+		const item = await lookup(main, key);
+		const pdf = item.isRegularItem?.() ? await Zotero.CitationGraph.localPDF(item) : item;
+		if (!pdf || pdf.libraryID !== main.libraryID || !await pdf.fileExists()) throw Error("无本地 PDF，请下载附件或切换到仅摘要");
 		return pdf;
 	}
 
@@ -23,7 +30,7 @@ var Sources = (() => {
 		const terms = normalize(String(query || "")).split(" ");
 		const results = [];
 		for (const item of await library(main)) {
-			if (item.libraryID !== main.libraryID || item.id === main.parentID) continue;
+			if (item.libraryID !== main.libraryID || item.id === (main.parentID || main.id)) continue;
 			const title = titleOf(item);
 			const year = CitationGraphResolver.yearOf(item);
 			const text = normalize([title, year, item.getField("firstCreator"), item.getField("DOI")].join(" "));
@@ -58,9 +65,11 @@ var Sources = (() => {
 		}
 		const result = new Map();
 		for (const item of Zotero.CitationGraph.regular(items)) {
-			if (item.libraryID !== main.libraryID || item.id === main.parentID) continue;
+			if (item.libraryID !== main.libraryID || item.id === (main.parentID || main.id)) continue;
 			const pdf = await Zotero.CitationGraph.localPDF(item);
-			if (pdf?.libraryID === main.libraryID && pdf.key !== main.key) result.set(pdf.key, { key: pdf.key, title: titleOf(item) });
+			if (pdf && (pdf.libraryID !== main.libraryID || pdf.key === main.key)) continue;
+			const key = pdf?.key || item.key;
+			result.set(key, { key, title: titleOf(item), itemKey: item.key, missingPDF: !pdf });
 		}
 		return [...result.values()];
 	}
@@ -145,13 +154,14 @@ var Sources = (() => {
 		const title = titleOf(pdf);
 		let index = await PaperIndex.indexFor(pdf);
 		const count = index.pages.length;
-		let pages = index.pages;
+		const original = index.pages;
+		let pages = original;
 		let kind = "PDF";
 		if (range === "selection") {
 			const selection = options.selection?.trim();
 			if (!selection) throw Error("请先选择原文");
 			const page = selectionPage(pages, selection);
-			return { key: pdf.key, title, kind: "选文", chunks: [{ page, text: selection }] };
+			return { key: pdf.key, title, kind: "选文", totalPages: count, chunks: [{ page, text: selection, original: original[page - 1] }] };
 		}
 		if (options.mineru) {
 			const cached = await MinerU.pages(pdf, count).catch(() => null);
@@ -163,6 +173,7 @@ var Sources = (() => {
 			else warnings.push(title + " 未找到可用的 MinerU 缓存，使用 PDF 文字");
 		}
 		if (range === "section") pages = sectionPages(pages, options.section);
+		const body = pages;
 		let notes;
 		if (options.annotations) {
 			notes = annotations(pdf, count);
@@ -189,63 +200,101 @@ var Sources = (() => {
 		else throw Error("无法识别阅读范围");
 		selected = selected.filter(i => pages[i]);
 		if (!selected.length && !imagePages.length) throw Error("所选范围没有可提取的文字，请先进行 OCR");
+		const covered = selected.filter(i => body[i].trim()).length;
+		if (range === "full" && covered < count) warnings.push(title + " 有 " + (count - covered) + " 页未提取到文字");
+		if (covered < selected.length) warnings.push(title + " 的部分页面只有批注，不能作为论文原文引用");
 		const limit = Math.floor(budget / Math.max(1, selected.length));
-		const chunks = selected.map(i => ({ page: i + 1, text: pages[i] }));
-		if (range === "auto" && chunks.some(c => c.text.length > limit)) {
-			warnings.push(title + " 已提取相关片段");
-			for (const chunk of chunks) chunk.text = PaperIndex.excerpt(chunk.text, wanted, limit);
-		}
-		return { key: pdf.key, title, kind, chunks };
+		// Annotations affect retrieval, but never enter the text used for quotation checks.
+		let partial = false;
+		const chunks = selected.map(i => {
+			let text = body[i], note = notes?.[i] || "";
+			if (range === "auto" && text.length + note.length > limit) {
+				partial = true;
+				const noteLimit = Math.max(limit - text.length, Math.floor(limit / 2));
+				note = PaperIndex.excerpt(note, wanted, noteLimit);
+				text = PaperIndex.excerpt(text, wanted, limit - note.length);
+			}
+			return { page: i + 1, text, note, original: original[i] };
+		});
+		if (partial) warnings.push(title + " 已提取相关片段");
+		return { key: pdf.key, title, kind, totalPages: count, partial, chunks };
 	}
 
 	async function context(main, query = "", options = {}) {
 		const keys = [...new Set(options.keys || [])].filter(key => key !== main.key);
 		if (keys.length && ["current", "selection"].includes(options.range)) throw Error("当前页和选文仅适用于单篇论文");
 		const wanted = PaperIndex.terms(query);
-		const warnings = [], sources = [], evidence = [];
+		const warnings = [], sources = [], evidence = [], unavailable = [];
+		const abstracts = options.range === "abstract";
+		const names = new Map(options.sources?.map(s => [s.key, s.title]));
 		const budget = Math.floor(120000 / (keys.length + 1));
 		if (budget < 200) throw Error("所选文献过多，请缩小范围至 600 篇以内");
 		for (const key of [main.key, ...keys]) {
 			if (options.turn?.cancelled) throw Error("已停止生成");
 			try {
-				const pdf = key === main.key ? main : await attachment(main, key);
-				const config = pdf === main ? options : { ...options, imagePages: [] };
+				if (abstracts) {
+					const item = key === main.key ? main : await lookup(main, key);
+					const paper = item.parentItem || item;
+					const title = titleOf(item);
+					const abstract = (paper.getField("abstractNote") || "").trim();
+					if (!abstract) warnings.push(title + " 缺少摘要，不能据此判断");
+					if (abstract.length > budget) warnings.push(title + " 摘要过长，仅发送前 " + budget + " 个字符");
+					evidence.push(abstract ? [{ text: abstract.slice(0, budget) }] : []);
+					sources.push({ title, key: paper.key, kind: "摘要", pages: [], abstract: abstract.slice(0, budget) });
+					continue;
+				}
+				const pdf = key === main.key && !main.isRegularItem?.() ? main : await attachment(main, key);
+				const config = key === main.key ? options : { ...options, imagePages: [] };
 				const { chunks, ...source } = await read(pdf, wanted, config, warnings, budget);
 				source.year = CitationGraphResolver.yearOf(pdf.parentItem || pdf);
 				evidence.push(chunks);
-				source.pages = chunks.map(c => c.page).filter(Boolean);
-				source.excerpts = chunks.filter(c => c.page).slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, wanted, 240) }));
+				const readable = chunks.filter(c => c.page && c.text.trim());
+				source.pages = readable.map(c => c.page);
+				source.excerpts = readable.slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, wanted, 240) }));
+				source.bodyOnly = true;
 				sources.push(source);
 			}
 			catch (error) {
-				if (key === main.key) throw error;
-				warnings.push(key + " 已跳过，" + error.message);
+				if (key === main.key && (!keys.length || options.imagePages?.length || options.selection)) throw error;
+				const title = key === main.key ? titleOf(main) : names.get(key) || key;
+				unavailable.push(title);
+				warnings.push(title + " 已跳过，" + error.message);
 			}
 		}
+		if (!sources.length) throw Error(warnings.join("\n"));
+		if (abstracts && !evidence.some(chunks => chunks.length)) throw Error("所选文献均无摘要，请更改阅读范围");
 		const parts = [];
 		for (const [i, chunks] of evidence.entries()) {
-			const label = sources.length > 1 ? "S" + (i + 1) + " " : "";
+			const label = sources.length > 1 || abstracts ? "S" + (i + 1) + " " : "";
 			if (label) parts.push(label + sources[i].title + (sources[i].year ? " (" + sources[i].year + ")" : ""));
-			for (const { page, text } of chunks) parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
+			if (abstracts) {
+				parts.push(chunks[0]?.text || "（无摘要）");
+				continue;
+			}
+			for (const { page, text, note } of chunks) {
+				if (text.trim()) parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
+				if (note) parts.push("[" + label + "第 " + page + " 页批注，仅供参考，不作为论文原文引用]\n" + note.trim());
+			}
 		}
 		// Match within a single retrieved page, without retaining the full text in chat storage.
 		function checkQuotes(answer) {
 			let missed = 0;
-			for (const [, ordinal, number, text] of answer.matchAll(/\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\]⟦([^⟧\n]{1,500})⟧/gi)) {
+			for (const [, ordinal, number, text] of answer.matchAll(/\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\](?:⟦([^⟧\n]{1,500})⟧)?/gi)) {
 				const index = Number(ordinal || 1) - 1;
 				const page = Number(number);
 				const chunk = evidence[index]?.find(c => c.page === page);
 				const compact = value => value.replace(/\s+/g, " ").trim();
-				if (!chunk || !compact(text) || !compact(chunk.text).includes(compact(text))) {
+				if (!chunk?.text.trim() || (!ordinal && sources.length > 1) || (text && (!compact(text)
+					|| !compact(chunk.text).includes(compact(text)) || !compact(chunk.original).includes(compact(text))))) {
 					missed++;
 					continue;
 				}
-				(sources[index].quotes ||= []).push({ page, text });
+				if (text) (sources[index].quotes ||= []).push({ page, text });
 			}
 			if (missed) warnings.push(missed + " 处引文未在本轮对应页资料中匹配，请打开原文核对");
 		}
-		return { paper: parts.join("\n\n"), sources, warnings, checkQuotes };
+		return { paper: parts.join("\n\n"), sources, warnings, unavailable, checkQuotes };
 	}
 
-	return { attachment, collections, search, resolve, context };
+	return { attachment, lookup, collections, search, resolve, context };
 })();

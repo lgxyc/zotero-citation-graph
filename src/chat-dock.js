@@ -83,7 +83,7 @@ var ChatDock = {
 			if (items.length > 1 && items.every(item => item.isRegularItem?.() && !item.deleted && item.libraryID === items[0].libraryID)) {
 				const key = items.map(item => item.id).join(",");
 				const current = () => tabs.selectedID === id && this.librarySelection(win) === key;
-				if (!await plugin.openResearch(win, "compare", items, current) && current()) win.alert("所选论文中没有可用的本地 PDF。");
+				if (!await plugin.openResearch(win, "compare", items, current) && current()) win.alert("所选论文中没有可用的本地 PDF 或摘要。");
 				return;
 			}
 		}

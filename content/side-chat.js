@@ -272,7 +272,7 @@
 					log.append(row);
 					continue;
 				}
-				renderAnswer(node, message.text);
+				renderAnswer(node, message.text, message.sources);
 				log.append(node);
 				if (side.busy && message === side.messages.at(-1)) continue;
 				const tools = document.createElement("div");

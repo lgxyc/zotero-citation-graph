@@ -115,6 +115,7 @@ var PaperImport = (() => {
 
 	async function save(target, rows) {
 		if (!rows.length) throw Error("请先勾选要保存的题录");
+		const saved = [];
 		await Zotero.DB.executeTransaction(async () => {
 			const db = await index(target.libraryID);
 			destination(target);
@@ -136,6 +137,7 @@ var PaperImport = (() => {
 						else if (!item.getField(field)) item.setField(field, data[field]);
 					}
 					await item.save();
+					saved.push(item);
 				}
 				else {
 					const item = new Zotero.Item(data.itemType);
@@ -143,12 +145,28 @@ var PaperImport = (() => {
 					item.fromJSON(data);
 					if (target.collectionID) item.setCollections([target.collectionID]);
 					await item.save();
+					saved.push(item);
 				}
 			}
 		});
+		return saved;
 	}
 
-	function dialog(child, target, text, selection) {
+	function discoveryData(row) {
+		const id = row.identifier?.match(arxiv)?.[1];
+		const data = {
+			itemType: id ? "preprint" : row.itemType || "document",
+			title: row.title, date: row.date || "", abstractNote: row.abstract || "",
+			url: id ? "https://arxiv.org/abs/" + id : row.url,
+			creators: (row.authors || []).map(name => ({ name, creatorType: "author" }))
+		};
+		if (id) data.repository = "arXiv";
+		if (row.identifier?.startsWith("10.")) data.DOI = row.identifier;
+		if (row.venue && data.itemType === "journalArticle") data.publicationTitle = row.venue;
+		return data;
+	}
+
+	function dialog(win, child, target, text, selection, candidates) {
 		const doc = child.document;
 		doc.title = "智能批量导入";
 		const element = (parent, tag, label, attrs = {}) => {
@@ -160,6 +178,7 @@ var PaperImport = (() => {
 		};
 		element(doc.head, "style", `
 			:root { color-scheme:light dark; font:menu; }
+			[hidden] { display:none !important; }
 			body { margin:0 auto; padding:20px; max-width:840px; display:flex; flex-direction:column;
 				box-sizing:border-box; height:100vh; gap:12px; font-size:14px; line-height:1.45; }
 			h1 { margin:0; font-size:18px; }
@@ -198,6 +217,30 @@ var PaperImport = (() => {
 		const results = element(body, "section", "", { "aria-label": "题录预览" });
 		const footer = element(body, "footer");
 		const status = element(footer, "output", "", { role: "status" });
+		let saved = [];
+		const follow = element(body, "footer");
+		follow.hidden = true;
+		const find = element(follow, "button", "查找可用全文");
+		const read = element(follow, "button", "继续精读");
+		element(follow, "small", "仅处理刚保存的题录。查找全文将由 Zotero 联网查询并下载缺少的 PDF。");
+		for (const button of [find, read]) {
+			button.onclick = async () => {
+				busy(true);
+				try {
+					if (button === find) {
+						const started = await Zotero.CitationGraph.findImportedFiles(saved);
+						status.textContent = started ? "已发起查找，下载完成后可继续精读。" : "没有符合查找条件的题录。请核对 DOI、网址和已有附件。";
+					}
+					else {
+						const opened = await Zotero.CitationGraph.readImported(win, saved);
+						if (opened) child.close();
+						else status.textContent = "尚无可用的本地 PDF，请查找全文或添加附件后重试。";
+					}
+				}
+				catch (error) { status.textContent = error.message; }
+				finally { busy(false); submit.disabled = !selected().length; }
+			};
+		}
 		const cancel = element(footer, "button", "关闭");
 		const submit = element(footer, "button", "确认保存", { class: "primary" });
 		submit.disabled = true;
@@ -247,19 +290,23 @@ var PaperImport = (() => {
 			db.add(data, false);
 		}
 		function busy(value) {
-			append.disabled = preview.disabled = input.disabled = titles.disabled = results.inert = value;
+			find.disabled = read.disabled = append.disabled = preview.disabled = input.disabled = titles.disabled = results.inert = value;
 			if (value) submit.disabled = true;
 		}
 		preview.onclick = async () => {
 			reset();
 			busy(true);
 			try {
-				const queries = parse(input.value, titles.checked);
+				const queries = candidates || parse(input.value, titles.checked);
 				if (!queries.length) throw Error("未识别到编号或网址。如需查询题名，请勾选上方选项");
 				const db = await index(target.libraryID);
 				for (const [i, query] of queries.entries()) {
 					if (child.closed) return;
 					status.textContent = `正在查询 ${i + 1} / ${queries.length}`;
+					if (candidates) {
+						render(discoveryData(query), {}, db);
+						continue;
+					}
 					if (query.title) element(results, "strong", "题名检索 · " + query.title);
 					try {
 						const items = await lookup(query);
@@ -282,7 +329,8 @@ var PaperImport = (() => {
 			busy(true);
 			cancel.disabled = true;
 			try {
-				await save(target, batch);
+				saved = await save(target, batch);
+				follow.hidden = false;
 				input.value = failed.join("\n");
 				reset();
 				status.textContent = `已保存 ${batch.length} 条题录`;
@@ -290,15 +338,23 @@ var PaperImport = (() => {
 			catch (error) { status.textContent = "保存失败 · " + error.message; }
 			finally { busy(false); cancel.disabled = false; }
 		};
-		input.focus();
+		if (candidates) {
+			input.hidden = label.hidden = append.hidden = true;
+			body.querySelector("small").textContent = "目标为 Zotero 主窗口选中的文库或分类，可能与图谱范围不同。仅保存所选题录，保存后可查找全文。";
+			preview.textContent = "刷新预览";
+			preview.onclick();
+		}
+		else input.focus();
 	}
 
-	function open(win, text = "") {
+	function open(win, text = "", candidates) {
 		const existing = windows.get(win);
 		if (existing && !existing.closed) {
 			existing.focus();
 			const input = existing.document.querySelector("textarea");
-			if (text && input && !input.disabled && (!input.value || existing.confirm("追加到当前导入窗口？"))) {
+			if (candidates || (text && input?.hidden)) throw Error("请先关闭已有的导入窗口，再导入所选文献。");
+			if (text && (!input || input.disabled)) throw Error("导入窗口正在处理题录，请稍后重试。");
+			if (text && (!input.value || existing.confirm("追加到当前导入窗口？"))) {
 				input.value = [input.value, text].filter(Boolean).join("\n");
 				input.oninput();
 			}
@@ -307,14 +363,14 @@ var PaperImport = (() => {
 		const pane = win.ZoteroPane;
 		const target = { libraryID: pane.getSelectedLibraryID(), collectionID: pane.getSelectedCollection()?.id };
 		try { destination(target); }
-		catch (error) { win.alert(error.message); return; }
-		const selection = pane.getSelectedItems().filter(item => item.libraryID === target.libraryID && item.isRegularItem())
+		catch (error) { if (candidates) throw error; win.alert(error.message); return; }
+		const selection = candidates ? [] : pane.getSelectedItems().filter(item => item.libraryID === target.libraryID && item.isRegularItem())
 			.map(item => Zotero.Utilities.cleanDOI(item.getField("DOI"))).filter(Boolean);
 		const child = win.openDialog("about:blank", "_blank", "chrome,dialog=no,resizable,close,centerscreen,width=740,height=650");
 		windows.set(win, child);
-		child.addEventListener("load", () => dialog(child, target, text, selection), { once: true });
+		child.addEventListener("load", () => dialog(win, child, target, text, selection, candidates), { once: true });
 		return child;
 	}
 
-	return { open, close: win => windows.get(win)?.close(), parse, lookup, index, plan, save };
+	return { open, candidates: (win, rows) => open(win, "", rows), close: win => windows.get(win)?.close(), parse, lookup, index, plan, save };
 })();

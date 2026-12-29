@@ -72,3 +72,32 @@ test("cached scan text can navigate to the page but never invents a rectangle", 
 	assert.equal(entries[2].number, 3);
 	assert.ok(entries.every(e => e.page === 4 && !e.rect));
 });
+
+test("expand grouped numeric citations without treating prose, reversed or excessive ranges as groups", () => {
+	const api = vm.runInNewContext(readFileSync("src/reader-elements.js", "utf8") + "\nReaderElements", {
+		Zotero: { Items: { get: () => ({ isPDFAttachment: () => true }) } }
+	});
+	const labels = [];
+	for (const text of ["[4–7, 9, 7]", "［４、８］", "[4][5]", "[4], [5]", "[4]–[6]", "［４］，［５］—［７］", "[4], [", "[4]]–[6]", "[5-1]", "[1-99999]", "p. 6", "[]"]) {
+		api.preview({ reader: { itemID: 1 }, doc: { createElement: () => ({ setAttribute() {}, addEventListener() {} }) },
+			params: { annotation: { text } }, append: node => labels.push(node.textContent) });
+	}
+	assert.deepEqual(labels, ["预览参考文献 [4, 5, 6, 7, 9]", "预览参考文献 [4, 8]", "预览参考文献 [4, 5]",
+		"预览参考文献 [4, 5]", "预览参考文献 [4, 5, 6]", "预览参考文献 [4, 5, 6, 7]"]);
+});
+
+test("offer direct macOS dictionary access without translation or clipboard use", () => {
+	const urls = [];
+	const api = vm.runInNewContext(readFileSync("src/reader-elements.js", "utf8") + "\nReaderElements", {
+		Zotero: { isMac: true, Items: { get: () => ({ isPDFAttachment: () => true }) }, launchURL: url => urls.push(url) }
+	});
+	const buttons = [];
+	for (const text of ["neural network", "<script>", "Fig. 2", "(4)", "表 3"]) {
+		api.preview({ reader: { itemID: 1 }, doc: { createElement: () => ({ setAttribute() {}, addEventListener(type, fn) { this[type] = fn; } }) },
+			params: { annotation: { text } }, append: node => buttons.push(node) });
+	}
+	assert.deepEqual(buttons.map(button => button.textContent), ["系统词典", "预览插图 Fig. 2", "预览公式 (4)", "预览表格 表 3"]);
+	assert.deepEqual(urls, []);
+	buttons[0].click();
+	assert.deepEqual(urls, ["dict://neural%20network"]);
+});

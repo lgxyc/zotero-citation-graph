@@ -43,8 +43,8 @@ test("toolbar opens the current scope, reuses matching tabs and unloads cleanly"
 	assert.equal(buttons.length, 1);
 	assert.equal(buttons[0].id, "citation-graph-toolbar");
 	await buttons[0].command();
-	plugin._tabs.set("other", { win: {}, host: { scope: opened[0] } });
-	plugin._tabs.set("same", { win, host: { scope: opened[0] } });
+	plugin._tabs.set("other", { win: {}, host: { scope: opened[0], cancelDiscovery() {} } });
+	plugin._tabs.set("same", { win, host: { scope: opened[0], cancelDiscovery() {} } });
 	await buttons[0].command();
 	assert.deepEqual(selected, ["same"]);
 	search = null;

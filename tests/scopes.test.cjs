@@ -23,10 +23,12 @@ const Zotero = {
 	},
 	Prefs: { get: () => undefined, set: () => {} }
 };
-const PaperChat = { open() {} };
+const PaperChat = { open() { return true; } };
+const ResearchNotes = { selection() {} };
+const PaperDiscovery = { session() {} };
 const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
 const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
-	Zotero, PaperChat, CitationGraphResolver: { buildEdges: () => [] }
+	Zotero, PaperChat, ResearchNotes, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
 
@@ -173,9 +175,12 @@ test("reader chat and translation only appear for selected text in the displayed
 		}
 	};
 	plugin.renderChatButton(event);
-	plugin.renderChatButton({ ...event, params: { annotation: { text: "  Selected text  " } } });
+	const notes = t.mock.method(ResearchNotes, "selection");
+	const annotation = { text: "  Selected text  ", position: { pageIndex: 7 } };
+	plugin.renderChatButton({ ...event, params: { annotation } });
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  " } } });
 	plugin.renderChatButton({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
+	assert.deepEqual(notes.mock.calls.map(call => [...call.arguments]), [[doc, attachment, annotation, event.append]]);
 	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex", "翻译选区"]);
 	assert.equal(buttons[0].firstChild.tag, "svg");
 	assert.equal(buttons[0].firstChild["aria-hidden"], "true");
@@ -293,4 +298,97 @@ test("collection traversal preserves item order and assigns overlapping papers a
 	const ego = await plugin.buildEgoGraph(items[0]);
 	assert.deepEqual(Array.from(ego.groups, g => g.name), ["A"]);
 	assert.equal(later.getChildItems.mock.callCount(), 1);
+});
+
+test("discovery results survive a failed scope switch but expire on success and tab close", async t => {
+	const session = Object.assign(() => "results", { cancel: t.mock.fn() });
+	t.mock.method(PaperDiscovery, "session", () => session);
+	const instance = Object.create(plugin);
+	const host = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1, rename() {} });
+	instance._tabs = new Map([["graph", { host }]]);
+	await host.getGraph();
+	assert.equal(host.discover("daily"), "results");
+	await assert.rejects(host.getGraph("search:9"));
+	assert.equal(session.cancel.mock.callCount(), 0);
+	await host.getGraph("search:7");
+	assert.equal(session.cancel.mock.callCount(), 1);
+	instance.closeGraph("graph");
+	assert.equal(session.cancel.mock.callCount(), 2);
+	assert.equal(instance._tabs.size, 0);
+});
+
+test("full text lookup uses eligible saved records and respects library file permissions", async t => {
+	const library = { libraryID: 1, editable: true, filesEditable: false };
+	t.mock.method(Zotero.Libraries, "get", () => library);
+	const add = t.mock.fn();
+	Zotero.Attachments = { addAvailableFiles: add, canFindFileForItem: item => item.id !== 1 };
+	t.after(() => { delete Zotero.Attachments; });
+	await assert.rejects(plugin.findImportedFiles(items), /不允许添加附件/);
+	library.filesEditable = true;
+	assert.equal(await plugin.findImportedFiles([items[0]]), false);
+	assert.equal(await plugin.findImportedFiles([...items, { ...items[1], libraryID: 2 }]), true);
+	assert.equal(add.mock.callCount(), 1);
+	assert.deepEqual(add.mock.calls[0].arguments[0], [items[1]]);
+});
+
+test("reading a saved batch keeps all selected sources and seeds an editable full-text prompt", async t => {
+	const instance = Object.create(plugin);
+	const win = {};
+	const chat = t.mock.method(PaperChat, "open");
+	instance.localPDF = async () => null;
+	assert.equal(await instance.readImported(win, items.slice(0, 2)), false);
+	instance.localPDF = async item => item.id === 2 ? { id: 88 } : null;
+	assert.equal(await instance.readImported(win, [items[0], { ...items[1], libraryID: 2 }]), false);
+	assert.equal(await instance.readImported(win, items.slice(0, 2)), true);
+	assert.equal(await instance.readImported(win, [items[1]]), true);
+	assert.equal(chat.mock.callCount(), 2);
+	const [, pdf, , seed] = chat.mock.calls[0].arguments;
+	assert.equal(pdf.id, 88);
+	assert.deepEqual([...seed.ids], [1, 2]);
+	assert.equal(seed.options.range, "full");
+	assert.match(seed.prompt, /逐篇/);
+	assert.match(chat.mock.calls[1].arguments[3].prompt, /精读/);
+});
+
+test("import waits for an actual comparison draft and can retry after a busy main or side turn", async () => {
+	const script = ["src/paper-chat.js", "src/plugin.js"].map(f => fs.readFileSync(f, "utf8")).join("\n");
+	const { chat, graph } = vm.runInNewContext(script + "\n({ chat: PaperChat, graph: CitationGraph })", { Zotero });
+	graph.localPDF = async () => ({ id: 17 });
+	const prior = { draft: { text: "keep this" } };
+	const panel = {
+		frame: { ownerGlobal: { focus() {} } }, selection: "previous", current: prior, sideTurns: new Map(),
+		fail(error) { this.error = error.message; }, render() {},
+		async seed(seed) { this.current = { draft: { text: seed.prompt } }; }
+	};
+	chat.windows.set(17, panel);
+	const open = () => graph.readImported({}, items.slice(0, 2));
+	panel.turn = {};
+	await assert.rejects(open(), /回答结束/);
+	panel.turn = null;
+	panel.sideTurns.set("branch", {});
+	await assert.rejects(open(), /回答结束/);
+	assert.equal(panel.selection, "previous");
+	assert.equal(panel.current, prior);
+	panel.sideTurns.clear();
+	assert.equal(await open(), true);
+	assert.match(panel.current.draft.text, /逐篇/);
+	assert.equal(prior.draft.text, "keep this");
+	panel.seed = async () => { panel.closed = true; };
+	await assert.rejects(open(), /重试/);
+});
+
+test("comparison with no local files opens an abstract draft only for records containing abstracts", async t => {
+	const instance = Object.create(plugin);
+	const records = items.slice(0, 2).map(i => ({ ...i, getField: () => "" }));
+	instance.localPDF = async () => null;
+	const chat = t.mock.method(PaperChat, "open");
+	const compare = () => instance.openResearch({}, "compare", records, () => true);
+	assert.equal(await compare(), false);
+	records[1].getField = key => key === "abstractNote" ? "A field study." : "";
+	assert.equal(await compare(), true);
+	const [, primary, , seed] = chat.mock.calls[0].arguments;
+	assert.equal(primary, records[0]);
+	assert.equal(seed.options.range, "abstract");
+	assert.deepEqual([...seed.ids], [1, 2]);
+	assert.equal(await instance.readImported({}, records), false);
 });

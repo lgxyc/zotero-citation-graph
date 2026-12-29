@@ -55,13 +55,21 @@ Use the bottom-right zoom controls and **适应窗口** to fit the graph to the 
 
 ## Discover papers
 
-Click **文献发现** in the full graph sidebar, select a source and click **查询**. Queries run on demand and responses stay in memory for ten minutes.
+Open **文献发现** in the full graph sidebar. Rankings, feeds and keyword searches work even in an empty library. Check the data disclosure below the query and click **查询**. Cancel an active request or retry later after rate limiting. Closing the dialog or refreshing the graph clears the results.
 
-- **引用本文**, **参考文献** and **相似论文** look up citing papers, references and similar works in OpenAlex. Shift-click two papers to see the references both cite under **共同参考文献**. Only DOIs and public work IDs are sent. Each query displays up to 100 results and leaves Zotero links and timeline unchanged.
-- **arXiv 每日推荐** sends only a subject code such as `cs.CR` or `cs.LG`. New and cross-listed submissions from the latest bulletin are ranked locally using English terms from titles and tags in the current graph. Results show matching terms and retain feed order for ties.
-- **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds with known deadlines by field, grade or name. Star individual rounds to track them locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
+- **Hugging Face 榜单** lists trending, daily, weekly and monthly papers. Pick a date to browse its day, week or month. Sort by votes or publication date and use **仅 GitHub** to find papers with a code repository.
+- **arXiv 每日推荐** sends only a subject code such as `cs.LG` to arXiv. English terms from titles, tags and abstracts in the current graph rank new and cross-listed submissions locally. Results show the matching terms.
+- **OpenAlex 检索** sends the entered keywords. Select a graph node to find citing papers, references or similar works by DOI. Shift-click two nodes for **共同参考文献**.
+- **图谱新增引用** checks the current graph. Switch to a library, collection or saved search, then select the last 7, 30, 90 or 365 days. The plugin sends batches of DOIs, including those derived from arXiv links, and public work IDs to OpenAlex. Results identify recently published papers and the local titles they cite, with counts of matched and skipped records. The date filter uses publication dates, so repeat queries can return the same papers. Zotero relationships stay unchanged.
+- **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds by field, grade or name. Star individual rounds locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
 
-Click a paper title to open the source. **隐藏图谱同名** checks titles in the current graph only. Select up to 100 papers with DOI or arXiv identifiers and click **导入所选**. The smart import module opens a preview when installed. Otherwise, the identifiers are copied for Zotero’s Add Item by Identifier.
+Click **筛选** to display the extra filters. Select a paper to reveal the comparison and import buttons. Filters, sorting and result searches apply to loaded records. **显示更多** reveals more of the current batch and **加载下一页** requests the next page. **隐藏图谱匹配** hides identifier and normalized title matches. Check title matches for ambiguity. The title, **阅读 PDF**, **原文页面** and **GitHub** open external links where available. Records without DOIs can use the source metadata.
+
+### Screen abstracts before reading full texts
+
+1. Select two to eight papers and click **比较摘要** to compare abstracts. For model assistance, edit the question and click **发送摘要给 Codex**. Only the question and the titles and abstracts of candidates with abstracts are sent. The report shows matched quotes per paper and flags missing or unverifiable evidence. No records have been saved yet.
+2. Deselect unwanted papers and click **导入所选**. Direct import without screening supports up to 100 records. Check the destination, metadata and duplicate matches before **确认保存**. The destination follows the Zotero selection when the import window opens and may differ from the graph scope.
+3. After saving, click **查找可用全文** to let Zotero search online and download eligible attachments. Availability depends on the source, access rights and library permissions. Alternatively, attach PDFs manually and retry. **继续精读** starts a conversation anchored to the first available local PDF. Review the full-text scope and question before sending. If the current chat or a side chat is busy, the import window stays open. Retry after the answer finishes. The new draft occupies a separate session.
 
 ## Highlight excerpts
 
@@ -73,11 +81,28 @@ Expand **高亮摘录** in a paper’s details to see its annotations. This sect
 
 In a Zotero PDF tab, click **图表** on the toolbar. The panel reads text locally, one page at a time. Filter by figure, table, algorithm, equation, reference or paragraph and search by keyword. Click an entry to locate and briefly highlight the source. Move the panel to the opposite side if it covers the text.
 
-Select a single citation number such as `[12]` in the PDF and click **预览参考文献** to preview the matching entry before navigating. The references list also accepts numbers or author names. Number lookup requires a separate references heading and entries numbered with square brackets or a period.
+Use **更多** for bookmarks, region capture and panel placement. The **⋯** button on each result opens its actions. Press Esc to dismiss these actions before closing the panel.
+
+Select a citation such as `[12]`, `[4–7,9]`, `[4], [5]` or `[4]–[6]` and click **预览参考文献**. Jump to each entry or use **打开来源** to inspect its DOI or arXiv record. **预览导入** opens the record for review. For entries without identifiers, use **按题名查找**, keep only the title in the import window and enable title search. Matching requires a separate references heading and entries numbered with square brackets or a period. After visiting a figure or reference, click **返回跳转前位置** to resume reading.
+
+Select a cross-reference such as `Fig. 2`, `表 3` or `(4)` to preview a figure, table or equation. **库内摘要** checks the reference DOI or arXiv ID against the current library. Only a unique match enables library navigation.
+
+Choose **添加书签** to store the reading position. Find, rename or remove it under **书签**. **高亮建议** uses local Chinese and English phrase patterns to identify possible contributions, results and limitations. Review each passage and click **添加高亮** to create a Zotero annotation.
 
 Check text across categories and click **加入问答** to review the selected passages and page numbers in a new conversation before sending. Captions include text only. To include the actual figure or equation layout, click **框选截图** and drag on the current page. Add up to four images totaling 8 MiB. Click a thumbnail to remove it or press Esc to cancel a capture.
 
 Navigation uses extractable Chinese and English captions, equation numbers and text coordinates. For pages without a text layer, matching local MinerU advanced cache entries support page-level navigation. Capture scans directly or reopen a searchable PDF after OCR. Unnumbered equations, complex columns and scattered glyphs can cause missed or incorrect matches. Closing the panel stops analysis and discards selections that have not been added to chat.
+
+## Research notes
+
+Click **笔记** in the PDF toolbar and open **新建**. Choose **新建论文笔记** for a child note or **新建独立笔记** for a standalone note in the same library. The first line is the title. Click **保存** or press Cmd+S or Ctrl+S. Reopen with **查找笔记** and search titles or text across the library.
+
+- **Collect evidence.** Start a standalone note from the first paper. Use **插入 → 插入批注** to choose a highlight or image annotation. In a second PDF in the same library, select text and click **摘入笔记**, or select passages and capture figures in **图表**, then click **摘记**. Each library reuses its note window. Check the active note and save. Follow page links in **预览** to the PDF or annotation. Use **插入来源** for a record link alone.
+- **Connect notes.** Type `[[` or click **插入 → 链接笔记** to search and select a note or Markdown heading. Save and follow the link in preview. **更多 → 反向链接** lists notes that refer to the current note. A handwritten `[[title#heading]]` requires a unique note title.
+- **Formulas and questions.** **预览** renders Markdown and KaTeX. Use `$x^2$` or `\(x^2\)` inline and `$$x^2$$` or `\[x^2\]` for display math. Add `//TODO: Check the baseline` after a sentence or choose **插入 → 待问标记**. Click **待问** to list questions and jump to one. Each question includes the rest of its line, including formulas and emphasized text. Change `TODO` to `DONE` to remove it from the list. Inline and fenced code preserve literal links and question markers. Select text and use **更多 → 选区提问** to review it in chat before sending.
+- **Export.** Choose Markdown, PDF or PNG under **更多**. Markdown embeds images. Zotero links require the corresponding library and files. A4 PDFs and long PNG images are rendered locally from the preview and include source labels. Choose a new filename for PDF and PNG files. Check attachments if an image is missing. Use PDF for notes that exceed the image size limit. Exporting does not save the draft to Zotero.
+
+Edit existing rich text with **原生编辑器**. Changes to the underlying format in Zotero transfer editing to its native editor. Read-only libraries cannot save edits. If the note is open elsewhere or has changed, export the draft before reopening. The first save of a note with images creates a text note before importing its images. If only text was saved, keep the window open and retry.
 
 ## Ask about a PDF
 
@@ -86,6 +111,10 @@ Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the
 Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Put the opening delimiter on its own line. Reopening a conversation renders saved answers again.
 
 Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and save answers or selections as child notes.
+
+In the library, select multiple papers from one library and click **ChatGPT** in the right rail. If none of the selected papers has a local PDF, comparison starts in abstract mode when at least one record has an abstract. Click an added paper’s label to open its PDF or locate a record without a local PDF. Click × or focus the label and press Delete or Backspace to remove it.
+
+Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. **跨篇笔记** sends the answer, warnings and matched quotations to the note window for review and saving.
 
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 
@@ -97,7 +126,7 @@ Detach a conversation to keep it open while discussing a different paper in the 
 
 Search history by message, side discussion or source title. The export button saves the active conversation and its side discussions to an offline HTML file. This includes submitted selections, images and quotations. Drafts are excluded. The file may contain private material.
 
-Use the note button below a main or side answer to save the answer or a selected passage. Notes and exported files retain quotations and PDF page links. **资料摘录** identifies text found in the material supplied for that page, which may include annotations or parsed text. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
+Use the note button below a main or side answer to save the answer or a selected passage. Notes retain verified quotations and page links. **资料摘录** requires a match in both the supplied passage and the PDF text on that page. Annotations can guide retrieval but cannot establish a match. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
 
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
 
@@ -105,7 +134,9 @@ Sending a question shares the current images, relevant paper content and recent 
 
 Run `codex login` and sign in with ChatGPT. Click the **双语阅读** icon in the PDF toolbar to send extractable text from the entire paper and the glossary to the model in batches via Codex CLI. Translation uses the account’s allowance. The current page takes priority and the remaining pages follow automatically. Progress disappears when all pages are ready. Select a target language above the translation (Simplified Chinese by default) or open settings to edit the glossary.
 
-Select text in a PDF and click **翻译选区**. This sends only the selection (up to 12,000 characters) and glossary to Codex. An exact paragraph match in the current bilingual pane reuses the translation if its language and glossary match. Change the language in the popup for this selection, or press Esc inside it to close.
+Select text and click **翻译选区**. The plugin checks the local glossary (one `term = definition` per line), built-in Simplified Chinese research terms and exact matches in the current bilingual pane. A miss or an explicit click on **用 Codex 翻译** sends the selection (up to 12,000 characters) and glossary to Codex. On macOS, use **系统词典** directly for short terms. Language changes in the popup affect only this selection. Press Esc to close.
+
+When text coordinates are available, **固定译文** stores the original, translation and location. Reopen the PDF to see the marked passage. Search either language under **图表 → 固定译文** to locate or remove pins. Bookmarks and pins are stored as plain text under `citation-graph-marks` in the local profile and leave the PDF unchanged. Hover or focus a translated paragraph with coordinates to highlight its source, or click it to navigate.
 
 Shift-click **双语阅读** to translate only the current page. Scrolling does not submit other pages. Click the page button to translate another page, or **翻译全文** for the rest.
 
