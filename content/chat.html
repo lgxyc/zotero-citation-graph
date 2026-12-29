@@ -8,6 +8,8 @@
 	<link rel="stylesheet" href="chat.css">
 	<script defer src="lib/chat/markdown-it.min.js"></script>
 	<script defer src="lib/chat/katex.min.js"></script>
+	<link rel="stylesheet" href="research.css">
+	<script defer src="research.js"></script>
 	<script defer src="chat.js"></script>
 </head>
 <body>
@@ -16,6 +18,8 @@
 			<h1>ChatGPT</h1>
 			<button id="history" aria-controls="historyPanel" aria-expanded="false" aria-label="会话历史" title="会话历史"><svg viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 1 9M12 7v5l4 2"/></svg></button>
 			<button id="new" disabled aria-label="新建会话" title="新建会话"><svg viewBox="0 0 24 24"><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8z"/></svg></button>
+			<button id="alwaysOnTop" hidden title="窗口置顶" aria-label="窗口置顶"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3l-2 9-3 3h14l-3-3-2-9M12 15v6"/></svg></button>
+			<button id="float" title="在独立窗口打开" aria-label="在独立窗口打开"><svg viewBox="0 0 24 24"><path d="M12 4H4v16h16v-8M14 3h7v7M21 3l-10 10"/></svg></button>
 			<button id="close" aria-label="关闭论文问答" title="关闭论文问答"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 		</div>
 		<div class="row paper">
@@ -23,10 +27,21 @@
 			<div id="title"></div>
 		</div>
 		<section id="historyPanel" class="popover" aria-label="会话历史" hidden>
-			<h2>会话历史</h2>
-			<div class="row">
-				<select id="session" aria-label="当前会话" title="切换会话" disabled></select>
+			<input id="searchHistory" type="search" aria-label="搜索会话" placeholder="搜索会话" autocomplete="off">
+			<select id="session" aria-label="当前会话" title="切换会话" size="2" disabled></select>
+			<div id="noResults" hidden>没有匹配的会话</div>
+			<div class="row" id="historyTools">
+				<div id="activeTitle"></div>
+				<button id="pin" title="置顶会话" aria-label="置顶会话"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3l-2 9-3 3h14l-3-3-2-9M12 15v6"/></svg></button>
 				<button id="rename" disabled aria-label="重命名会话" title="重命名会话"><svg viewBox="0 0 24 24"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg></button>
+				<button id="deleteSession" title="删除会话" aria-label="删除会话"><svg viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+			</div>
+			<div id="confirmDelete" class="row" hidden>
+				<span>删除当前会话？</span>
+				<button id="cancelDelete">取消</button>
+				<button id="deleteNow">删除</button>
+			</div>
+			<div class="row">
 				<form id="edit" class="row" hidden>
 					<input id="renameTitle" aria-label="会话名称" maxlength="80" required>
 					<button type="submit" aria-label="保存名称" title="保存名称">✓</button>
@@ -38,10 +53,12 @@
 	<main id="messages" role="log" aria-label="对话记录" aria-live="polite" tabindex="0"></main>
 	<footer>
 		<button id="latest" hidden title="回到最新消息" aria-label="回到最新消息"><svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></button>
+		<div id="notice" role="status" hidden></div>
 		<div id="status" role="status">正在连接…</div>
 		<div id="error" role="alert"></div>
 		<div id="imageWarning" role="alert" hidden>请在设置中选择支持图片的模型</div>
 		<form id="composer">
+			<div class="row" id="revision" hidden>编辑后将创建新分支<button type="button" id="cancelRevision" aria-label="取消编辑">×</button></div>
 			<div class="row" id="selection" hidden>
 				<blockquote></blockquote>
 				<button id="clearSelection" type="button" title="移除选文" aria-label="移除选文">×</button>
@@ -56,6 +73,7 @@
 			</div>
 			<section id="settingsPanel" class="popover" aria-label="问答设置" hidden>
 				<h2>问答设置</h2>
+				<details id="memory" hidden><summary>对话摘要</summary><div></div></details>
 				<label>模型<select id="model" disabled></select></label>
 				<label>推理强度<select id="effort" disabled></select></label>
 				<label>使用全文<input id="full" type="checkbox"></label>
@@ -69,5 +87,10 @@
 	</dialog>
 	<template id="copyIcon"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M5 16a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3h8a2 2 0 0 1 2 2"/></svg></template>
 	<template id="reuseIcon"><svg viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 6 6v4"/></svg></template>
+	<div id="citationPreview" role="tooltip" hidden></div>
+	<template id="retryIcon"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 9"/></svg></template>
+	<template id="branchIcon"><svg viewBox="0 0 24 24"><path d="M6 15V8m0 7c8 0 12-2 12-7M3 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M15 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg></template>
+	<template id="noteIcon"><svg viewBox="0 0 24 24"><path d="M14 3H4v18h16V11M18 2v6m-3-3h6M8 11h5m-5 5h8"/></svg></template>
+	<template id="reviseIcon"><svg viewBox="0 0 24 24"><path d="M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4"/></svg></template>
 </body>
 </html>

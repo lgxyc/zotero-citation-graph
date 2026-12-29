@@ -59,3 +59,40 @@ test("an item link pins the latest requested paper when graph loading finishes",
 	await graph.refresh();
 	assert.deepEqual(pinned, ["43", "42"]);
 });
+
+test("graph comparison starts from the pinned paper and retains the selection for a retry", async () => {
+	const source = fs.readFileSync("content/graph.js", "utf8");
+	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
+		location: { hash: "" }, clearTimeout
+	});
+	const controls = {};
+	const research = { querySelector: key => controls[key] ||= { setAttribute() {} } };
+	graph.el = { research, sidebar: {}, card: {} };
+	graph.nodes = [{ id: "1", title: "Atlas" }, { id: "2", title: "Nova" }];
+	graph.byID = new Map(graph.nodes.map(node => [node.id, node]));
+	graph.state.pinned = graph.nodes[0];
+	graph.paint = () => {};
+	let available = false;
+	graph.host = {
+		openResearch(mode, ids) {
+			assert.equal(mode, "compare");
+			assert.deepEqual([...ids], ["1", "2"]);
+			return available;
+		}
+	};
+	graph.toggleComparison();
+	assert.ok(controls["#ask-compare"].disabled);
+	graph.toggleComparison(graph.nodes[1]);
+	assert.equal(controls["#ask-compare"].disabled, false);
+	await graph.askResearch("compare");
+	assert.equal(controls["[role=alert]"].hidden, false);
+	assert.equal(graph.state.comparison.size, 2);
+	graph.toggleComparison(graph.nodes[1]);
+	assert.equal(controls["#ask-compare"].disabled, true);
+	graph.toggleComparison(graph.nodes[1]);
+	available = true;
+	await graph.askResearch("compare");
+	assert.equal(graph.state.comparison, null);
+	assert.equal(graph.state.pinned, graph.nodes[0]);
+	assert.equal(controls["#ask-related"].hidden, false);
+});

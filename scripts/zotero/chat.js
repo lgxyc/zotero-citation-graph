@@ -1,4 +1,4 @@
-/* global Components, Zotero, IOUtils, PROFILE_DATA */
+/* global Components, Services, Zotero, IOUtils, PROFILE_DATA */
 /* exported startup */
 function startup() {
 	Zotero.initializationPromise.then(async () => {
@@ -7,7 +7,7 @@ function startup() {
 		const report = text => IOUtils.writeUTF8(data + "/result", text);
 		try {
 			await exercise(data);
-			await report("PASS Zotero " + Zotero.version + " library, graph and reader chat buttons, PDF retrieval, Codex answer, two-column citation highlights and cleanup, clipboard image, multi-image vision and restored screenshots, session rename and restore");
+			await report("PASS Zotero " + Zotero.version + " library, graph and reader chat buttons, PDF retrieval, Codex answer, two-column citation highlights and cleanup, clipboard image, multi-image vision and restored screenshots, session rename and restore, drafts, standalone chat, note export, cross-paper retrieval and navigation");
 		}
 		catch (error) {
 			await report("FAIL " + error + "\n" + error.stack);
@@ -147,6 +147,11 @@ async function exercise(data) {
 	const vision = doc.querySelectorAll(".assistant")[1].textContent;
 	if (!/red.*triangle.*green.*square/is.test(vision)) throw Error("Unexpected visual answer: " + vision);
 	if (pdf.getAnnotations().length) throw Error("Screenshot created a PDF annotation");
+	doc.querySelector(".image-page").click();
+	await wait(highlight, "image region");
+	doc.querySelector(".note").click();
+	await wait(() => item.getNotes().length, "child note");
+	if (!Zotero.Items.get(item.getNotes()[0]).getNote().includes("open-pdf/")) throw Error("Note missing PDF link");
 	doc.querySelector("#history").click();
 	await wait(() => doc.querySelector("#rename").getBoundingClientRect().width > 0, "history menu");
 	doc.querySelector("#rename").click();
@@ -155,6 +160,9 @@ async function exercise(data) {
 	await wait(() => doc.querySelector("#session").selectedOptions[0]?.text === "Winter", "rename");
 	doc.querySelector("#new").click();
 	await wait(() => doc.querySelector("#session").options.length === 2, "new session");
+	doc.querySelector("#question").value = "Draft question";
+	doc.querySelector("#question").dispatchEvent(new doc.defaultView.Event("input"));
+	await Zotero.Promise.delay(80);
 	rail().click();
 	doc = null;
 	await wait(() => !win.document.querySelector(".citation-graph-chat"), "close");
@@ -162,6 +170,7 @@ async function exercise(data) {
 	rail().click();
 	await open();
 	const sessions = await wait(() => doc.querySelector("#session").options.length === 2 && doc.querySelector("#session"), "saved sessions");
+	await wait(() => doc.querySelector("#question").value === "Draft question", "restored draft");
 	if (sessions.options[1].text !== "Winter") throw Error("Lost session name");
 	doc.querySelector("#history").click();
 	sessions.selectedIndex = 1;
@@ -169,6 +178,19 @@ async function exercise(data) {
 	await wait(() => doc.querySelector(".assistant")?.textContent.toLowerCase().includes("turquoise"), "restored answer");
 	await wait(() => doc.querySelector("#model").value, "restored model");
 	await wait(() => [...doc.querySelectorAll(".user img")].filter(img => img.naturalWidth > 0).length === 2, "restored screenshots");
+	doc.querySelector("#float").click();
+	doc = null;
+	doc = await wait(() => {
+		for (const w of Services.wm.getEnumerator(null)) {
+			if (w === win) continue;
+			const child = w.document.querySelector(".citation-graph-chat")?.contentDocument;
+			if (child?.querySelector(".assistant")) return child;
+		}
+	}, "floating history");
+	doc.querySelector("#float").click();
+	doc = null;
+	await open();
+	await wait(() => doc.querySelector(".assistant"), "redocked history");
 	send("Explain the winter signal.");
 	await wait(() => !doc.querySelector("#stop").hidden, "active follow-up");
 	doc.querySelector("#close").click();
@@ -178,4 +200,19 @@ async function exercise(data) {
 	await open();
 	await wait(() => doc.querySelectorAll(".user")[2]?.textContent === "Explain the winter signal.", "saved pending question");
 	if (!doc.querySelector(".assistant")?.textContent.toLowerCase().includes("turquoise")) throw Error("Lost previous answer");
+	const second = new Zotero.Item("journalArticle");
+	second.setField("title", "Fictional summer signals");
+	await second.saveTx();
+	const other = await Zotero.Attachments.importFromFile({ file: data + "/../sample.pdf", parentItemID: second.id });
+	await wait(() => doc.querySelector("#model").value, "model after cancellation");
+	doc.querySelector("#research").click();
+	const match = await wait(() => doc.querySelector(".research-item"), "second paper");
+	match.click();
+	await wait(() => doc.querySelector("#sourceChips").textContent.includes("summer"), "source chip");
+	send("Compare the winter signal in both sources in one sentence. Cite both sources.");
+	await wait(() => doc.querySelector(".sources [data-source='2']") && !doc.querySelector("#new").disabled, "two sources");
+	doc.querySelector(".sources [data-source='2']").click();
+	await wait(() => Zotero.Reader.getByTabID(win.Zotero_Tabs.selectedID)?.itemID === other.id, "secondary PDF");
+	await open();
+	await wait(() => doc.querySelector(".sources [data-source='2']"), "retained primary conversation");
 }

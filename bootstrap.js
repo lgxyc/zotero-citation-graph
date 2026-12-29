@@ -34,7 +34,7 @@ async function startup({ id, version, rootURI }) {
 	}
 	Services.scriptloader.loadSubScript(rootURI + "content/reading.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/resolver.js");
-	for (let file of ["codex", "paper-index", "passage", "capture", "chat-dock", "paper-chat", "plugin"]) {
+	for (let file of ["codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "plugin"]) {
 		Services.scriptloader.loadSubScript(rootURI + "src/" + file + ".js");
 	}
 	await CitationGraph.startup({ id, version, rootURI });
