@@ -36,6 +36,7 @@ class CodexSession {
 		this.check();
 		this.process = await Subprocess.call({
 			command, arguments: ["app-server", "-c", 'model_provider="openai"', "-c", "mcp_servers={}"],
+			workdir: env.USERPROFILE || env.HOME,
 			environment: { PATH }, environmentAppend: true
 		});
 		this.check();
