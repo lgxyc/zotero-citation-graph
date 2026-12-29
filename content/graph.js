@@ -9,7 +9,7 @@
  * development harness injects a `host` object directly. Graph data is JSON.
  */
 
-/* global d3, PaperFilters, Excerpts, compactText, venueInfo, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
+/* global DiscoveryDialog, d3, PaperFilters, Excerpts, compactText, venueInfo, paperLabel, paperPrefix, viewLinks, relationTo, neighbors, sharedAuthors, linkGeometry */
 
 (function () {
 	"use strict";
@@ -365,6 +365,7 @@
 					</div>
 					<section class="panel" id="panel" hidden></section>
 					<div id="research" role="group" aria-label="跨文献问答" hidden>
+						<button class="btn" id="discover" hidden aria-haspopup="dialog">文献发现</button>
 						<button class="btn" id="ask-scope" title="询问当前分类中的全部文献">分类问答</button>
 						<button class="btn" id="ask-related" title="询问当前论文及 Zotero 关联文献">关联问答</button>
 						<button class="btn" id="compare-select" aria-pressed="false" title="在图中点选多篇论文，也可按住 Shift 点击节点">多选对比</button>
@@ -511,6 +512,13 @@
 
 		bindControls() {
 			const bar = this.el.research = document.getElementById("research");
+			const discover = bar.querySelector("#discover");
+			discover.hidden = !this.host.discover;
+			discover.onclick = () => {
+				if (this.loading) return;
+				const ids = this.state.comparison || (this.state.pinned ? [this.state.pinned.id] : []);
+				DiscoveryDialog(this.host, this.graph.nodes, [...ids]);
+			};
 			bar.querySelector("#compare-select").onclick = () => this.toggleComparison();
 			for (const mode of ["scope", "related", "compare"]) {
 				bar.querySelector("#ask-" + mode).onclick = () => this.askResearch(mode);
@@ -537,6 +545,7 @@
 			document.getElementById("author-filter").onchange = e => this.filterAuthor(e.target.value);
 			document.getElementById("clear-author").onclick = () => this.filterAuthor(null);
 			document.addEventListener("keydown", e => {
+				if (e.target.closest?.("dialog")) return;
 				if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !e.target.matches?.("input,select,textarea")) {
 					e.preventDefault();
 					const search = this.el.excerpts.hidden ? this.el.search : this.el.excerptSearch;
@@ -1514,6 +1523,7 @@
 		getLayout: async key => JSON.parse(await call("getLayout", key)),
 		saveLayout: (key, positions) => call("saveLayout", key, JSON.stringify(positions)),
 		getGraph: key => call("getGraph", key),
+		discover: (kind, value) => call("discover", kind, value),
 		saveDisplay: settings => call("saveDisplay", settings),
 		saveNoteSummary: (...args) => call("saveNoteSummary", ...args),
 		setPreviewEditing: value => call("setPreviewEditing", value),

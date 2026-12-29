@@ -51,6 +51,16 @@ Use the bottom-right zoom controls and **适应窗口** to fit the graph to the 
 - **Watch the sequence.** On the **筛选** tab, click **播放** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
 - **Adjust the view.** In the graph sidebar, open **设置 → 外观** to change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认** resets these controls.
 
+## Discover papers
+
+Click **文献发现** in the full graph sidebar, select a source and click **查询**. Queries run on demand and responses stay in memory for ten minutes.
+
+- **引用本文**, **参考文献** and **相似论文** look up citing papers, references and similar works in OpenAlex. Shift-click two papers to see the references both cite under **共同参考文献**. Only DOIs and public work IDs are sent. Each query displays up to 100 results and leaves Zotero links and timeline unchanged.
+- **arXiv 每日推荐** sends only a subject code such as `cs.CR` or `cs.LG`. New and cross-listed submissions from the latest bulletin are ranked locally using English terms from titles and tags in the current graph. Results show matching terms and retain feed order for ties.
+- **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds with known deadlines by field, grade or name. Star individual rounds to track them locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
+
+Click a paper title to open the source. **隐藏图谱同名** checks titles in the current graph only. Select up to 100 papers with DOI or arXiv identifiers and click **导入所选**. The smart import module opens a preview when installed. Otherwise, the identifiers are copied for Zotero’s Add Item by Identifier.
+
 ## Highlight excerpts
 
 Select **高亮摘录** at the top of the graph to browse PDF annotations across the current collection or library. Combine a keyword with color, type and tag filters. Select an excerpt to jump to its location in the Zotero reader, where comments and tags can be edited.

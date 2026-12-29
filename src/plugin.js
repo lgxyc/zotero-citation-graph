@@ -9,6 +9,7 @@ const noteSource = Symbol("noteSource");
 const noteEntities = { "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
 const summaryPattern = /^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im;
 
+/* global PaperDiscovery */
 var CitationGraph = {
 	TAB_TYPE: "citationgraph",          // no "-" allowed: Zotero splits tab types on it
 	PALETTE: ["#2563a8", "#b45309", "#0d9488", "#7c3aed", "#be185d", "#4d7c0f", "#c2410c", "#a16207", "#0e7490", "#9333ea", "#dc2626", "#6b7280"],
@@ -946,7 +947,7 @@ var CitationGraph = {
 		let self = this;
 		const original = scope;
 		let papers = new Map();
-		let chatItemID = null;
+		let chatItemID = null, discovery;
 		async function graph(key) {
 			let choices = await self.scopeOptions(libraryID, original);
 			let next = scope;
@@ -971,6 +972,10 @@ var CitationGraph = {
 			version: this.version,
 			get scope() { return scope; },
 			getGraph: graph,
+			discover(kind, value) {
+				discovery ??= PaperDiscovery.session();
+				return discovery(papers, kind, value);
+			},
 			...this.annotationActions(() => papers, libraryID),
 			get chatItemID() { return papers.has(chatItemID) ? chatItemID : null; },
 			focusChatItem(id) {
