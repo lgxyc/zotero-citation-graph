@@ -7,7 +7,7 @@ module.exports = async function emptyLibrary(browser) {
 	await page.goto(pathToFileURL("content/graph.html").href + "#full");
 	await page.evaluate(() => globalThis.CitationGraphPage.start({
 		getGraph: async () => JSON.stringify({ name: "Empty", groups: [], edges: [], nodes: [] }),
-		openResearch() {}, discover() {}, log() {}
+		openResearch() {}, async discover() {}, log() {}
 	}));
 	await page.locator("#discover").click();
 	await page.locator("#discovery").waitFor();

@@ -476,6 +476,7 @@
 		},
 
 		updateResearch() {
+			if (!this.host.openResearch && !this.host.discover) return;
 			const bar = this.el.research;
 			bar.querySelector("[role=alert]").hidden = true;
 			const canAsk = !!this.host.openResearch && this.nodes.length > 0;
