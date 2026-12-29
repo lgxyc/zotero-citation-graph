@@ -96,8 +96,29 @@ async function checkChat(browser) {
 	await page.waitForFunction(() => window.actions.at(-1)?.quote === "A different passage <img src=x> & text.");
 	assert.equal(await page.locator(".assistant img").count(), 0);
 	assert.doesNotMatch(await page.locator(".assistant").innerText(), /turquoise|⟦/);
+	const equation = [
+		"更新公式", "\\[", "w^{r+1}", "=", "\\sum_{s\\in P^r}",
+		"\\frac{n_s}{\\sum_{j\\in P^r}n_j}w_s^r.", "\\] [p. 5] [p. 6]"
+	].join("\n");
+	await notify({ type: "delta", text: "\n\n" + equation.split("=")[0] + "=" });
+	await notify({ type: "delta", text: equation.split("=")[1] });
+	await page.locator('[data-page="6"]').waitFor();
+	assert.equal(await page.locator(".assistant h1").count(), 0);
+	assert.equal(await page.locator("math mfrac").count(), 1);
 	await page.locator("#stop").click();
 	await action("stop");
+	const restored = [
+		equation, "$$", "\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}", "\\tag{5}", "$$",
+		"\\[", "f(x)", "=", "\\begin{cases}x & x>0\\\\0 & x\\le 0\\end{cases}", "\\]",
+		"", "Heading", "===", "~~~", equation, "~~~"
+	].join("\n");
+	await notify({ ...state, sessions: [{ id: "a", title: "A", messages: [{ role: "assistant", text: restored }] }] });
+	await page.locator("pre code").waitFor();
+	assert.equal(await page.locator("math[display=block]").count(), 3);
+	assert.equal(await page.locator("math mtext").filter({ hasText: "(5)" }).count(), 1);
+	assert.equal(await page.locator(".assistant h1").textContent(), "Heading");
+	assert.equal(await page.locator(".assistant [data-page]").count(), 2);
+	assert.equal(await page.locator("pre code").textContent(), equation + "\n");
 	await notify({ ...state, error: "已停止生成" });
 	await page.locator("#error").waitFor();
 	assert.equal(await page.locator("#effort").inputValue(), "high");
