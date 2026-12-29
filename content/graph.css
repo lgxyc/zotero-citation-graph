@@ -1,5 +1,6 @@
 /* Citation Graph — page styles. Follows the viewer's light/dark scheme (Zotero sets it on the window). */
 :root {
+  --ccf-a: #895000; --ccf-b: #3459a6;
   --author: #078877; --paper: #f7f9fd; --panel: #fff; --panel-2: #eef2ff;
   --grid: #d9e2f1; --shadow: 0 1px 3px #192f560b, 0 4px 14px #1932620b;
   --ink: #182439; --ink-soft: #40506a; --muted: #606d83; --rule: #dfe5ef;
@@ -12,6 +13,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --ccf-a: #ffcf83; --ccf-b: #a9caff;
     --author: #67d1bd; --paper: #151c2b; --panel: #1e283a; --panel-2: #2b3c5f;
     --grid: #2c3850; --shadow: 0 3px 16px #0002;
     --ink: #ebedf1; --ink-soft: #b6b9c0; --muted: #a0a5af; --rule: #394762;
@@ -217,6 +219,15 @@ svg.graph:active { cursor: grabbing; }
 .node.pinned text.t { font-size: 16px; }
 .node text.t { font-size: 15px; font-weight: 600; fill: var(--ink); }
 .node text.t tspan { fill: var(--muted); font-size: var(--text-caption); font-weight: 500; letter-spacing: .04em; }
+[data-ccf="A"] { color: var(--ccf-a); }
+[data-ccf="B"] { color: var(--ccf-b); }
+.node text.t tspan[data-ccf] { fill: currentColor; font-size: 11px; font-weight: 600; letter-spacing: 0; }
+small[data-ccf] {
+  display: inline-block; flex: none; padding: 1px 4px; border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 10px; font-weight: 650; line-height: 1.4; vertical-align: middle; white-space: nowrap;
+}
+.panel .venue small[data-ccf] { margin-left: 6px; }
 .graph.overview .node:not(.reveal) tspan { visibility: hidden; }
 .graph.overview .node.author:not(.reveal) text, .graph.distant .node:not(.reveal) text { visibility: hidden; }
 .graph.overview .focus-label text { transform: scale(var(--focus-scale)); transform-box: fill-box; transform-origin: center top; }
@@ -290,6 +301,7 @@ body:has(.ego) { background: var(--panel); }
 #paper-preview .preview-body { min-height: 48px; overflow: auto; scrollbar-width: none; }
 #paper-preview h2 { margin: 8px 0; font-size: 16px; font-weight: 650; line-height: 1.4; text-wrap: pretty; }
 #paper-preview .byline { color: var(--ink-soft); }
+#paper-preview .byline small[data-ccf] { display: none; }
 .abstract, #preview-abstract { font-size: var(--text-body); color: var(--ink-soft); white-space: pre-line; line-height: 1.65; overflow-wrap: anywhere; }
 
 .graph .future:not(:hover, .reveal, .highlight) { opacity:.12; filter:grayscale(1); }
@@ -338,9 +350,13 @@ button.btn.paper-action {
   background: transparent;
 }
 
-@container (max-width: 350px) {
+@container (max-width: 356px) {
   #paper-preview header button.paper-action { padding-inline: 2px; }
   #paper-preview header button.paper-action svg { display: none; }
+}
+@container (max-width: 310px) {
+  #paper-preview header small[data-ccf] { display: none; }
+  #paper-preview .byline small[data-ccf] { display: inline-block; margin-right: 6px; }
 }
 @container (max-width: 268px) {
   #paper-preview header { gap: 2px; font-size: 11px; letter-spacing: -.025em; }

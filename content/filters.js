@@ -104,7 +104,9 @@ globalThis.PaperFilters = (() => {
 			const labels = new Set(papers.map(n => n.venueInfo?.label || value));
 			const names = new Set(papers.map(n => n.venueInfo?.fullName || value));
 			const terms = new Set([value, ...papers.flatMap(venueTerms)]);
+			const rank = papers[0].venueInfo?.ccf;
 			options.set(value, {
+				ccf: rank && papers.every(n => n.venueInfo?.ccf === rank) ? rank : "",
 				label: [...labels].sort().join(" / "),
 				fullName: [...names].sort().join(" / "),
 				search: [...terms].join("\n").toLowerCase()
@@ -282,6 +284,12 @@ globalThis.PaperFilters = (() => {
 					}
 					if (key === "outlet") name.title = fullName(key, value);
 					name.append((mark?.icon ? mark.icon + " " : "") + (mark?.soloFilter ? "仅 " : "") + caption(key, value));
+					const rank = key === "outlet" && venues.get(value).ccf;
+					if (rank === "A" || rank === "B") {
+						const badge = add(name, "small", "CCF " + rank);
+						badge.dataset.ccf = rank;
+						badge.title = "CCF 2026 · " + rank + " 类";
+					}
 					const count = add(row, "span");
 					count.className = "status-count";
 					const omit = add(row, "button", "−");

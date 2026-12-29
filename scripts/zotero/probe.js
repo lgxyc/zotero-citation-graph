@@ -68,6 +68,10 @@ async function checkGraph() {
 	const preview = await waitFor(() => win.document.querySelector(".citation-graph-preview"), "preview browser");
 	const card = await waitFor(() => preview.style.visibility === "visible" && preview.contentDocument.querySelector("#paper-preview"), "floating preview");
 	function checkVenue(item, abbreviation) {
+		const labels = [...card.querySelectorAll("small[data-ccf]")].filter(el => el.offsetWidth);
+		if (labels.length !== 1 || labels[0].textContent !== (abbreviation === "TNNLS" ? "CCF B" : "CCF A")) {
+			throw Error("Incorrect CCF badge for " + abbreviation);
+		}
 		const venue = card.querySelector("header strong");
 		if (venue.textContent !== abbreviation || venue.title !== item.getField("publicationTitle")
 			|| venue.scrollWidth > venue.clientWidth) throw Error("Incorrect preview venue for " + abbreviation);
@@ -109,10 +113,12 @@ async function checkGraph() {
 		const current = [...plugin._tabs.values()][0]?.iframe.contentDocument;
 		return current?.querySelector(".node.pinned") && current.querySelector(".link.highlight") && current;
 	}, "focused network");
-	for (const [title, expected] of [["Atlas 2022", "TNNLS · 2022"], ["Sample 2025", "TDSC · 2025"]]) {
+	for (const [title, expected, rank] of [["Atlas 2022", "TNNLS · 2022", "B"], ["Sample 2025", "TDSC · 2025", "A"]]) {
 		const label = doc.querySelector(`.node[aria-label^="${title}"] text.t`);
 		const metadata = label?.querySelector("tspan[x]") || label?.firstChild;
-		if (metadata?.textContent !== expected) throw Error("Incorrect graph venue for " + title);
+		if (metadata?.textContent !== expected || label.querySelector("[data-ccf]")?.textContent !== "CCF " + rank) {
+			throw Error("Incorrect graph venue for " + title);
+		}
 	}
 	if (doc.querySelector("#panel .abstract summary")?.textContent !== "原文摘要"
 		|| doc.querySelector("#panel .paper-tags li")?.textContent !== "Demo") throw Error("Missing paper details");
@@ -137,7 +143,8 @@ async function checkGraph() {
 	await waitFor(() => doc.querySelector(".timeline .lane") && doc.querySelector(".node.pinned"), "focused timeline");
 	const outlets = [...doc.querySelectorAll("#facets details")].find(el => el.querySelector("summary").textContent === "期刊与会议");
 	outlets.open = true;
-	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el => el.querySelector("input")?.nextSibling?.textContent === "TDSC"), "venue filter");
+	const option = await waitFor(() => [...outlets.querySelectorAll("label")].find(el =>
+		el.querySelector("input")?.nextSibling?.textContent === "TDSC" && el.querySelector("small[data-ccf]")?.textContent === "CCF A"), "venue filter");
 	const aliases = [...outlets.querySelectorAll("label")].find(el => el.title === "Journal of Example Systems");
 	if (aliases?.textContent !== "JES / JEX") throw Error("Missing venue abbreviation");
 	aliases.querySelector("input").click();

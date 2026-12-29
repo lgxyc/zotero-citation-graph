@@ -5,7 +5,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 function details(fields = {}) {
-	const labels = fs.readFileSync(path.join(__dirname, "../content/labels.js"), "utf8");
+	const labels = ["ccf-venues", "labels"].map(file =>
+		fs.readFileSync(path.join(__dirname, "../content/" + file + ".js"), "utf8")).join("\n");
 	const excerpts = fs.readFileSync(path.join(__dirname, "../content/excerpts.js"), "utf8");
 	const source = fs.readFileSync(path.join(__dirname, "../content/graph.js"), "utf8");
 	const box = { getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, right: 20 }) };
@@ -68,7 +69,10 @@ test("preview displays the short venue and escapes the full name in its tooltip"
 	const venue = "IEEE Transactions on Information Forensics and Security";
 	assert.ok(details()[0].includes("未知刊会"));
 	assert.ok(details({ venue })[0].includes(`<strong title="${venue}">TIFS</strong>`));
-	assert.ok(details({ venue, year: 2024 })[1].includes(`title="${venue}">TIFS · 2024</div>`));
+	const [card, panel] = details({ venue, year: 2024 });
+	assert.match(card, /TIFS<\/strong><small data-ccf="A"[^>]*>CCF A<\/small><time>2024/);
+	assert.ok(panel.includes(`title="${venue}">TIFS · 2024<small data-ccf="A"`));
+	for (const html of details({ venue: "FSE" })) assert.doesNotMatch(html, /data-ccf/);
 	const journal = { venue: 'Journal of "Examples" & Tests', journalAbbreviation: "J. Examples" };
 	assert.ok(details(journal)[0].includes('<strong title="Journal of &quot;Examples&quot; &amp; Tests">J. Examples</strong>'));
 });

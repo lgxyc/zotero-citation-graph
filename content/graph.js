@@ -177,22 +177,26 @@
 		if (mode !== "full") await host.setPreviewEditing(true);
 	}
 
+	const ccfBadge = rank => rank === "A" || rank === "B"
+		? `<small data-ccf="${rank}" title="CCF 2026 · ${rank} 类">CCF ${rank}</small>` : "";
+
 	const authorNames = n => n.authors.map(name => name.replace(/^([^,]+),\s*([^,]+)$/, "$2 $1"));
 
 	function renderPreview(card, n, host, close) {
 		const prefix = paperPrefix(n.title);
-		const { label, fullName } = n.venueInfo || venueInfo(n);
+		const { label, fullName, ccf } = n.venueInfo || venueInfo(n);
+		const badge = ccfBadge(ccf);
 		const year = n.year ? `<time>${esc(n.year)}</time>` : "";
 		const authors = authorNames(n);
 		const abstract = paperAbstracts(n);
 		card.innerHTML = `
-			<header><strong title="${esc(fullName)}">${esc(label || "未知刊会")}</strong>${year}
+			<header><strong title="${esc(fullName)}">${esc(label || "未知刊会")}</strong>${badge}${year}
 				${prefix ? `<span>${esc(prefix[1])}</span>` : `<span class="preview-group" title="${esc(n.group)}">${esc(n.group)}</span>`}
 				${paperActions}
 				<button class="btn dismiss" aria-label="关闭预览">×</button></header>
 			<div class="preview-body">
 				<h2>${esc(prefix ? n.title.slice(prefix[0].length) : n.title)}</h2>
-				<div class="byline" title="${esc(authors.join(" · "))}">${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
+				<div class="byline" title="${esc(authors.join(" · "))}">${badge}${esc((authors.length > 4 ? authors.slice(0, 3) : authors).join(" · "))}${authors.length > 4 ? " 等 " + authors.length + " 人" : ""}</div>
 				${readingMarks(n)}
 				${paperTags(n)}
 				${abstract ? `<div id="preview-abstract">${abstract}</div>` : ""}
@@ -1247,6 +1251,8 @@
 						if (tl) label.attr("y", -3);
 						label.append("tspan").attr("x", tl ? r + 11 : 0).attr("dy", 15).text(meta);
 					}
+					const rank = n.venueInfo?.ccf;
+					if (rank) label.append("tspan").attr("data-ccf", rank).attr("dx", 5).text("CCF " + rank);
 				})
 				.each(function (n) {
 					n.labelWidth = Math.max(2 * self.radius(n), Math.ceil(this.querySelector("text.t").getBBox().width));
@@ -1386,7 +1392,7 @@
 					<label class="short-label"><input aria-label="文献短标签" readonly value="${esc(n.label)}" title="点击全选，使用系统快捷键复制"></label>
 					<h2 class="title">${esc(n.title)}</h2>
 					<div class="authors">${esc(authorNames(n).join(" · "))}</div>
-					<div class="venue" title="${esc(venue.fullName)}">${esc([venue.label, n.year].filter(Boolean).join(" · "))}</div>
+					<div class="venue" title="${esc(venue.fullName)}">${esc([venue.label, n.year].filter(Boolean).join(" · "))}${ccfBadge(venue.ccf)}</div>
 					${paperTags(n)}
 				</div>
 				<div class="paper-body">
