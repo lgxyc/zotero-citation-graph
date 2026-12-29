@@ -220,20 +220,19 @@ test("only the active graph selection owns chat and changing it clears the previ
 	instance._tabs.set("graph", { host });
 	const win = { Zotero_Tabs: { selectedID: "graph" } };
 	PaperChat.panel = { frame: { ownerGlobal: win } };
-	PaperChat.shutdown = t.mock.fn();
+	PaperChat.panel.close = t.mock.fn();
 	t.after(() => {
 		delete PaperChat.panel;
-		delete PaperChat.shutdown;
 	});
 	host.focusChatItem("1");
-	assert.equal(PaperChat.shutdown.mock.callCount(), 0);
+	assert.equal(PaperChat.panel.close.mock.callCount(), 0);
 	host.focusChatItem("2");
-	assert.equal(PaperChat.shutdown.mock.callCount(), 1);
+	assert.equal(PaperChat.panel.close.mock.callCount(), 1);
 	assert.equal(host.chatItemID, "2");
 	win.Zotero_Tabs.selectedID = "reader";
 	host.focusChatItem(null);
 	assert.equal(host.chatItemID, null);
-	assert.equal(PaperChat.shutdown.mock.callCount(), 1);
+	assert.equal(PaperChat.panel.close.mock.callCount(), 1);
 });
 
 test("research stays within the current graph, uses the first local PDF and rejects stale requests", async t => {
