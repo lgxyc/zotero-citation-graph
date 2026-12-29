@@ -69,7 +69,7 @@ Filters, sorting and result searches apply to loaded records. **显示更多** r
 
 1. Select two to eight papers and click **比较摘要** to compare abstracts. For model assistance, edit the question and click **发送摘要给 Codex**. Only the question and the titles and abstracts of candidates with abstracts are sent. The report shows matched quotes per paper and flags missing or unverifiable evidence. No records have been saved yet.
 2. Deselect unwanted papers and click **导入所选**. Direct import without screening supports up to 100 records. Check the destination, metadata and duplicate matches before **确认保存**. The destination follows the Zotero selection when the import window opens and may differ from the graph scope.
-3. After saving, click **查找可用全文** to let Zotero search online and download eligible attachments. Availability depends on the source, access rights and library permissions. Alternatively, attach PDFs manually and retry. **继续精读** starts a conversation anchored to the first available local PDF. Review the full-text scope and question before sending.
+3. After saving, click **查找可用全文** to let Zotero search online and download eligible attachments. Availability depends on the source, access rights and library permissions. Alternatively, attach PDFs manually and retry. **继续精读** starts a conversation anchored to the first available local PDF. Review the full-text scope and question before sending. If the current chat or a side chat is busy, the import window stays open. Retry after the answer finishes. The new draft occupies a separate session.
 
 ## Highlight excerpts
 

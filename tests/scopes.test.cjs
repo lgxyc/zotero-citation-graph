@@ -23,7 +23,7 @@ const Zotero = {
 	},
 	Prefs: { get: () => undefined, set: () => {} }
 };
-const PaperChat = { open() {} };
+const PaperChat = { open() { return true; } };
 const ResearchNotes = { selection() {} };
 const PaperDiscovery = { session() {} };
 const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
@@ -348,4 +348,31 @@ test("reading a saved batch keeps all selected sources and seeds an editable ful
 	assert.equal(seed.options.range, "full");
 	assert.match(seed.prompt, /逐篇/);
 	assert.match(chat.mock.calls[1].arguments[3].prompt, /精读/);
+});
+
+test("import waits for an actual comparison draft and can retry after a busy main or side turn", async () => {
+	const script = ["src/paper-chat.js", "src/plugin.js"].map(f => fs.readFileSync(f, "utf8")).join("\n");
+	const { chat, graph } = vm.runInNewContext(script + "\n({ chat: PaperChat, graph: CitationGraph })", { Zotero });
+	graph.localPDF = async () => ({ id: 17 });
+	const prior = { draft: { text: "keep this" } };
+	const panel = {
+		frame: { ownerGlobal: { focus() {} } }, selection: "previous", current: prior, sideTurns: new Map(),
+		fail(error) { this.error = error.message; }, render() {},
+		async seed(seed) { this.current = { draft: { text: seed.prompt } }; }
+	};
+	chat.windows.set(17, panel);
+	const open = () => graph.readImported({}, items.slice(0, 2));
+	panel.turn = {};
+	await assert.rejects(open(), /回答结束/);
+	panel.turn = null;
+	panel.sideTurns.set("branch", {});
+	await assert.rejects(open(), /回答结束/);
+	assert.equal(panel.selection, "previous");
+	assert.equal(panel.current, prior);
+	panel.sideTurns.clear();
+	assert.equal(await open(), true);
+	assert.match(panel.current.draft.text, /逐篇/);
+	assert.equal(prior.draft.text, "keep this");
+	panel.seed = async () => { panel.closed = true; };
+	await assert.rejects(open(), /重试/);
 });

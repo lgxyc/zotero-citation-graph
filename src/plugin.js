@@ -910,8 +910,7 @@ var CitationGraph = {
 			if (!pdf) continue;
 			const seed = mode === "related" ? { related: true } : { ids };
 			if (mode === "imported") seed.options = { range: "full" };
-			await PaperChat.open(win, pdf, "", { ...seed, prompt: prompts[mode] });
-			return true;
+			return PaperChat.open(win, pdf, "", { ...seed, prompt: prompts[mode] });
 		}
 		return false;
 	},

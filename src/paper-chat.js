@@ -52,33 +52,42 @@ var PaperChat = {
 	},
 
 	async open(win, attachment, selection = "", seed) {
-		const existing = this.windows.get(attachment.id);
-		if (existing) {
-			existing.frame.ownerGlobal.focus();
-			if (seed) {
-				if (existing.turn || existing.sideTurns.size) return existing.fail(Error("请在当前回答结束后再发起比较"));
-				existing.selection = selection;
-				await existing.seed(seed);
-				return existing.render();
+		const floating = this.windows.get(attachment.id);
+		const same = this.panel?.attachment.id === attachment.id && this.panel.win === win;
+		const existing = floating || (same && this.panel);
+		if (seed && (existing || this.panel)) {
+			const panel = existing || this.panel;
+			if (panel.turn || panel.sideTurns.size || panel.resolving || panel.starting) {
+				throw Error("请在当前回答结束或资料加载完成后重试。");
 			}
-			existing.selection = selection;
-			return existing.render();
 		}
-		if (!seed && this.panel?.attachment.id === attachment.id && this.panel.win === win) {
-			this.panel.selection = selection;
-			this.panel.render();
-			this.panel.frame.focus();
-			return;
+		if (existing) {
+			if (floating) existing.frame.ownerGlobal.focus();
+			else existing.frame.focus();
+			if (seed) await existing.seed(seed);
+			if (existing.closed) throw Error("问答窗口已关闭，请重试。");
+			existing.selection = selection;
+			existing.render();
+			return true;
 		}
 		this.panel?.close();
 		const panel = new PaperPanel(win, attachment, selection);
 		this.panel = panel;
-		panel.start(this.pending, seed).catch(error => {
-			if (panel.closed) return;
-			if (panel.frame.isConnected) return panel.fail(error);
-			panel.close();
-			win.alert(error.message || String(error));
-		});
+		panel.starting = true;
+		try {
+			await panel.start(this.pending, seed);
+			if (panel.closed && seed) throw Error("问答窗口已关闭，请重试。");
+			return !panel.closed;
+		}
+		catch (error) {
+			if (!panel.closed && panel.frame.isConnected) panel.fail(error);
+			else if (!panel.closed) panel.close();
+			if (seed) throw error;
+			if (!panel.closed) return false;
+			if (!win.closed) win.alert(error.message || String(error));
+			return false;
+		}
+		finally { panel.starting = false; }
 	},
 
 	shutdown() {
@@ -207,10 +216,12 @@ class PaperPanel {
 	async seed(seed) {
 		if (!this.current || seed) this.createSession();
 		if (seed) {
-			if (seed.options?.range === "full") this.current.options = { range: "full" };
+			const session = this.current;
+			if (seed.options?.range === "full") session.options = { range: "full" };
 			this.current.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []) };
-			if (seed.images) await this.save();
-			else await this.add(seed);
+			const saved = seed.images ? await this.save() : await this.add(seed);
+			if (saved === false) throw Error("无法保存问答草稿，请检查本机存储后重试。");
+			if (this.closed || this.current !== session) throw Error("问答已切换，请重试。");
 		}
 	}
 
@@ -237,7 +248,11 @@ class PaperPanel {
 		PaperChat.pending = PaperChat.pending.then(async () => {
 			await IOUtils.makeDirectory(PathUtils.parent(path), { ignoreExisting: true });
 			await IOUtils.writeUTF8(path, snapshot, { tmpPath: path + ".tmp" });
-		}).catch(error => this.fail(error));
+			return true;
+		}).catch(error => {
+			this.fail(error);
+			return false;
+		});
 		return PaperChat.pending;
 	}
 
@@ -340,9 +355,10 @@ class PaperPanel {
 			if (index < 0) sources.push(item);
 			else sources[index] = item;
 		}
-		await this.save();
+		const saved = await this.save();
 		if (!added.length && !request.ids?.includes(this.attachment.parentID)) this.error = "没有找到其他可用文献";
 		this.render();
+		return saved;
 	}
 
 	async navigate(m, session = this.current) {

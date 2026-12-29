@@ -1,4 +1,4 @@
-/* global window, CitationGraph, PaperPanel */
+/* global window, CitationGraph, PaperPanel, PaperChat */
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
 const { join } = require("node:path");
@@ -103,6 +103,12 @@ module.exports = async function readingFlow(browser) {
 	await preview.getByRole("button", { name: "继续精读" }).click();
 	await preview.getByText(/尚无可用的本地 PDF/).waitFor();
 	await preview.getByText("查找可用全文", { exact: true }).click();
+	await page.evaluate(() => PaperChat.windows.set(31, { turn: {}, sideTurns: new Map() }) && true);
+	await preview.getByRole("button", { name: "继续精读" }).click();
+	await preview.getByText(/当前回答结束/).waitFor();
+	assert.ok(await preview.getByRole("button", { name: "继续精读" }).isEnabled());
+	await capture(preview, "busy-retry");
+	await page.evaluate(() => PaperChat.windows.delete(31));
 	await preview.getByRole("button", { name: "继续精读" }).click();
 	await page.waitForFunction(() => window.chatState?.options?.range === "full");
 	const { saved, state, session } = await page.evaluate(() => ({
