@@ -154,8 +154,25 @@ test("reader chat only appears for selected text in the displayed PDF", async t 
 	t.after(() => { delete Zotero.getMainWindow; });
 	const chat = t.mock.method(PaperChat, "open");
 	const buttons = [];
-	const doc = { createElement: () => ({ style: {}, addEventListener(type, fn) { this[type] = fn; } }) };
-	const event = { doc, reader: { itemID: 42 }, append: button => buttons.push(button) };
+	const element = tag => ({
+		tag, style: {},
+		setAttribute(name, value) { this[name] = value; },
+		addEventListener(type, fn) { this[type] = fn; },
+		prepend(node) { this.firstChild = node; },
+		append(node) { this.lastChild = node; }
+	});
+	const doc = { createElement: element, createElementNS: (_, tag) => element(tag) };
+	const event = {
+		doc, reader: { itemID: 42 },
+		append(button) {
+			buttons.push(button);
+			assert.equal(button["data-tabstop"], "1");
+			assert.equal(button.firstChild.tag, "svg");
+			assert.equal(button.firstChild["aria-hidden"], "true");
+			assert.equal(button.className, "toolbar-button wide-button");
+			assert.equal(button.style.width, "100%");
+		}
+	};
 	plugin.renderChatButton(event);
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  Selected text  " } } });
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  " } } });

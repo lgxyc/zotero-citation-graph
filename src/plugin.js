@@ -813,7 +813,26 @@ var CitationGraph = {
 		button.type = "button";
 		button.textContent = "询问 Codex";
 		button.title = "就选中文字提问";
-		button.style.cssText = "width:auto;padding:2px 7px;white-space:nowrap;color:inherit;font:inherit;cursor:pointer";
+		button.className = "toolbar-button wide-button";
+		button.setAttribute("data-tabstop", "1");
+		button.style.width = "100%";
+		button.style.gap = "5px";
+
+		const svgNS = "http://www.w3.org/2000/svg";
+		const icon = doc.createElementNS(svgNS, "svg");
+		icon.setAttribute("aria-hidden", "true");
+		icon.setAttribute("viewBox", "0 0 24 24");
+		icon.setAttribute("width", "15");
+		icon.setAttribute("height", "15");
+		const path = doc.createElementNS(svgNS, "path");
+		path.setAttribute("fill", "none");
+		path.setAttribute("stroke", "currentColor");
+		path.setAttribute("stroke-width", "2");
+		path.setAttribute("stroke-linecap", "round");
+		path.setAttribute("stroke-linejoin", "round");
+		path.setAttribute("d", "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z M7 11h10 M7 15h6 M7 7h8");
+		icon.append(path);
+		button.prepend(icon);
 		button.addEventListener("click", async () => {
 			const win = Zotero.getMainWindow();
 			try {

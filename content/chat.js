@@ -5,6 +5,12 @@
 	const messages = element("messages");
 	const question = element("question");
 	const model = element("model");
+	const toggleSelection = element("toggleSelection");
+	toggleSelection.onclick = () => {
+		toggleSelection.setAttribute("aria-expanded", toggleSelection.getAttribute("aria-expanded") !== "true");
+	};
+	const modelName = document.createElement("span");
+	element("settings").append(modelName);
 	const effort = element("effort");
 	const session = element("session");
 	const edit = element("edit");
@@ -173,17 +179,17 @@
 		heading.textContent = state.selection ? "如何解读这段选文？" : "想从哪里开始读？";
 		box.append(heading);
 		const prompts = state.selection ? [
-			["解释选文", "结合上下文解释这段选文，说明它在论文中的作用。"],
-			["梳理符号", "沿用论文原始记号，逐一解释选文中的符号、定义和假设。"],
-			["翻译为中文", "把这段选文翻译为中文，保留公式和专业术语。"]
+			["scan-text", "解释选文", "结合上下文解释这段选文，说明它在论文中的作用。"],
+			["sigma", "梳理符号", "沿用论文原始记号，逐一解释选文中的符号、定义和假设。"],
+			["languages", "翻译为中文", "把这段选文翻译为中文，保留公式和专业术语。"]
 		] : [
-			["概括主要贡献", "论文解决了什么问题？请结合原文说明主要贡献及其局限。"],
-			["讲解核心方法", "沿用论文的记号，逐步讲解核心方法和关键公式。"],
-			["分析实验结果", "作者如何设计实验？请对照基线和指标，分析结果支持的结论。"]
+			["book-open", "概括主要贡献", "论文解决了什么问题？请结合原文说明主要贡献及其局限。"],
+			["list-tree", "讲解核心方法", "沿用论文的记号，逐步讲解核心方法和关键公式。"],
+			["chart-column", "分析实验结果", "作者如何设计实验？请对照基线和指标，分析结果支持的结论。"]
 		];
-		for (const [label, prompt] of prompts) {
+		for (const [icon, label, prompt] of prompts) {
 			const button = document.createElement("button");
-			button.textContent = label;
+			button.append(element(icon + "Icon").content.cloneNode(true), label);
 			button.title = prompt;
 			button.onclick = () => insertPrompt(prompt);
 			box.append(button);
@@ -502,6 +508,8 @@
 
 	function updateEffort(preferred) {
 		const selected = state.models.find(m => m.id === model.value);
+		modelName.textContent = model.value;
+		element("settings").title = model.value ? "问答设置 · " + model.value : "问答设置";
 		const options = selected?.efforts ?? [];
 		effort.replaceChildren(...options.map(value => new Option(value, value)));
 		effort.value = options.includes(preferred) ? preferred : selected?.defaultEffort || options[0] || "";
@@ -644,8 +652,13 @@
 		element("error").textContent = state.error || "";
 		element("status").textContent = state.busy ? "正在分析论文…"
 			: !state.models.length && !state.error ? "正在连接…" : "";
+		const passage = element("passage");
+		if (passage.textContent !== state.selection) {
+			toggleSelection.setAttribute("aria-expanded", "false");
+			passage.textContent = state.selection;
+		}
 		element("selection").hidden = !state.selection;
-		element("selection").querySelector("blockquote").textContent = state.selection;
+		question.placeholder = state.selection ? "询问选中的内容…" : "询问这篇论文…";
 		showHistory();
 		if (openButton === element("history") && search.value.trim()) search.oninput();
 		element("memory").hidden = !state.memory;

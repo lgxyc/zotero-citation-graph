@@ -34,7 +34,22 @@ async function checkChat(browser) {
 			{ id: "test", efforts: ["low", "high"], defaultEffort: "low" }],
 		preferredModel: "test", preferredEffort: "high"
 	};
+	await page.setViewportSize({ width: 280, height: 530 });
+	await page.emulateMedia({ colorScheme: "dark" });
+	await notify({ ...state, selection: state.selection.repeat(40) });
+	const passage = page.locator("#passage");
+	await passage.waitFor();
+	const folded = await passage.boundingBox();
+	await page.locator("#toggleSelection").press("Enter");
+	assert.ok((await passage.boundingBox()).height > folded.height);
+	assert.ok(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth
+		&& document.querySelector("#send").getBoundingClientRect().bottom <= window.innerHeight));
 	await notify(state);
+	await page.getByText("Selected passage", { exact: true }).waitFor();
+	assert.equal(await page.locator("#toggleSelection").getAttribute("aria-expanded"), "false");
+	assert.equal(await page.locator("#settings").textContent(), "test");
+	await page.emulateMedia({ colorScheme: "light" });
+	await page.setViewportSize({ width: 450, height: 760 });
 	await page.getByRole("button", { name: "解释选文" }).click();
 	assert.match(await page.locator("#question").inputValue(), /选文/);
 	assert.match((await action("draft")).text, /选文/);
