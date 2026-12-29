@@ -4,10 +4,11 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
 
-const source = readFileSync(join(__dirname, "../src/paper-index.js"), "utf8");
+const source = ["resolver", "paper-index", "sources"]
+	.map(name => readFileSync(join(__dirname, "../src/" + name + ".js"), "utf8")).join("\n");
 
 function fixture(pages) {
-	const attachment = { id: 3, libraryID: 1, key: "SAMPLE01", attachmentHash: "original" };
+	const attachment = { id: 3, libraryID: 1, key: "SAMPLE01", attachmentHash: "original", getField: () => "" };
 	const cache = new Map();
 	const IOUtils = {
 		exists: async path => cache.has(path),
@@ -18,6 +19,7 @@ function fixture(pages) {
 	const Zotero = {
 		getMainWindow: () => ({ IOUtils, PathUtils: { join, profileDir: "profile" } }),
 		debug() {},
+		Date: { strToDate: () => ({}) },
 		PDFWorker: {
 			async getFullText(id, order) {
 				assert.equal(id, attachment.id);
@@ -30,60 +32,60 @@ function fixture(pages) {
 			}
 		}
 	};
-	const start = () => vm.runInNewContext(source + "\nPaperIndex", { Zotero });
+	const start = () => vm.runInNewContext(source + "\n({ Sources, PaperIndex })", { Zotero });
 	return { attachment, cache, start, worker: Zotero.PDFWorker };
 }
 
 test("retrieval ranks English and Chinese pages and preserves physical page numbers", async () => {
 	const pages = [...Array(7).fill("intro"), "Kernel method", "数据分析", "conclusion"];
 	const { attachment, start } = fixture(pages);
-	const index = start();
-	const result = await index.context(attachment, "KERNEL 和数据分析", false);
+	const { Sources } = start();
+	const result = (await Sources.context(attachment, "KERNEL 和数据分析")).paper;
 	assert.match(result, /\[p\. 8\]\nKernel method\n\n\[p\. 9\]\n数据分析/);
 	assert.doesNotMatch(result, /conclusion/);
-	assert.match(await index.context(attachment, "", true), /\[p\. 10\]\nconclusion/);
+	assert.match((await Sources.context(attachment, "", { range: "full" })).paper, /\[p\. 10\]\nconclusion/);
 });
 
 test("blank covers and trailing pages survive PDFWorker trimming", async () => {
 	const { attachment, start } = fixture(["", "", "A", "", "B", ""]);
-	const index = start();
-	assert.equal(await index.context(attachment, "", true), "[p. 3]\nA\n\n[p. 5]\nB");
-	assert.equal(await index.pageCount(attachment), 6);
+	const { Sources, PaperIndex } = start();
+	assert.equal((await Sources.context(attachment, "", { range: "full" })).paper, "[p. 3]\nA\n\n[p. 5]\nB");
+	assert.equal(await PaperIndex.pageCount(attachment), 6);
 });
 
 test("the profile cache survives reloads and rebuilds on damaged JSON or replaced PDF", async () => {
 	const pages = ["first"];
 	const { attachment, start, cache, worker } = fixture(pages);
-	await start().context(attachment, "", true);
+	await start().Sources.context(attachment, "", { range: "full" });
 	const extract = worker.getFullText;
 	worker.getFullText = () => assert.fail("unexpected extraction");
-	assert.match(await start().context(attachment, "", true), /first/);
+	assert.match((await start().Sources.context(attachment, "", { range: "full" })).paper, /first/);
 	worker.getFullText = extract;
 	cache.set([...cache.keys()][0], "{");
-	assert.equal(await start().pageCount(attachment), 1);
+	assert.equal(await start().PaperIndex.pageCount(attachment), 1);
 	pages[0] = "replacement";
 	attachment.attachmentHash = "changed";
-	assert.match(await start().context(attachment, "", true), /replacement/);
+	assert.match((await start().Sources.context(attachment, "", { range: "full" })).paper, /replacement/);
 });
 
 test("missing or scanned PDFs fail clearly without caching failed work", async () => {
 	const pages = [""];
 	const { attachment, start, cache } = fixture(pages);
-	const index = start();
-	await assert.rejects(index.context(attachment, "", true), /OCR/);
+	const { Sources } = start();
+	await assert.rejects(Sources.context(attachment, "", { range: "full" }), /OCR/);
 	attachment.attachmentHash = null;
-	await assert.rejects(index.context(attachment, "", true), /下载/);
+	await assert.rejects(Sources.context(attachment, "", { range: "full" }), /下载/);
 	assert.equal(cache.size, 0);
 });
 
 test("screenshot pages take priority within the six-page budget and scans allow image questions", async () => {
 	const { attachment, start } = fixture([...Array(8).fill("intro"), "chart"]);
-	const context = await start().context(attachment, "intro", false, [9, null]);
+	const context = (await start().Sources.context(attachment, "intro", { imagePages: [9, null] })).paper;
 	assert.match(context, /\[p\. 9\]\nchart/);
 	assert.doesNotMatch(context, /\[p\. 6\]/);
 	const scan = fixture(["", ""]);
-	const index = scan.start();
-	assert.equal(await index.context(scan.attachment, "chart", false, [null]), "");
-	assert.equal(await index.pageCount(scan.attachment), 2);
-	await assert.rejects(index.context(scan.attachment, "chart", true), /OCR/);
+	const { Sources, PaperIndex } = scan.start();
+	assert.equal((await Sources.context(scan.attachment, "chart", { imagePages: [null] })).paper, "");
+	assert.equal(await PaperIndex.pageCount(scan.attachment), 2);
+	await assert.rejects(Sources.context(scan.attachment, "chart", { range: "full" }), /OCR/);
 });

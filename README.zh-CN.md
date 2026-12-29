@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/citation-graph.svg" width="100%" alt="Zotero Citation Graph">
+  <img src="assets/citation-graph.svg" width="100%" alt="Zotero Research Workspace">
 </p>
 
 <p align="center"><strong>从一篇论文出发，在 Zotero 里追踪相关文献、共同作者和研究脉络。</strong></p>
@@ -9,18 +9,18 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#接入-ai-助手">接入 AI 助手</a> ·
   <a href="docs/guide.zh-CN.md">使用指南</a> ·
-  <a href="https://github.com/lgxyc/zotero-citation-graph/releases/latest">下载</a>
+  <a href="https://github.com/lgxyc/zotero-research-workspace/releases/latest">下载</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/lgxyc/zotero-citation-graph/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgxyc/zotero-citation-graph?logo=github&amp;color=8250df"></a>
+  <a href="https://github.com/lgxyc/zotero-research-workspace/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/lgxyc/zotero-research-workspace?logo=github&amp;color=8250df"></a>
   <a href="manifest.json"><img alt="Zotero 7 to 10" src="https://img.shields.io/badge/Zotero-7–10-cc2936?logo=zotero&amp;logoColor=white"></a>
-  <a href="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lgxyc/zotero-citation-graph/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/lgxyc/zotero-citation-graph/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/lgxyc/zotero-citation-graph/total?color=087e8b"></a>
+  <a href="https://github.com/lgxyc/zotero-research-workspace/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lgxyc/zotero-research-workspace/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/lgxyc/zotero-research-workspace/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/lgxyc/zotero-research-workspace/total?color=087e8b"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e89a26"></a>
 </p>
 
-**Zotero Citation Graph** 把 Zotero 中的“相关条目”画成一张交互式文献图谱。选中一篇论文，看看哪些作者连接了不同研究方向，再从侧栏打开下一篇 PDF。图谱在本地运行，无需 AI 账号、Python 环境或云服务。
+**文献工作台（Zotero Research Workspace）** 把 Zotero 中的“相关条目”画成一张交互式文献图谱。选中一篇论文，看看哪些作者连接了不同研究方向，再从侧栏打开下一篇 PDF。图谱在本地运行，无需 AI 账号、Python 环境或云服务。
 
 ![示例文库中的 12 篇论文、3 位共同作者和阅读状态标记](assets/sample-library.png)
 
@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-citation-graph-0.4.0.xpi)**。只看图谱，下载这一个文件就够了。
+1. **[下载 Zotero 插件（.xpi）](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/zotero-citation-graph-0.4.0.xpi)**。从源码构建时，安装包为 `build/zotero-research-workspace-<版本号>.xpi`。
 2. 在 Zotero 桌面版打开“工具 → 插件”，点击齿轮，选择“从文件安装插件”，打开刚下载的 XPI。如果旧版沿用原作者的插件 ID，请先停用旧版。从本仓库发布页安装的版本可直接升级。
 3. 选中一个分类，点击搜索框旁的“文献图谱”。也可以只选几篇论文，右键打开图谱。
 
@@ -55,7 +55,7 @@ Zotero 条目侧栏和图谱的“文献”页均按发表年份将较早的关�
 
 ### 让阅读状态符合自己的习惯
 
-假设你每周五参加读书会，想把“读书会”分类里带有 `review` 标签的论文标出来。在“设置 → 文献图谱 → 阅读状态”里新增“周五讨论”，选一个紫色外圈，添加分类和标签两个条件，选择“全部条件”。把这条规则移到“已读”上方，已经读过但还要讨论的论文也会显示紫圈。
+假设你每周五参加读书会，想把“读书会”分类里带有 `review` 标签的论文标出来。在“设置 → 文献工作台 → 阅读状态”里新增“周五讨论”，选一个紫色外圈，添加分类和标签两个条件，选择“全部条件”。把这条规则移到“已读”上方，已经读过但还要讨论的论文也会显示紫圈。
 
 如果希望显示多个状态，可启用多状态匹配，用分段色环同时标出。保存后刷新图谱即可。规则只改变图谱上的显示，不会修改文献。[了解规则优先级、默认状态与配置分享](docs/guide.zh-CN.md)
 
@@ -65,10 +65,10 @@ Zotero 条目侧栏和图谱的“文献”页均按发表年份将较早的关�
 
 | 想做什么 | 下载 | 使用方式 |
 | --- | --- | --- |
-| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
-| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [操作指南](toolkit/.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
-| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/link-paper-0.4.0.zip) | 先[预览匹配结果](toolkit/.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
-| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-citation-graph/releases/download/v0.4.0/mineru-0.4.0.zip) | [另行安装 MinerU](toolkit/.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
+| 让 AI 访问 Zotero 文库 | [Zotero MCP 服务端](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/zotero-mcp-server-0.17.3.zip) | [连接服务端](.agents/mcp/zotero-mcp/README.md)，提供检索、题录、附件和笔记工具。 |
+| 让 AI 学会使用这些工具 | [Zotero MCP Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/zotero-mcp-0.4.0.zip) | [操作指南](toolkit/.agents/skills/zotero-mcp/README.md)帮助 AI 确认条目、核对来源，并按授权修改文库。 |
+| 从 PDF 中找出直接引用 | [Link Paper Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/link-paper-0.4.0.zip) | 先[预览匹配结果](toolkit/.agents/skills/link-paper/README.md)，确认后再写入 Zotero 双向关联。 |
+| 核对扫描页、表格或公式 | [MinerU Skill](https://github.com/lgxyc/zotero-research-workspace/releases/download/v0.4.0/mineru-0.4.0.zip) | [另行安装 MinerU](toolkit/.agents/skills/mineru/README.md)，解析文档并定位原文页码或内容块。 |
 
 <details>
 <summary><strong>连接 Zotero MCP 服务端</strong></summary>
@@ -93,6 +93,8 @@ zotero-mcp --help
   }
 }
 ```
+
+本仓库构建的服务端可用 `ZOTERO_LOCAL_PORT` 指定 Zotero 本地 API 端口，默认值为 `23119`。各端口单独保存本地授权。
 
 这份配置关闭了本地写入。AI 客户端仍能接收查询返回的文库内容。重启客户端后，可以试着让它按题名查找一篇论文，列出父条目下的 PDF。
 
@@ -122,17 +124,19 @@ npm ci
 npm run verify
 ```
 
+开发预览和离线回归使用虚构文库。用户要求真实验收时，由未参与实现的独立子代理执行[固定论文验收](CONTRIBUTING.md#real-paper-checks)并单独提交证据。优先使用隔离桌面。当前 macOS 脚本会占用前台，运行前须获明确同意，重启日常 Zotero 也须获明确同意。`npm run test:real` 在隔离的 Zotero 中通过界面导入缓存的 Attention Is All You Need v7 和 BERT v2，逐次校验 SHA-256。共同作者检查额外导入固定的 Tensor2Tensor 书目，不下载第三份 PDF。真实文本问答、截图问答和翻译使用本机已登录的 Codex 账户并消耗额度。
+
 安装包生成在 `build/` 目录。详见[架构说明](docs/ARCHITECTURE.md)、[贡献指南](CONTRIBUTING.md)和[安全问题反馈](SECURITY.md)。
 
 ## 后续方向
 
-欢迎讨论英文插件界面，以及如何同时展示发表先后和已核实的引用方向。你可以[提交使用场景](https://github.com/lgxyc/zotero-citation-graph/issues/new/choose)，或查看[更新日志](CHANGELOG.md)。
+欢迎讨论英文插件界面，以及如何同时展示发表先后和已核实的引用方向。你可以[提交使用场景](https://github.com/lgxyc/zotero-research-workspace/issues/new/choose)，或查看[更新日志](CHANGELOG.md)。
 
 本项目基于 [Zotero Citation Graph](https://github.com/julianschelb/zotero-citation-graph) 继续开发。
 
 ## 在 Zotero 中询问 Codex
 
-安装支持隔离工具会话的 Codex CLI，运行 `codex login` 并用 ChatGPT 登录。在文库或图谱中选中论文，或打开 PDF，点击右侧竖栏的 **ChatGPT** 图标展开对话。再次点击可返回条目详情。图谱详情和阅读器工具栏中的 **Codex** 按钮也能打开同一面板。也可以选中 PDF 文字后点击 **询问 Codex**。图谱使用首个可用的本地 PDF，阅读器使用正在显示的附件。
+安装支持隔离工具会话的 Codex CLI，运行 `codex login` 并用 ChatGPT 登录。在文库或图谱中选中论文，或打开 PDF，点击右侧竖栏的 **ChatGPT** 图标展开对话。再次点击可返回条目详情。图谱详情中的 **Codex** 按钮也能打开同一面板。也可以选中 PDF 文字后点击 **询问 Codex**。图谱使用首个可用的本地 PDF，阅读器使用正在显示的附件。
 
 输入问题后按 Enter 发送，按 Shift + Enter 换行。打开输入框中的设置可选择模型、推理强度和全文模式。默认按关键词检索最多六页，全文模式会发送整篇提取的文本。扫描件的全文检索需要先做 OCR。超长文档可能超过模型的上下文限制。点击回答中的 `[p. 3]` 可跳到 PDF 第三个物理页。若该页能唯一匹配引用的原文，阅读器会滚动到对应段落，短暂高亮原句，约三秒后消退。高亮不会写入批注。旧引用只有页码，或原文无法唯一匹配时，仅跳到对应页。
 

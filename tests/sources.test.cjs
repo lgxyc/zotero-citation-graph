@@ -152,6 +152,25 @@ test("long documents get a bounded query-specific excerpt for each paper", async
 	}
 });
 
+test("selections cite only a unique page after normalization", async () => {
+	const { api, main, pages } = fixture();
+	pages[0] = "Ｎｅｗ  algorithm and new algorithm";
+	const read = () => api.context(main, "", { range: "selection", selection: "new algorithm" });
+	assert.equal((await read()).paper, "[选文]\nnew algorithm");
+	pages[2] = "Methods";
+	assert.equal((await read()).paper, "[p. 1]\nnew algorithm");
+	pages[0] = "Cover";
+	assert.equal((await read()).paper, "[选文]\nnew algorithm");
+});
+
+test("excerpts keep the earliest best window, including empty queries", async () => {
+	const { api, main, pages } = fixture();
+	pages[0] = "river " + "x ".repeat(130) + "first river basin " + "y ".repeat(130) + "second river basin";
+	const read = async query => (await api.context(main, query)).sources[0].excerpts[0].text;
+	assert.match(await read("river basin"), /first river basin/);
+	assert.equal(await read(""), pages[0].slice(0, 240));
+});
+
 test("quoted evidence must occur on the retrieved page of the named source", async () => {
 	const { api, main } = fixture();
 	const result = await api.context(main, "", { keys: ["FILE1"], range: "full" });

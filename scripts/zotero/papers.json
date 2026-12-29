@@ -1,0 +1,154 @@
+{
+  "1706.03762v7": {
+    "source": "https://api.datacite.org/dois/10.48550/arxiv.1706.03762",
+    "title": "Attention Is All You Need",
+    "date": "2017",
+    "DOI": "10.48550/arxiv.1706.03762",
+    "creators": [
+      {
+        "firstName": "Ashish",
+        "lastName": "Vaswani",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Noam",
+        "lastName": "Shazeer",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Niki",
+        "lastName": "Parmar",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Jakob",
+        "lastName": "Uszkoreit",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Llion",
+        "lastName": "Jones",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Aidan N.",
+        "lastName": "Gomez",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Lukasz",
+        "lastName": "Kaiser",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Illia",
+        "lastName": "Polosukhin",
+        "creatorType": "author"
+      }
+    ],
+    "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+  },
+  "1810.04805v2": {
+    "source": "https://api.datacite.org/dois/10.48550/arxiv.1810.04805",
+    "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+    "date": "2018",
+    "DOI": "10.48550/arxiv.1810.04805",
+    "creators": [
+      {
+        "firstName": "Jacob",
+        "lastName": "Devlin",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Ming-Wei",
+        "lastName": "Chang",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Kenton",
+        "lastName": "Lee",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Kristina",
+        "lastName": "Toutanova",
+        "creatorType": "author"
+      }
+    ],
+    "sha256": "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e"
+  },
+  "1803.07416v1": {
+    "source": "https://api.datacite.org/dois/10.48550/arxiv.1803.07416",
+    "title": "Tensor2Tensor for Neural Machine Translation",
+    "date": "2018",
+    "DOI": "10.48550/arxiv.1803.07416",
+    "creators": [
+      {
+        "firstName": "Ashish",
+        "lastName": "Vaswani",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Samy",
+        "lastName": "Bengio",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Eugene",
+        "lastName": "Brevdo",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Francois",
+        "lastName": "Chollet",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Aidan N.",
+        "lastName": "Gomez",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Stephan",
+        "lastName": "Gouws",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Llion",
+        "lastName": "Jones",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Łukasz",
+        "lastName": "Kaiser",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Nal",
+        "lastName": "Kalchbrenner",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Niki",
+        "lastName": "Parmar",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Ryan",
+        "lastName": "Sepassi",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Noam",
+        "lastName": "Shazeer",
+        "creatorType": "author"
+      },
+      {
+        "firstName": "Jakob",
+        "lastName": "Uszkoreit",
+        "creatorType": "author"
+      }
+    ],
+    "metadataOnly": true
+  }
+}

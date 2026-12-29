@@ -1,10 +1,10 @@
-# Zotero Citation Graph user guide
+# Zotero Research Workspace user guide
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.md)
 
 ## Review and import papers
 
-Select a writable library or collection. Open **Tools → Literature Graph → Review and Import Papers**. Paste text containing DOIs, arXiv identifiers or URLs and click **查询并预览**. To look up existing records, select them before opening the dialog and click **加入所选文献的 DOI**. Each batch accepts up to 100 entries. Zotero search translators look up identifiers online. Other HTTP and HTTPS links become webpage records with editable titles. The plugin does not fetch those pages.
+Select a writable library or collection. Open **Tools → Zotero Research Workspace → Review and Import Papers**. Paste text containing DOIs, arXiv identifiers or URLs and click **查询并预览**. To look up existing records, select them before opening the dialog and click **加入所选文献的 DOI**. Each batch accepts up to 100 entries. Zotero search translators look up identifiers online. Other HTTP and HTTPS links become webpage records with editable titles. The plugin does not fetch those pages.
 
 For journal articles and conference papers, enter one title per line and enable the Crossref checkbox. This sends every nonempty line without an identifier or URL to Crossref and displays up to three matches per line. Remove unrelated text before searching.
 
@@ -115,7 +115,7 @@ Blank translations are retried once. Unchanged paragraphs on the same page can b
 
 ## Reading status
 
-In Zotero, open **Settings → 文献图谱 → 阅读状态**. The initial rules draw a green ring for the tag `已读` and an orange ring for `正在阅读`. All other papers default to `未读` with no marker. Add, remove or reorder states, edit their names, icons and colors, and choose a ring, fill or no marker. Click **保存阅读设置** to save, then **刷新** in the graph. The rules stay on this computer and leave Zotero items unchanged.
+In Zotero, open **Settings → 文献工作台 → 阅读状态**. The initial rules draw a green ring for the tag `已读` and an orange ring for `正在阅读`. All other papers default to `未读` with no marker. Add, remove or reorder states, edit their names, icons and colors, and choose a ring, fill or no marker. Click **保存阅读设置** to save, then **刷新** in the graph. The rules stay on this computer and leave Zotero items unchanged.
 
 Click **新增状态** to add a state. The preview updates as you edit the name, icon and node marker. You can use an emoji as the icon. The first condition already checks for an exact tag match. Enter the tag name, or change **依据** to **条目字段** (item field) to match a field instead. For example, select Title from the menu, choose **包含** (contains) and enter a keyword. The advanced option accepts a custom Zotero field name.
 

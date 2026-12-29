@@ -11,6 +11,7 @@ import time
 import zipfile
 
 import daily_profile
+import real
 import run
 
 BINARY = Path("/Applications/Zotero.app/Contents/MacOS/zotero")
@@ -199,6 +200,9 @@ def main():
         restamp(root / "merged.xpi", candidate, commit=commit)
         probe = Path("scripts/zotero/probe.js").resolve()
         run.run(str(BINARY), candidate, root, probe)
+        evidence = Path("build/real-e2e") / f"{commit}-{time.time_ns()}"
+        print("Real-paper checks:", evidence.resolve(), flush=True)
+        real.check(str(BINARY), candidate, evidence)
         require(target.read_bytes() == baseline.read_bytes(), "Installed XPI changed before delivery")
         close_zotero()
         install(profile, candidate, baseline, commit)

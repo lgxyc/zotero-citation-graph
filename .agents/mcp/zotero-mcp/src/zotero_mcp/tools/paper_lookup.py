@@ -28,7 +28,7 @@ def _citation_key_matches(data: dict, query: str) -> bool:
     )
 
 
-def _candidate(item: dict, matched_by: list[str]) -> dict:
+def _candidate(item: dict, matched_by: set[str]) -> dict:
     data = item.get("data", {})
     key = item.get("key", "")
     tags = sorted(
@@ -79,23 +79,19 @@ def lookup_paper(query: str, *, ctx: Context) -> dict:
 def match_items(items: list[dict], query: str) -> dict:
     """Match a supplied snapshot of the active library by exact identifiers or title."""
     evidence: dict[str, set[str]] = defaultdict(set)
-    by_key = {item.get("key"): item for item in items if item.get("key")}
-    doi = normalize_doi(query)
-    explicit_key = query[4:].strip() if query.lower().startswith("key:") else None
-    explicit_citekey = query.split(":", 1)[1].strip() if query.lower().startswith("citekey:") else None
-
-    if doi:
+    if query.lower().startswith("key:"):
+        evidence[query[4:].strip()].add("item_key")
+    elif doi := normalize_doi(query):
+        doi = doi.casefold()
         for item in items:
             item_doi = normalize_doi(item.get("data", {}).get("DOI", ""))
-            if item_doi and item_doi.casefold() == doi.casefold():
+            if item_doi and item_doi.casefold() == doi:
                 evidence[item["key"]].add("doi")
-    elif explicit_key is not None:
-        if explicit_key in by_key:
-            evidence[explicit_key].add("item_key")
-    elif explicit_citekey is not None:
-        if explicit_citekey:
+    elif query.lower().startswith("citekey:"):
+        citekey = query[8:].strip()
+        if citekey:
             for item in items:
-                if _citation_key_matches(item.get("data", {}), explicit_citekey):
+                if _citation_key_matches(item.get("data", {}), citekey):
                     evidence[item["key"]].add("citation_key")
     else:
         title_key = normalize_paper_title(query)
@@ -110,11 +106,11 @@ def match_items(items: list[dict], query: str) -> dict:
             if _citation_key_matches(data, query):
                 evidence[key].add("citation_key")
 
-    candidates = [
-        _candidate(by_key[key], sorted(matches))
-        for key, matches in evidence.items()
-        if key in by_key
-    ]
+    # Keep the last record for each matched key, even for repeated snapshot entries.
+    matched = {}
+    if evidence:
+        matched = {key: item for item in items if (key := item.get("key")) and key in evidence}
+    candidates = [_candidate(item, evidence[key]) for key, item in matched.items()]
     candidates.sort(key=lambda candidate: (candidate["title"].casefold(), candidate["item_key"]))
     active = _client.get_active_library()
     library_id = active.get("library_id") or os.environ.get("ZOTERO_LIBRARY_ID")

@@ -24,3 +24,5 @@ Enable the local API in Zotero Desktop under Settings → Advanced. Configure th
 Pass a DOI, complete title, `key:XXXXXXXX` or `citekey:Name2024` to `zotero_lookup_paper`. Title matching normalizes Unicode, case and whitespace. Each candidate includes the item key, title, DOI, tags and matching fields. Pass the parent key to `zotero_get_item_children` to list attachments and notes.
 
 See [LICENSE](LICENSE) for redistribution terms.
+
+Set `ZOTERO_LOCAL_PORT` to the local API port (default `23119`). Saved local authorizations are scoped to that port. A different port requires its own authorization.

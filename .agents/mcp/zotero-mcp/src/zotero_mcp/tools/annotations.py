@@ -199,7 +199,7 @@ def _create_note_via_connector(item_key, parent_title, html_content, tags):
     """
     if not _utils.is_local_mode():
         return None
-    port = os.getenv("ZOTERO_LOCAL_PORT", "23119")
+    port = _client._local_port()
     payload = {
         "items": [
             {
@@ -338,7 +338,7 @@ def list_annotations(
                         process_annotation,
                     )
 
-                    bibtex = ZoteroBetterBibTexAPI()
+                    bibtex = ZoteroBetterBibTexAPI(port=_client._local_port())
 
                     if bibtex.is_zotero_running():
                         citation_key = parent["data"].get("citationKey") or None

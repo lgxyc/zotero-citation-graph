@@ -3,11 +3,29 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-test("sliced force settling preserves all 180 steps and reuses only matching numeric inputs", async () => {
+function loadGraph() {
 	const source = fs.readFileSync("content/graph.js", "utf8");
-	const graph = vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
+	return vm.runInNewContext(source.replace("const page = mode", "return Full; const page = mode"), {
 		location: { hash: "" }, MessageChannel, performance, d3: { randomLcg: () => () => 0.5 }
 	});
+}
+
+test("label spacing uses the upper label’s height and preserves separated pairs", () => {
+	const graph = loadGraph();
+	graph.W = graph.H = 500;
+	for (const reverse of [false, true]) {
+		const top = { x: 0, y: 0, labelWidth: 80, boxHeight: 40 };
+		const bottom = { x: 0, y: 36, labelWidth: 100, boxHeight: 20 };
+		const far = { ...bottom, y: 100 };
+		graph.spaceLabels(reverse ? [bottom, top, far] : [top, bottom, far]);
+		assert.equal(top.y, -5.1);
+		assert.equal(bottom.y, 41.1);
+		assert.equal(far.y, 100);
+	}
+});
+
+test("sliced force settling preserves all 180 steps and reuses only matching numeric inputs", async () => {
+	const graph = loadGraph();
 	let key, saved, ticks = 0;
 	graph.host = {
 		saveLayout(input, result) { key = input; saved = structuredClone(result); },

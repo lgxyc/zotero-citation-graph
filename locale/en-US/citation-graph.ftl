@@ -1,8 +1,8 @@
-# Literature Graph — English strings (Fluent). Zotero registers this file automatically.
+# Zotero Research Workspace — English strings (Fluent). Zotero registers this file automatically.
 
 ## Tools menu
 citation-graph-tools-submenu =
-    .label = Literature Graph
+    .label = Zotero Research Workspace
 citation-graph-menu-open-selection =
     .label = Show Graph for Selected Collection or Library
 citation-graph-menu-import =
@@ -10,7 +10,7 @@ citation-graph-menu-import =
 citation-graph-menu-open-items =
     .label = Show Graph for Selected Items
 citation-graph-menu-preferences =
-    .label = Literature Graph Settings…
+    .label = Zotero Research Workspace Settings…
 
 ## Collection and item context menus
 citation-graph-collection-open =

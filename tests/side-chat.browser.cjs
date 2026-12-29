@@ -1,7 +1,6 @@
 /* global document, window */
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
-const { chromium } = require("playwright");
 
 async function checkSideChat(browser) {
 	const page = await browser.newPage({ viewport: { width: 920, height: 700 } });
@@ -168,11 +167,5 @@ async function checkSideChat(browser) {
 	assert.deepEqual(errors, []);
 }
 
-chromium.launch().then(async browser => {
-	try {
-		await checkSideChat(browser);
-	}
-	finally {
-		await browser.close();
-	}
-});
+module.exports = checkSideChat;
+if (require.main === module) require("./browser.cjs")(checkSideChat);

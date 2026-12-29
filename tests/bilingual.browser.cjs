@@ -1,6 +1,5 @@
 /* global window, document */
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright");
 
 async function checkReader(browser) {
 	const page = await browser.newPage({ viewport: { width: 310, height: 520 }, colorScheme: "dark" });
@@ -134,11 +133,5 @@ async function checkReader(browser) {
 	assert.deepEqual(errors, []);
 }
 
-chromium.launch().then(async browser => {
-	try {
-		await checkReader(browser);
-	}
-	finally {
-		await browser.close();
-	}
-});
+module.exports = checkReader;
+if (require.main === module) require("./browser.cjs")(checkReader);

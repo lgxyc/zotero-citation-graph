@@ -705,7 +705,7 @@
 		appearance() {
 			const { arrows, opacity, width } = this.settings;
 			const key = document.getElementById("paper-key");
-			const caption = arrows && this.paperLinks.some(link => link.directed) ? "较早 → 较晚" : "关联文献";
+			const caption = arrows && this.links.some(link => link.directed) ? "较早 → 较晚" : "关联文献";
 			if (key.textContent !== caption) key.textContent = caption;
 			this.svg.style("--text-opacity", 1 - opacity / 100).style("--line-width", width + "px");
 			this.linkSel.attr("marker-end", function (link) {
@@ -734,7 +734,7 @@
 			const year = this.years[index];
 			this.scrub.value = index;
 			this.el.year.textContent = year === Infinity ? "年份未知" : year + " 年";
-			const visible = new Set(this.papers.filter(n => (n.year || Infinity) <= year));
+			const visible = new Set(this.nodes.filter(n => (n.year || Infinity) <= year));
 			for (const a of this.drawAuthors) if (a.papers.filter(n => visible.has(n)).length >= 2) visible.add(a);
 			this.nodeSel.classed("future", n => !visible.has(n))
 				.classed("new-year", n => !n.papers && (n.year || Infinity) === year);
@@ -814,7 +814,7 @@
 		},
 
 		async setGraph(graph) {
-			const pinnedID = this.state.pinned ? this.state.pinned.id : null;
+			const pinnedID = this.state.pinned?.id;
 			const oldPos = new Map(this.nodes.map(n => [n.id, { x: n.x, y: n.y }]));
 			if (!this.graph) {
 				let saved;
@@ -831,6 +831,7 @@
 				return { ...n, venueInfo: venue, label: paperLabel(n, venue.label), ...oldPos.get(n.id) };
 			});
 			this.byID = new Map(this.nodes.map(n => [n.id, n]));
+			this.byGroup = d3.group(this.nodes, n => n.group);
 			for (const id of this.state.comparison || []) {
 				if (!this.byID.has(id)) this.state.comparison.delete(id);
 			}
@@ -839,8 +840,7 @@
 			this.el.search.disabled = false;
 			this.filters = PaperFilters.mount(document.getElementById("facets"), this.nodes,
 				() => this.paint(), document.getElementById("year-layout"), this.el.search);
-			this.state.pinned = pinnedID ? this.byID.get(pinnedID) || null : null;
-			this.state.active = this.state.pinned;
+			this.state.pinned = this.byID.get(pinnedID) || null;
 			this.state.hidden = new Set([...this.state.hidden].filter(g => graph.groups.some(x => x.name === g)));
 			this.el.notice.hidden = true;
 			this.renderLegend();
@@ -853,21 +853,21 @@
 		renderHeader() {
 			const g = this.graph;
 			document.getElementById("author-key").hidden = !this.drawAuthors.length;
-			document.getElementById("paper-key").hidden = !this.paperLinks.length;
+			document.getElementById("paper-key").hidden = !this.links.length;
 			const scopes = this.el.scopes;
 			scopes.replaceChildren(...(g.choices || [{ name: g.name }]).map(option => new Option(option.name, option.key)));
 			if (g.current) scopes.value = g.current;
 			scopes.title = g.name;
-			this.el.sub.textContent = [this.papers.length + " 篇文献",
+			this.el.sub.textContent = [this.nodes.length + " 篇文献",
 				...(this.drawAuthors.length ? [this.drawAuthors.length + " 位共同作者"] : [])].join("\u2003");
 		},
 
 		renderLegend() {
 			const legend = d3.select(this.el.legend).html("");
-			const multiple = new Set(this.nodes.map(n => n.group)).size > 1;
+			const multiple = this.byGroup.size > 1;
 			this.el.legend.hidden = !multiple;
 			for (const c of multiple ? this.graph.groups : []) {
-				const n = this.nodes.filter(x => x.group === c.name).length;
+				const n = this.byGroup.get(c.name)?.length;
 				if (!n) continue;
 				legend.append("button").attr("class", "chip").attr("aria-pressed", this.state.hidden.has(c.name) ? "false" : "true").style("--c", c.color).attr("title", c.name)
 					.html(`<span class="dot"></span><span class="legend-name">${esc(c.name)}</span><span class="n">${n}</span>`)
@@ -894,9 +894,8 @@
 			this.el.excerptTab.disabled = false;
 			this.svg.attr("aria-label", timeline ? "文献时间线" : "文献关系图");
 			this.el.forces.disabled = timeline;
-			const papers = this.nodes;
 			const enabled = document.getElementById("shared").checked;
-			this.authors = sharedAuthors(papers).sort((a, b) => b.papers.length - a.papers.length || a.label.localeCompare(b.label));
+			this.authors = sharedAuthors(this.nodes).sort((a, b) => b.papers.length - a.papers.length || a.label.localeCompare(b.label));
 			const chosen = this.authors.find(a => a.id === this.state.authorID);
 			this.state.authorID = chosen?.id || null;
 			const filter = document.getElementById("author-filter");
@@ -907,20 +906,16 @@
 			const clear = document.getElementById("clear-author");
 			clear.hidden = !chosen;
 			if (chosen) clear.textContent = chosen.label + "\u2003×";
-			this.papers = papers;
-			this.years = [...new Set(this.papers.map(n => n.year || Infinity))].sort((a, b) => a - b);
+			this.years = [...new Set(this.nodes.map(n => n.year || Infinity))].sort((a, b) => a - b);
 			this.scrub.max = this.years.length;
 			this.scrub.value = this.years.length;
 			this.scrub.disabled = !this.years.length;
 			this.drawAuthors = enabled ? this.authors : [];
 			this.el.animate.disabled = this.years.length < 2;
 			this.updateFilterScope();
-			const visible = new Set(this.papers);
-			this.paperLinks = this.links.filter(l => visible.has(l.source) && visible.has(l.target));
 			const authorship = this.drawAuthors.flatMap(source => source.papers.map(target => ({ source, target, directed: false })));
-			const vn = this.drawNodes = [...this.papers, ...this.drawAuthors];
-			const vl = this.drawLinks = [...this.paperLinks, ...authorship];
-			if (!visible.has(this.state.pinned)) this.state.pinned = null;
+			const vn = this.drawNodes = [...this.nodes, ...this.drawAuthors];
+			const vl = this.drawLinks = [...this.links, ...authorship];
 			this.state.active = this.state.pinned;
 			this.renderHeader();
 			if (editing !== this.el.panel) this.renderPanel(this.state.pinned);
@@ -966,7 +961,7 @@
 			this.nodeSel.select("title").text(n => n.label + " · " + n.papers.length + " 篇文献");
 			this.nodeSel.attr("aria-label", n => n.papers ? n.label : readingTitle(n));
 			this.svg.classed("timeline", timeline)
-				.classed("dense", this.paperLinks.length > 3 * this.papers.length);
+				.classed("dense", this.links.length > 3 * this.nodes.length);
 			this.style();
 			const positioned = this.layout();
 			this.sim.on("tick", () => this.tick()).on("end", () => {
@@ -1023,7 +1018,7 @@
 				this.gAxis.selectAll("*").remove();
 				return;
 			}
-			if (this.settings.layout === "timeline") { this.layoutTimeline(this.papers); return; }
+			if (this.settings.layout === "timeline") { this.layoutTimeline(); return; }
 			this.gLanes.selectAll("*").remove();
 			this.gAxis.selectAll("*").remove();
 			const { distance, attraction, repulsion, center } = this.settings;
@@ -1119,10 +1114,11 @@
 					const a = nodes[i];
 					for (let j = i + 1; j < nodes.length; j++) {
 						const b = nodes[j];
-						const dx = a.x - b.x, dy = a.y - b.y;
-						const x = (a.labelWidth + b.labelWidth) / 2 + 14 - Math.abs(dx);
+						const dy = a.y - b.y;
 						const y = (dy < 0 ? a : b).boxHeight + 6 - Math.abs(dy);
-						if (x <= 0 || y <= 0) continue;
+						if (y <= 0) continue;
+						const x = (a.labelWidth + b.labelWidth) / 2 + 14 - Math.abs(a.x - b.x);
+						if (x <= 0) continue;
 						const axis = x < y * this.W / this.H ? "x" : "y";
 						const shift = (axis === "x" ? x : y) * (a[axis] < b[axis] ? -0.51 : 0.51);
 						a[axis] += shift;
@@ -1147,28 +1143,31 @@
 
 		// Timeline: a deterministic swimlane chart. One column per year that has an item, one lane
 		// per group; inside a lane the items are packed into rows so that no two labels overlap.
-		layoutTimeline(vn) {
+		layoutTimeline() {
 			this.sim.stop();
-			const groups = this.graph.groups.filter(c => vn.some(n => n.group === c.name));
-			const yrs = [...new Set(vn.map(n => n.year))].sort((a, b) => (a || Infinity) - (b || Infinity));
+			const yrs = [...new Set(this.nodes.map(n => n.year))].sort((a, b) => (a || Infinity) - (b || Infinity));
 			const left = 150, colW = Math.max(100, (this.W - left - 90) / Math.max(1, yrs.length));
-			const x = y => left + colW * yrs.indexOf(y);
+			const columns = new Map(yrs.map((year, i) => [year, left + colW * i]));
 			const labelW = n => n.labelWidth;
 			const lanePos = [];
+			const rh = Math.max(44, 14 * this.settings.size + 12);
 			let top = 46;
-			for (const c of groups) {
-				const ps = vn.filter(n => n.group === c.name).sort((a, b) => (x(a.year) - x(b.year)) || a.first_author.localeCompare(b.first_author));
+			for (const c of this.graph.groups) {
+				const ps = this.byGroup.get(c.name);
+				if (!ps) continue;
+				ps.sort((a, b) => columns.get(a.year) - columns.get(b.year) || a.first_author.localeCompare(b.first_author));
 				const rowEnd = [];
-				ps.forEach((n) => {
-					const r = this.radius(n), x0 = x(n.year) - r - 2, x1 = x0 + 2 * r + 18 + labelW(n) + 10;
+				for (const n of ps) {
+					n.x = columns.get(n.year);
+					const r = this.radius(n), x0 = n.x - r - 2;
 					let row = rowEnd.findIndex(e => e <= x0);
-					if (row < 0) { row = rowEnd.length; rowEnd.push(-Infinity); }
-					rowEnd[row] = x1;
-					n._row = row;
-				});
-				const rh = Math.max(44, 14 * this.settings.size + 12);
+					if (row < 0) row = rowEnd.length;
+					rowEnd[row] = x0 + 2 * r + 18 + labelW(n) + 10;
+					n.y = top + 9 + rh * row + rh / 2;
+					n.fx = n.fy = null;
+					n.vx = n.vy = 0;
+				}
 				const h = Math.max(48, rowEnd.length * rh + 18);
-				ps.forEach((n) => { n.x = x(n.year); n.y = top + 9 + rh * n._row + rh / 2; n.fx = null; n.fy = null; n.vx = 0; n.vy = 0; });
 				lanePos.push({ c, top, h });
 				top += h;
 			}
@@ -1199,7 +1198,7 @@
 				g.select("text").attr("x", 12).attr("y", d.top + 18).attr("fill", d.c.color).attr("font-weight", 600).text(compactText(d.c.name, 10));
 			});
 			this.gAxis.selectAll("*").remove();
-			const ax = this.gAxis.selectAll("g").data(yrs).enter().append("g").attr("transform", y => `translate(${x(y)},0)`);
+			const ax = this.gAxis.selectAll("g").data(yrs).enter().append("g").attr("transform", y => `translate(${columns.get(y)},0)`);
 			ax.append("line").attr("y1", 40).attr("y2", totalH - 8);
 			ax.append("text").attr("y", 30).attr("text-anchor", "middle").text(y => y || "未知年份");
 			this.tick();
@@ -1270,8 +1269,8 @@
 				document.getElementById("cursor").textContent = current < 0 ? papers.length + " 篇" : (current + 1) + " / " + papers.length;
 				document.getElementById("prev-match").disabled = document.getElementById("next-match").disabled = !papers.length;
 			}
-			document.getElementById("hits").textContent = `命中 ${hits.size} / ${this.papers.length} 篇`;
-			document.getElementById("filters").style.setProperty("--ratio", (100 * hits.size / (this.papers.length || 1)) + "%");
+			document.getElementById("hits").textContent = `命中 ${hits.size} / ${this.nodes.length} 篇`;
+			document.getElementById("filters").style.setProperty("--ratio", (100 * hits.size / (this.nodes.length || 1)) + "%");
 			const focused = a || (q && papers.length === 1 ? papers[0] : null);
 			for (const n of this.drawAuthors) if ((!author || n === author) && n.papers.some(p => hits.has(p))) hits.add(n);
 			const match = n => hits.has(n);
@@ -1303,7 +1302,7 @@
 			this.arrows.attr("markerWidth", size).attr("markerHeight", size);
 			const active = this.state.active || this.state.pinned;
 			const fan = arrows && active && !active.papers
-				? linkGeometry.incoming(this.paperLinks, active, this.radius(active), size) : null;
+				? linkGeometry.incoming(this.links, active, this.radius(active), size) : null;
 			this.linkSel.attr("d", l => linkGeometry.path(l, this.radius(l.source), this.radius(l.target),
 				active, arrows ? size : 0, fan?.get(l)));
 		},
@@ -1392,7 +1391,7 @@
 				</div>
 				<div class="paper-body">
 					<div class="abstract">${paperAbstracts(n)}</div>
-					${relationSections(neighbors(this.paperLinks, n), rows =>
+					${relationSections(neighbors(this.links, n), rows =>
 						`<ul class="rel">${rows.map(({ other }) =>
 							`<li><span class="dot"></span><button data-id="${esc(other.id)}" title="${esc(other.title)}">${esc(other.label)}</button></li>`
 						).join("")}</ul>`)}

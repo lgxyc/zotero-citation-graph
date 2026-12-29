@@ -1,17 +1,9 @@
-/* global Components, Services, Zotero, IOUtils, PROFILE_DATA */
+/* global Components, Services, Zotero, runProbe */
 /* exported startup */
 function startup() {
-	Zotero.initializationPromise.then(async () => {
-		const data = PROFILE_DATA;
-		if (Zotero.DataDirectory.dir !== data) return;
-		const report = text => IOUtils.writeUTF8(data + "/result", text);
-		try {
-			await exercise(data);
-			await report("PASS Zotero " + Zotero.version + " library, graph and reader chat buttons, PDF retrieval, Codex answer, two-column citation highlights and cleanup, clipboard image, multi-image vision and restored screenshots, session rename and restore, drafts, standalone chat, note export, cross-paper retrieval and navigation");
-		}
-		catch (error) {
-			await report("FAIL " + error + "\n" + error.stack);
-		}
+	runProbe(async (data) => {
+		await exercise(data);
+		return "Zotero " + Zotero.version + " library, graph and reader chat buttons, PDF retrieval, Codex answer, two-column citation highlights and cleanup, clipboard image, multi-image vision and restored screenshots, session rename and restore, drafts, standalone chat, note export, cross-paper retrieval and navigation";
 	});
 }
 
@@ -105,7 +97,9 @@ async function exercise(data) {
 		return line.width <= 0 || line.bottom < 0 || line.top > page.ownerDocument.defaultView.innerHeight || line.left < bounds.left + bounds.width / 2 || line.top < bounds.top + bounds.height / 2;
 	})) throw Error("Wrong right passage");
 	await Zotero.Promise.delay(3500);
-	if (highlight() || viewer.currentScale !== scale || pdf.getAnnotations().length) throw Error("Highlight changed reader state");
+	if (highlight()) throw Error("Passage highlight did not clear");
+	if (viewer.currentScale !== scale) throw Error(`Reader scale changed from ${scale} to ${viewer.currentScale}`);
+	if (pdf.getAnnotations().length) throw Error("Passage highlight created an annotation");
 	const content = doc.defaultView;
 	const blob = await new Promise(resolve => doc.createElement("canvas").toBlob(resolve));
 	const file = new content.File(Components.utils.cloneInto([blob], content), "sample.png", Components.utils.cloneInto({ type: "image/png" }, content));

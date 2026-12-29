@@ -277,3 +277,20 @@ test("research stays within the current graph, uses the first local PDF and reje
 	assert.equal(await host.openResearch("scope"), false);
 	assert.equal(chat.mock.callCount(), 3);
 });
+
+test("collection traversal preserves item order and assigns overlapping papers alphabetically in one pass", async t => {
+	const later = { ...child, name: "Z", getChildItems: t.mock.fn(() => [2, 1]) };
+	const first = { ...child, name: "A", getChildItems: t.mock.fn(() => [1]) };
+	t.mock.method(Zotero.Collections, "get", () => ({
+		...parent, getChildItems: () => [], getChildCollections: () => [later, first]
+	}));
+	const result = await plugin.collectScope({ type: "collection", id: parent.id });
+	assert.deepEqual(Array.from(result.items, item => item.id), [2, 1]);
+	assert.equal(result.groupOf.get(1), "A");
+	assert.equal(result.groupOf.get(2), "Z");
+	for (const c of [later, first]) assert.equal(c.getChildItems.mock.callCount(), 1);
+	t.mock.method(Zotero.Collections, "getByLibrary", () => [later, first]);
+	const ego = await plugin.buildEgoGraph(items[0]);
+	assert.deepEqual(Array.from(ego.groups, g => g.name), ["A"]);
+	assert.equal(later.getChildItems.mock.callCount(), 1);
+});

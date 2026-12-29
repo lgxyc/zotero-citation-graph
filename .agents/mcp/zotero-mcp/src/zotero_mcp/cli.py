@@ -672,7 +672,7 @@ def cmd_authorize_local(args):
 
     if not _client.probe_local_server_id() and _client.local_server_unreachable():
         print(
-            "Zotero is not running (nothing listening on 127.0.0.1:23119). "
+            f"Zotero is not running (nothing listening on 127.0.0.1:{_client._local_port()}). "
             "Start Zotero and retry."
         )
         return 5
