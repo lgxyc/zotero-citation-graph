@@ -133,8 +133,9 @@ class PaperPanel {
 		if (this.closed) return;
 		if (!this.current || seed) this.createSession();
 		if (seed) {
-			this.current.draft = { text: seed.prompt || "", images: [] };
-			await this.add(seed);
+			this.current.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []) };
+			if (seed.images) await this.save();
+			else await this.add(seed);
 		}
 		this.render();
 		this.collections = await Sources.collections(this.attachment);

@@ -2,6 +2,14 @@
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.md)
 
+## Review and import papers
+
+Select a writable library or collection. Open **Tools → Literature Graph → Review and Import Papers**. Paste text containing DOIs, arXiv identifiers or URLs and click **查询并预览**. To look up existing records, select them before opening the dialog and click **加入所选文献的 DOI**. Each batch accepts up to 100 entries. Zotero search translators look up identifiers online. Other HTTP and HTTPS links become webpage records with editable titles. The plugin does not fetch those pages.
+
+For journal articles and conference papers, enter one title per line and enable the Crossref checkbox. This sends every nonempty line without an identifier or URL to Crossref and displays up to three matches per line. Remove unrelated text before searching.
+
+Check the destination, titles, authors and years. Select entries and click **确认保存**. Only new identifier matches without a title collision are preselected. New records go to the original library or collection without attachments. Matching DOIs, arXiv identifiers and URLs flag duplicates. For a single exact DOI match, expand **查看拟补全字段** and select the entry to fill blank fields. Existing values and collection memberships stay intact. Repeat the preview if duplicates appear or the fields change before saving.
+
 ## Check your first link
 
 After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Use **完整图谱** beside **参考文献** to open the graph. Click a related paper in the item pane to select it in the library.
@@ -43,11 +51,31 @@ Use the bottom-right zoom controls and **适应窗口** to fit the graph to the 
 - **Watch the sequence.** On the **筛选** tab, click **播放** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
 - **Adjust the view.** In the graph sidebar, open **设置 → 外观** to change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认** resets these controls.
 
+## Discover papers
+
+Click **文献发现** in the full graph sidebar, select a source and click **查询**. Queries run on demand and responses stay in memory for ten minutes.
+
+- **引用本文**, **参考文献** and **相似论文** look up citing papers, references and similar works in OpenAlex. Shift-click two papers to see the references both cite under **共同参考文献**. Only DOIs and public work IDs are sent. Each query displays up to 100 results and leaves Zotero links and timeline unchanged.
+- **arXiv 每日推荐** sends only a subject code such as `cs.CR` or `cs.LG`. New and cross-listed submissions from the latest bulletin are ranked locally using English terms from titles and tags in the current graph. Results show matching terms and retain feed order for ties.
+- **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds with known deadlines by field, grade or name. Star individual rounds to track them locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
+
+Click a paper title to open the source. **隐藏图谱同名** checks titles in the current graph only. Select up to 100 papers with DOI or arXiv identifiers and click **导入所选**. The smart import module opens a preview when installed. Otherwise, the identifiers are copied for Zotero’s Add Item by Identifier.
+
 ## Highlight excerpts
 
 Select **高亮摘录** at the top of the graph to browse PDF annotations across the current collection or library. Combine a keyword with color, type and tag filters. Select an excerpt to jump to its location in the Zotero reader, where comments and tags can be edited.
 
 Expand **高亮摘录** in a paper’s details to see its annotations. This section stays hidden for papers without excerpts. Custom color labels change the graph’s legend and leave the original annotation colors intact.
+
+## Figures, equations and references
+
+In a Zotero PDF tab, click **图表** on the toolbar. The panel reads text locally, one page at a time. Filter by figure, table, algorithm, equation, reference or paragraph and search by keyword. Click an entry to locate and briefly highlight the source. Move the panel to the opposite side if it covers the text.
+
+Select a single citation number such as `[12]` in the PDF and click **预览参考文献** to preview the matching entry before navigating. The references list also accepts numbers or author names. Number lookup requires a separate references heading and entries numbered with square brackets or a period.
+
+Check text across categories and click **加入问答** to review the selected passages and page numbers in a new conversation before sending. Captions include text only. To include the actual figure or equation layout, click **框选截图** and drag on the current page. Add up to four images totaling 8 MiB. Click a thumbnail to remove it or press Esc to cancel a capture.
+
+Navigation uses extractable Chinese and English captions, equation numbers and text coordinates. For pages without a text layer, matching local MinerU advanced cache entries support page-level navigation. Capture scans directly or reopen a searchable PDF after OCR. Unnumbered equations, complex columns and scattered glyphs can cause missed or incorrect matches. Closing the panel stops analysis and discards selections that have not been added to chat.
 
 ## Ask about a PDF
 
