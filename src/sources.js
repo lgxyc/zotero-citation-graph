@@ -228,7 +228,23 @@ var Sources = (() => {
 			if (label) parts.push(label + sources[i].title + (sources[i].year ? " (" + sources[i].year + ")" : ""));
 			for (const { page, text } of chunks) parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
 		}
-		return { paper: parts.join("\n\n"), sources, warnings };
+		// Match within a single retrieved page, without retaining the full text in chat storage.
+		function checkQuotes(answer) {
+			let missed = 0;
+			for (const [, ordinal, number, text] of answer.matchAll(/\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\]⟦([^⟧\n]{1,500})⟧/gi)) {
+				const index = Number(ordinal || 1) - 1;
+				const page = Number(number);
+				const chunk = evidence[index]?.find(c => c.page === page);
+				const compact = value => value.replace(/\s+/g, " ").trim();
+				if (!chunk || !compact(text) || !compact(chunk.text).includes(compact(text))) {
+					missed++;
+					continue;
+				}
+				(sources[index].quotes ||= []).push({ page, text });
+			}
+			if (missed) warnings.push(missed + " 处引文未在本轮对应页资料中匹配，请打开原文核对");
+		}
+		return { paper: parts.join("\n\n"), sources, warnings, checkQuotes };
 	}
 
 	return { attachment, collections, search, resolve, context };

@@ -39,8 +39,9 @@
 	const current = () => state.sessions.find(s => s.id === state.active);
 	const history = () => current()?.messages ?? [];
 	const side = window.SideChat.mount({
-		messages, post, renderAnswer, copyButton, citationAt, sourceList, resizeQuestion,
+		messages, post, renderAnswer, copyButton, noteButton, citationAt, sourceList, resizeQuestion,
 		answerAt: index => history()[index]?.text,
+		imageCount: index => history()[index - 1]?.images?.length || 0,
 		options: () => ({ model: model.value, effort: effort.value })
 	});
 	const sideSelection = window.SideSelection.mount(messages, side.open, () => {
@@ -345,6 +346,21 @@
 		if (start >= 0) return text.slice(start, end);
 	}
 
+	function noteButton(bar, index, text, save) {
+		const note = actionButton("note", "将回答或选中内容保存为 Zotero 笔记");
+		note.onmousedown = event => event.preventDefault();
+		note.onclick = () => {
+			const selection = window.getSelection();
+			const answer = bar.previousElementSibling;
+			if (selection.isCollapsed) return save({ index });
+			const inside = answer.contains(selection.anchorNode) && answer.contains(selection.focusNode);
+			const snippet = inside && selectedMarkdown(selection, text);
+			if (snippet) save({ index, selection: snippet });
+			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
+		};
+		return note;
+	}
+
 	function messageActions(index, text) {
 		const bar = document.createElement("div");
 		bar.className = "row answer-actions";
@@ -354,17 +370,7 @@
 		const branch = actionButton("branch", "从这里新建分支");
 		branch.onclick = () => post("branch", { index });
 		branch.disabled = state.busy;
-		const note = actionButton("note", "将回答或选中内容保存为 Zotero 笔记");
-		note.onmousedown = event => event.preventDefault();
-		note.onclick = () => {
-			const selection = window.getSelection();
-			const answer = bar.previousElementSibling;
-			if (selection.isCollapsed) return post("note", { index });
-			const inside = answer.contains(selection.anchorNode) && answer.contains(selection.focusNode);
-			const snippet = inside && selectedMarkdown(selection, text);
-			if (snippet) post("note", { index, selection: snippet });
-			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
-		};
+		const note = noteButton(bar, index, text, fields => post("note", fields));
 		const discuss = actionButton("sideOpen", "侧边聊天");
 		discuss.dataset.index = index;
 		discuss.onclick = () => side.resume(index);
@@ -638,6 +644,10 @@
 		else showHistory();
 	};
 	element("pin").onclick = () => post("pin", { id: state.active });
+	element("exportSession").onclick = () => {
+		post("exportSession", { id: state.active });
+		dismiss(true);
+	};
 	element("deleteSession").onclick = () => {
 		element("historyTools").hidden = true;
 		element("confirmDelete").hidden = false;
@@ -734,6 +744,7 @@
 		const paper = history()[index]?.sources?.[source - 1];
 		const text = quote || paper?.excerpts?.find(item => item.page === page)?.text;
 		tooltip.textContent = (paper?.title || (source === 1 ? state.title : "S" + source)) + " · p. " + page
+			+ (quote && !paper?.quotes?.some(q => q.page === page && q.text === quote) ? " · 引文待核对" : "")
 			+ (text ? "\n" + text : "");
 		const box = event.target.getBoundingClientRect();
 		tooltip.style.bottom = box.top > window.innerHeight / 2 ? window.innerHeight - box.top + 6 + "px" : "auto";

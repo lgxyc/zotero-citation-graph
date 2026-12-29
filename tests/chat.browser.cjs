@@ -59,6 +59,9 @@ async function checkChat(browser) {
 	assert.equal(await page.locator("#model").isVisible(), false);
 	assert.doesNotMatch(await page.locator("body").innerText(), /本机 Codex|Codex 云端/);
 	await page.locator("#history").click();
+	await page.locator("#exportSession").click();
+	assert.equal((await action("exportSession")).id, "a");
+	await page.locator("#history").click();
 	await page.locator("#rename").click();
 	await page.locator("#renameTitle").fill("  New title ");
 	await page.locator("#renameTitle").press("Enter");

@@ -86,7 +86,7 @@
 		return { display, remember };
 	}
 
-	function mount({ messages, post, renderAnswer, copyButton, citationAt, sourceList, resizeQuestion, answerAt, options }) {
+	function mount({ messages, post, renderAnswer, copyButton, noteButton, imageCount, citationAt, sourceList, resizeQuestion, answerAt, options }) {
 		const panel = el("sideChat");
 		const { display, remember } = layout(panel, messages);
 		const log = el("sideMessages");
@@ -220,16 +220,21 @@
 			event.preventDefault();
 			if (!send.disabled) input.form.requestSubmit();
 		};
+		const images = el("sideImages");
+		function submit(name, fields) {
+			action(name, { ...fields, ...options(), reuseImages: images.checked });
+			images.checked = false;
+		}
 		input.form.onsubmit = event => {
 			event.preventDefault();
 			if (send.disabled) return;
-			action("sideAsk", { question: input.value.trim(), ...options() });
+			submit("sideAsk", { question: input.value.trim() });
 			input.value = "";
 			updateInput();
 			input.focus();
 		};
 		stop.onclick = () => action("sideStop");
-		retry.onclick = () => action("sideRetry", options());
+		retry.onclick = () => submit("sideRetry");
 
 		function suggestions() {
 			const row = document.createElement("div");
@@ -262,7 +267,7 @@
 				if (message.role === "user") {
 					const row = document.createElement("div");
 					row.className = "row user-row";
-					node.textContent = message.text;
+					node.textContent = message.text + (message.reuseImages ? "\n已附主问题图片" : "");
 					row.append(node);
 					log.append(row);
 					continue;
@@ -272,7 +277,7 @@
 				if (side.busy && message === side.messages.at(-1)) continue;
 				const tools = document.createElement("div");
 				tools.className = "row answer-actions";
-				tools.append(copyButton(message.text));
+				tools.append(copyButton(message.text), noteButton(tools, index, message.text, fields => action("sideNote", fields)));
 				if (message.interrupted) tools.append("已停止生成");
 				log.append(tools);
 				sourceList(message, index, log);
@@ -297,6 +302,10 @@
 				return;
 			}
 			if (changed) {
+				images.checked = false;
+				const count = imageCount(side.index);
+				el("sideImageChoice").hidden = !count;
+				el("sideImageCount").textContent = count + " 张";
 				input.value = side.draft || "";
 				origin.setAttribute("aria-expanded", "false");
 				origin.textContent = side.quote ? "来自主回答" : "完整主回答";

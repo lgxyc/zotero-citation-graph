@@ -22,7 +22,7 @@ var ChatDock = {
 		`;
 		doc.documentElement.append(style);
 		const close = () => {
-			if (PaperChat.panel?.frame.ownerGlobal === win) PaperChat.shutdown();
+			if (PaperChat.panel?.frame.ownerGlobal === win) PaperChat.panel?.close();
 		};
 		const onClick = event => {
 			if (event.target.closest("[data-pane], [data-action]")) close();
@@ -117,7 +117,7 @@ var ChatDock = {
 			deck.parentElement.collapsed = false;
 			const original = this.librarySelection(win);
 			selection = new win.MutationObserver(() => {
-				if (this.librarySelection(win) !== original) PaperChat.shutdown();
+				if (this.librarySelection(win) !== original) PaperChat.panel?.close();
 			});
 			selection.observe(deck.parentElement, { attributes: true, attributeFilter: ["view-type"] });
 		}

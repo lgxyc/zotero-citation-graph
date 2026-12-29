@@ -170,3 +170,12 @@ test("excerpts keep the earliest best window, including empty queries", async ()
 	assert.match(await read("river basin"), /first river basin/);
 	assert.equal(await read(""), pages[0].slice(0, 240));
 });
+
+test("quoted evidence must occur on the retrieved page of the named source", async () => {
+	const { api, main } = fixture();
+	const result = await api.context(main, "", { keys: ["FILE1"], range: "full" });
+	result.checkQuotes("[S2 p. 3]⟦Methods A new algorithm⟧ [S1 p. 2]⟦algorithm⟧ [S4 p. 1]⟦Cover⟧");
+	assert.equal(result.sources[1].quotes[0].text, "Methods A new algorithm");
+	assert.equal(result.sources[0].quotes, undefined);
+	assert.match(result.warnings.at(-1), /^2 处/);
+});
