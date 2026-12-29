@@ -848,6 +848,7 @@ var CitationGraph = {
 			}
 		});
 		append(button);
+		BilingualReader.selection(doc, attachment, selection, append);
 	},
 
 	async localPDF(item) {

@@ -69,9 +69,15 @@ Sending a question shares the current images, relevant paper content and recent 
 
 Run `codex login` and sign in with ChatGPT. Click the **双语阅读** icon in the PDF toolbar to send extractable text from the entire paper and the glossary to the model in batches via Codex CLI. Translation uses the account’s allowance. The current page takes priority and the remaining pages follow automatically. Progress disappears when all pages are ready. Select a target language above the translation (Simplified Chinese by default) or open settings to edit the glossary.
 
+Select text in a PDF and click **翻译选区**. This sends only the selection (up to 12,000 characters) and glossary to Codex. An exact paragraph match in the current bilingual pane reuses the translation if its language and glossary match. Change the language in the popup for this selection, or press Esc inside it to close.
+
+Shift-click **双语阅读** to translate only the current page. Scrolling does not submit other pages. Click the page button to translate another page, or **翻译全文** for the rest.
+
 Drag the divider or focus it and use the arrow keys to resize the panes. Double-click to reset the ratio. The reader remembers the width and fits the original PDF to the left pane, where annotations remain available. Scroll either pane to synchronize the reading position. Multiple columns can share a vertical position. Click a translation to locate the source. Paragraphs with source coordinates show the corresponding highlight colors.
 
 Click the toolbar icon again to close the pane and pause translation. Completed pages are cached locally by language and reused when the source text and glossary still match. Retry failed pages individually or together. The reader can reuse existing local MinerU output. Scanned pages without a text layer or usable cached text require OCR.
+
+Blank translations are retried once. Unchanged paragraphs on the same page can be reused after a source edit if the language and glossary still match. After translation, open **翻译设置** and click **导出双语 PDF** or **导出译文 PDF**. The export reflows searchable text by original page and paragraph for requested pages only. It omits original figures and layout. Confirm any pages without translations to include a placeholder for each.
 
 ## Reading status
 
