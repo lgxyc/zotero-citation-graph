@@ -140,5 +140,5 @@ var BilingualText = (() => {
 		}
 		return start === full.length ? cached : native;
 	}
-	return { discover, page };
+	return { discover, page, lines, order };
 })();

@@ -1,9 +1,17 @@
 /* exported BilingualReader */
-/* global Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components */
+/* global Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient */
 
 var BilingualReader = (() => {
 	const panels = new Map();
+	const selections = new Map();
 	const glossaryKey = "citationgraph.glossary";
+	const languageKey = "citationgraph.translationLanguage";
+	const languages = ["简体中文", "繁體中文", "English", "日本語", "한국어", "Français", "Deutsch", "Español"];
+
+	function preferredLanguage() {
+		const preferred = Zotero.Prefs.get(languageKey);
+		return languages.includes(preferred) ? preferred : languages[0];
+	}
 
 	function mark(state, pdf) {
 		const spans = [];
@@ -52,21 +60,27 @@ var BilingualReader = (() => {
 		return distance < .045 ? nearest : null;
 	}
 
-	function mount(doc, pdf, view, button) {
+	function mount(doc, pdf, view, button, manual) {
 		const win = doc.defaultView;
 		const viewer = view._iframeWindow.PDFViewerApplication.pdfViewer;
-		const languages = ["简体中文", "繁體中文", "English", "日本語", "한국어", "Français", "Deutsch", "Español"];
 		const container = doc.createElement("div");
 		container.id = "citation-graph-bilingual";
-		const languageKey = "citationgraph.translationLanguage";
-		const preferred = Zotero.Prefs.get(languageKey);
 		const state = {
-			language: languages.includes(preferred) ? preferred : languages[0],
+			manual: manual ? new Set([viewer.currentPageNumber - 1]) : null,
+			language: preferredLanguage(),
 			glossary: Zotero.Prefs.get(glossaryKey) || "", pages: [], pageIndex: -1, progress: 0
 		};
 		let disposed = false, frame, task, translationScroll;
 		const panel = BilingualView.mount(container, {
 			languages,
+			async exportPDF(bilingual) {
+				if (!task || task.pages.some(page => page.busy)) return "请等待翻译完成。";
+				const pages = task.pages.filter(page => !page.deferred);
+				const missing = pages.filter(page => !page.paragraphs.length).length;
+				if (missing === pages.length) return "暂无可导出的译文。";
+				if (missing && !win.confirm("有 " + missing + " 页没有译文，将在导出文件中标明。继续导出？")) return "";
+				return BilingualExport.save(pdf, pages, bilingual);
+			},
 			setLanguage(value) {
 				if (!languages.includes(value)) return false;
 				if (value === state.language) return true;
@@ -82,8 +96,14 @@ var BilingualReader = (() => {
 				catch { return false; }
 				return true;
 			},
+			translateAll() {
+				state.manual = null;
+				task.retry(undefined, true);
+				sync();
+			},
 			retry(index) {
-				task.retry(index);
+				state.manual?.add(index);
+				task.retry(index, true);
 				sync();
 			},
 			retryFailed() {
@@ -191,7 +211,14 @@ var BilingualReader = (() => {
 			state.glossary = Zotero.Prefs.get(glossaryKey) || "";
 			reset();
 		});
-		panels.set(doc, close);
+		panels.set(doc, { close, lookup(text, language, glossary) {
+			if (state.language !== language || state.glossary !== glossary) return;
+			for (const page of task?.pages || []) {
+				if (page.busy) continue;
+				const part = page.paragraphs.find(p => p.text === text);
+				if (part) return part.translation;
+			}
+		} });
 		win.addEventListener("pagehide", close);
 		viewer.container.addEventListener("scroll", sync);
 		view._iframeWindow.addEventListener("resize", sync);
@@ -205,7 +232,7 @@ var BilingualReader = (() => {
 		const button = doc.createElement("button");
 		button.className = "citation-graph-bilingual";
 		button.type = "button";
-		button.title = "双语阅读 · 自动将全文文字和术语表发送给 Codex 翻译，关闭暂停";
+		button.title = "双语阅读 · 将全文文字和术语表发送给 Codex，按住 Shift 点击仅翻译当前页";
 		button.setAttribute("aria-label", "双语阅读");
 		button.setAttribute("aria-pressed", "false");
 		button.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:4px;border-radius:5px;cursor:pointer";
@@ -222,12 +249,12 @@ var BilingualReader = (() => {
 		path.setAttribute("fill", "none");
 		svg.append(path);
 		button.append(svg);
-		button.addEventListener("click", async () => {
-			if (panels.has(doc)) return panels.get(doc)();
+		button.addEventListener("click", async event => {
+			if (panels.has(doc)) return panels.get(doc).close();
 			try {
 				const view = reader._internalReader._primaryView;
 				await view.initializedPromise;
-				if (!panels.has(doc) && button.isConnected && !pdf.deleted) mount(doc, pdf, view, button);
+				if (!panels.has(doc) && button.isConnected && !pdf.deleted) mount(doc, pdf, view, button, !!event?.shiftKey);
 			}
 			catch (error) {
 				Zotero.logError(error);
@@ -236,5 +263,57 @@ var BilingualReader = (() => {
 		});
 		append(button);
 	}
-	return { toolbar, shutdown() { for (const close of panels.values()) close(); } };
+	function selection(doc, pdf, text, append) {
+		const button = doc.createElement("button");
+		button.type = "button";
+		button.className = "toolbar-button wide-button";
+		button.style.width = "100%";
+		button.setAttribute("data-tabstop", "1");
+		button.textContent = "翻译选区";
+		button.title = "仅将选中文字和术语表发送给 Codex";
+		button.addEventListener("click", () => {
+			if (pdf.deleted) return;
+			selections.get(doc)?.();
+			const win = doc.defaultView;
+			let client;
+			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close);
+			function close() {
+				client?.close();
+				client = null;
+				popup.remove();
+				win.removeEventListener("pagehide", close);
+				selections.delete(doc);
+			}
+			async function translate(language) {
+				if (!languages.includes(language)) return;
+				client?.close();
+				client = null;
+				if (text.length > 12000) return popup.show("选区过长，请选择不超过 12000 个字符。", true);
+				const glossary = Zotero.Prefs.get(glossaryKey) || "";
+				const cached = panels.get(doc)?.lookup(text, language, glossary);
+				if (cached) return popup.show(cached);
+				popup.show("正在翻译…", false, true);
+				const request = new CodexClient();
+				client = request;
+				try {
+					const [line] = await BilingualTranslation.request(request, language, glossary, [text]);
+					if (!line.trim()) throw new SyntaxError();
+					if (client === request) popup.show(line);
+				}
+				catch {
+					if (client === request) popup.show("未能翻译，请检查 Codex 登录状态和网络后重试。", true);
+				}
+				finally { request.close(); }
+			}
+			selections.set(doc, close);
+			win.addEventListener("pagehide", close);
+			translate(preferredLanguage());
+		});
+		append(button);
+	}
+
+	return { toolbar, selection, shutdown() {
+		for (const { close } of panels.values()) close();
+		for (const close of selections.values()) close();
+	} };
 })();

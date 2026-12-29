@@ -5,7 +5,7 @@ const vm = require("node:vm");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function setup({ texts = ["Snow", "Tree", ""], current = 1, respond } = {}) {
+async function setup({ texts = ["Snow", "Tree", ""], current = 1, manual = false, respond } = {}) {
 	const calls = [], moves = [], cache = new Map(), annotations = [], errors = [];
 	const pdf = { libraryID: 1, id: 9, key: "SAMPLE", isPDFAttachment: () => true, getAnnotations: () => annotations };
 	const events = {};
@@ -43,6 +43,7 @@ async function setup({ texts = ["Snow", "Tree", ""], current = 1, respond } = {}
 	};
 	const f = {
 		calls, annotations, errors, events, viewer, cache, moves, view,
+		select(text) { f.plugin.selection(doc, pdf, text, () => {}); events.click(); },
 		respond, prefs: {},
 		get page() { return f.state.pages.find(p => p.index === f.state.pageIndex); },
 		async settle() {
@@ -51,7 +52,7 @@ async function setup({ texts = ["Snow", "Tree", ""], current = 1, respond } = {}
 		},
 		async open() {
 			f.plugin.toolbar({ doc, reader: { itemID: 9, _internalReader: { _primaryView: view } }, append() {} });
-			await events.click();
+			await events.click({ shiftKey: manual });
 			await tick();
 			await tick();
 		}
@@ -80,6 +81,10 @@ async function setup({ texts = ["Snow", "Tree", ""], current = 1, respond } = {}
 		}
 	};
 	const BilingualView = {
+		selection(doc, text, languages, language, translate, close) {
+			f.popup = { text, language, translate, close, remove() { this.removed = true; }, show(result) { this.result = result; } };
+			return f.popup;
+		},
 		mount(container, actions) {
 			f.actions = actions;
 			return { render: state => { f.state = structuredClone(state); }, dispose() { f.closed = true; } };
@@ -272,4 +277,71 @@ test("prioritize a mid-document start and recover from a malformed multi-page re
 	for (const entry of f.cache.values()) {
 		assert.deepEqual(entry.lines, entry.texts.map(text => "译 " + text));
 	}
+});
+
+test("manual translation never submits another page until explicitly requested", async () => {
+	const f = await setup({ texts: ["Snow", "Tree", "Rain"], current: 2, manual: true });
+	assert.equal(f.calls.length, 1);
+	assert.match(f.calls[0], /Tree depth/);
+	assert.doesNotMatch(f.calls[0], /Rain|Snow/);
+	f.viewer.currentPageNumber = 1;
+	f.events.scroll();
+	await f.settle();
+	assert.ok(f.page.deferred);
+	assert.equal(f.calls.length, 1);
+	f.actions.saveGlossary("forest = 森林");
+	await f.settle();
+	assert.ok(f.page.deferred);
+	assert.doesNotMatch(f.calls.at(-1), /Rain|Snow/);
+	f.actions.retry(0);
+	await f.settle();
+	assert.equal(f.calls.length, 3);
+	assert.match(f.calls[2], /Snow/);
+	assert.doesNotMatch(f.calls[2], /Tree|Rain/);
+	f.actions.translateAll();
+	await f.settle();
+	assert.equal(f.state.completed, 3);
+	assert.equal(f.calls.length, 4);
+});
+
+test("repair only blank paragraphs, never write a page with holes", async () => {
+	const f = await setup({ texts: ["Snow"], respond(items) {
+		return JSON.stringify(items.map(text => text === "Forest" ? "" : "积雪深度"));
+	} });
+	assert.equal(f.calls.length, 2);
+	assert.doesNotMatch(f.calls[1], /Snow depth/);
+	assert.match(f.page.error, /未翻译/);
+	assert.equal(f.cache.size, 0);
+	f.respond = () => '["森林"]';
+	f.actions.retryFailed();
+	await f.settle();
+	assert.deepEqual(f.page.paragraphs.map(p => p.translation), ["积雪深度", "森林"]);
+	assert.equal(f.cache.size, 1);
+	f.plugin.shutdown();
+	f.cache.values().next().value.lines[1] = " ";
+	await f.open();
+	assert.equal(f.calls.length, 4);
+	assert.doesNotMatch(f.calls.at(-1), /Snow depth/);
+	assert.equal(f.state.completed, 1);
+});
+
+test("reuse source paragraphs only within the same language and glossary, cancel stale selection results", async () => {
+	const f = await setup({ texts: ["Snow"] });
+	f.select("Snow depth");
+	assert.equal(f.popup.result, "译文 Snow depth");
+	assert.equal(f.calls.length, 1);
+	const pending = Promise.withResolvers();
+	f.respond = () => pending.promise;
+	f.select("window");
+	assert.doesNotMatch(f.calls.at(-1), /Snow|Forest/);
+	const old = f.popup;
+	f.respond = () => '["树木"]';
+	f.select("Tree");
+	pending.resolve('["过期"]');
+	await f.settle();
+	assert.ok(old.removed);
+	assert.equal(f.popup.result, "树木");
+	assert.equal(f.cache.size, 1);
+	f.plugin.shutdown();
+	assert.ok(f.popup.removed);
 });
