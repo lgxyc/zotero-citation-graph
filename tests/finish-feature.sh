@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script=$(cd "$(dirname "$0")/.." && pwd)/scripts/finish-feature.sh
+root=$(cd "$(dirname "$0")/.." && pwd)
+script=$root/scripts/finish-feature.sh
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 export GIT_CONFIG_GLOBAL="$sandbox/gitconfig" HOME="$sandbox" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
@@ -36,6 +37,27 @@ case "$1 $2" in
 esac
 STUB
 chmod +x "$sandbox/gh"
+
+# Exercise the same npm entry point used before a push, with a local-only origin.
+(
+  cd "$sandbox"
+  git init -q -b main preflight
+  cd preflight
+  mkdir scripts
+  cp "$root/package.json" .
+  cp "$root/scripts/check-changes.mjs" scripts/
+  git add .
+  git commit -qm Base
+  git remote add origin .
+  git checkout -qb feat/check
+  git commit -qm "fix: preserve selection" --allow-empty
+  npm run feature:check
+  git commit -qm "Invalid subject" --allow-empty
+  invalid=$(git rev-parse HEAD)
+  git commit -qm "test: cover selection" --allow-empty
+  if npm run feature:check >../check.log 2>&1; then exit 1; fi
+  grep -q "$invalid: Use a subject" ../check.log
+)
 
 for scenario in clean dirty pending failed advanced squash; do
   export scenario fixture="$sandbox/$scenario"

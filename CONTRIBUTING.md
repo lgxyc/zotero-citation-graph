@@ -18,11 +18,21 @@ The coordinator records the requirements, acceptance scope and prior decisions. 
 
 After every development change or fix, the coordinator automatically assigns a separate acceptance subagent who did not implement the change. This review is required even when live E2E is not requested. The developer implements and self-tests the change, supplies the commit, requirements, feature list and build instructions, and fixes reported defects. The developer cannot perform or approve acceptance.
 
-The verifier independently compares the commit with the requirements, runs applicable checks and sends a separate report directly to the coordinator. Identify the revision, verdict, supporting evidence and anything unverified. Report defects to the developer and independently recheck each revised commit. Record live E2E separately as unrun when only offline checks were performed. Development is complete only when the verifier confirms that the exact commit meets every agreed criterion. Unrequested live checks and installation do not gate merging. If a required check is blocked, keep acceptance pending.
+The verifier independently compares the commit with the requirements, runs applicable checks and sends a separate report directly to the coordinator. Identify the revision, verdict, supporting evidence and anything unverified. Report defects to the developer and independently recheck each revised commit. Record live E2E separately as unrun when only offline checks were performed. Acceptance authorizes only the verified SHA for push and CI. Unrequested live checks and installation do not gate merging. If a required check is blocked, keep acceptance pending.
+
+## Pre-push and CI
+
+Before each push, review the [CI failure record](docs/ci-failures.md) for applicable checks. Run them and `npm run feature:check` from the accepted checkout. This fetches current `origin/main` and runs CI’s [change check](scripts/check-changes.mjs) on the entire branch, including commit subjects, breaking migration footers, paired guides and whitespace. `npm run verify` alone omits this range check. A failed check blocks the push. Changing a published commit requires separate history rewrite approval.
+
+Push the accepted SHA and open or update the same PR against `main`. Record the GitHub PR number alongside the session number. For each failed CI attempt, including failed reruns, follow these steps without waiting for a prompt.
+
+1. Inspect the failing job and step in that attempt’s logs. Update the [repository record](docs/ci-failures.md) even for infrastructure failures. Mark an unknown cause as pending and investigate. Never bypass checks or rerun blindly. Retry an unchanged SHA only when evidence identifies a transient problem and justifies a retry. Preserve the failure even if the retry passes.
+2. Reproduce code defects, fix the demonstrated cause and add or strengthen the relevant regression test, check or guide. For external failures, document the diagnostic and retry conditions without speculative code changes. Run the targeted check and self-checks. Commit the record with the fix or as a documentation change when no code change is needed.
+3. Send every revised SHA to the coordinator for fresh independent acceptance. Repeat the pre-push checks, push to the same PR and monitor CI again. Link the verification run and result in the PR. A PR comment, log or test alone cannot replace the repository entry.
 
 ## Merge and cleanup
 
-After acceptance, automatically push that SHA and open or update a PR against `main`. Record the GitHub PR number alongside the session number. Wait for required CI and confirm that the PR head is the accepted commit. Send every revision back through independent acceptance before pushing and wait for the new checks. No additional user sign-off is required for push, PR or merge.
+Continue automatically until GitHub confirms the merge. Before merging, compare all failed runs and attempts across PR revisions with the committed record and PR verification links. Resolve pending causes, review the full diff against current `main`, confirm every required check passed and match the PR head to the independently accepted SHA. Acceptance, green CI and queue admission are intermediate states. If a permission or other external blocker prevents progress, report it and leave the task incomplete.
 
 Run `npm run feature:merge -- <PR-number>` from the main worktree to merge, fast-forward local `main` and remove the merged branch and worktree. Report any retained resources. Releases, version tags and shared history rewrites require separate approval.
 
