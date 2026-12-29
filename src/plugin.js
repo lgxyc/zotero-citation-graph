@@ -1,4 +1,5 @@
 /* exported CitationGraph */
+/* global PaperImport */
 /* global Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
 
 "use strict";
@@ -119,6 +120,7 @@ var CitationGraph = {
 	},
 
 	onMainWindowUnload(win) {
+		PaperImport.close(win);
 		ChatDock.unregister(win);
 		for (let [tabID, tab] of [...this._tabs]) {
 			if (tab.win === win) this._tabs.delete(tabID);
@@ -205,6 +207,10 @@ var CitationGraph = {
 		spacer.before(button);
 	},
 
+	openPaperImport(text = "") {
+		return PaperImport.open(Zotero.getMainWindow(), text);
+	},
+
 	registerMenus() {
 		let icon = this.rootURI + "content/icons/menu16.svg";
 		let add = (options) => {
@@ -221,6 +227,7 @@ var CitationGraph = {
 				l10nID: "citation-graph-tools-submenu",
 				icon,
 				menus: [
+					{ menuType: "menuitem", l10nID: "citation-graph-menu-import", onCommand: () => this.openPaperImport() },
 					{ menuType: "menuitem", l10nID: "citation-graph-menu-open-selection", onCommand: () => this.openGraphForSelection() },
 					{ menuType: "menuitem", l10nID: "citation-graph-menu-open-items", onCommand: (ev, ctx) => this.openGraph(this.scopeForItems(ctx.items)) },
 					{ menuType: "separator" },

@@ -2,6 +2,14 @@
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.md)
 
+## Review and import papers
+
+Select a writable library or collection. Open **Tools → Literature Graph → Review and Import Papers**. Paste text containing DOIs, arXiv identifiers or URLs and click **查询并预览**. To look up existing records, select them before opening the dialog and click **加入所选文献的 DOI**. Each batch accepts up to 100 entries. Zotero search translators look up identifiers online. Other HTTP and HTTPS links become webpage records with editable titles. The plugin does not fetch those pages.
+
+For journal articles and conference papers, enter one title per line and enable the Crossref checkbox. This sends every nonempty line without an identifier or URL to Crossref and displays up to three matches per line. Remove unrelated text before searching.
+
+Check the destination, titles, authors and years. Select entries and click **确认保存**. Only new identifier matches without a title collision are preselected. New records go to the original library or collection without attachments. Matching DOIs, arXiv identifiers and URLs flag duplicates. For a single exact DOI match, expand **查看拟补全字段** and select the entry to fill blank fields. Existing values and collection memberships stay intact. Repeat the preview if duplicates appear or the fields change before saving.
+
 ## Check your first link
 
 After installation, select a paper in Zotero and add another paper in its **Related** pane. Select both papers, right-click and open the graph. A solid line should connect them. The graph controls use Chinese labels. The Zotero item pane groups related papers just like the graph’s **文献** panel. Use **完整图谱** beside **参考文献** to open the graph. Click a related paper in the item pane to select it in the library.
