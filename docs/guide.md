@@ -43,6 +43,12 @@ Use the bottom-right zoom controls and **适应窗口** to fit the graph to the 
 - **Watch the sequence.** On the **筛选** tab, click **播放** to reveal papers by publication year, with undated items last. Links appear once both papers are visible. Authors appear with their second paper. Click again or press Esc to stop.
 - **Adjust the view.** In the graph sidebar, open **设置 → 外观** to change arrows, text transparency, node size and line width. At full transparency, hover, select or search to reveal labels. Under **布局微调**, spread out a crowded network by increasing repulsion or link length, or reducing attraction or centering. These controls only affect the network. Changes are saved locally. **恢复默认** resets these controls.
 
+## Highlight excerpts
+
+Select **高亮摘录** at the top of the graph to browse PDF annotations across the current collection or library. Combine a keyword with color, type and tag filters. Select an excerpt to jump to its location in the Zotero reader, where comments and tags can be edited.
+
+Expand **高亮摘录** in a paper’s details to see its annotations. This section stays hidden for papers without excerpts. Custom color labels change the graph’s legend and leave the original annotation colors intact.
+
 ## Ask about a PDF
 
 Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. In the reader, click **框选截图** to capture a figure or paste an image into the input. Click a page citation to check the original passage. Reopen the same PDF to resume a saved conversation.
@@ -54,6 +60,12 @@ Type `@` to add papers and `/` for saved prompts. Use **+** to include collectio
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
+
+## Bilingual reading
+
+Select **双语阅读** on the Zotero PDF reader toolbar to inspect the current page. Only an explicit translation request sends the page text and glossary to the model through Codex CLI. Run `codex login` and sign in with ChatGPT before translating.
+
+Switch between side-by-side, interleaved and translation-only views, or return to the original PDF to annotate it. Save glossary entries before translating to keep terminology consistent. Translations are cached locally. Changes to the page text or glossary require a new translation. Changing pages or closing bilingual reading cancels a pending request. Scanned pages without extractable text require OCR first.
 
 ## Reading status
 
