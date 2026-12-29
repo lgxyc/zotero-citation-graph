@@ -3,6 +3,8 @@
 
 	const prompts = [
 		["比较论文", "逐篇比较研究问题、核心假设、方法、实验条件和局限，列成表格。为每项结论标明论文与页码，指出不可直接比较的指标。", "compare"],
+		["摘要初筛", "仅依据各篇摘要，对比研究问题、方法和证据，指出摘要未说明的内容与需要精读的论文。", "abstract"],
+		["论文精读", "逐篇精读全文，沿用作者记号，核对方法、假设、数据集、基线、指标、消融结果和局限。区分作者结论与独立判断，注明原文依据。", "full"],
 		["阅读笔记", "整理一份阅读笔记，涵盖研究问题、相关工作、贡献、方法、理论、实验与局限。沿用原文记号，标注出处，并将作者结论和独立评价分开。"],
 		["解释公式", "沿用原文记号，解释各符号和假设，逐步说明公式的推导及用途。"],
 		["分析实验", "按数据集、基线、指标与消融实验梳理证据，指出结果支持的结论及局限。"],
@@ -10,7 +12,7 @@
 		["翻译选文", "将选文翻译为中文，保留原始公式、引用编号和专业术语。"]
 	].map(([name, prompt, action]) => ({ name, prompt, action }));
 	const ranges = {
-		auto: "自动检索", current: "当前页", pages: "指定页码", section: "指定章节", selection: "仅选文", full: "全文"
+		auto: "自动检索", abstract: "仅摘要", current: "当前页", pages: "指定页码", section: "指定章节", selection: "仅选文", full: "全文"
 	};
 
 	function node(tag, props, ...children) {
@@ -56,6 +58,7 @@
 		const reuseImages = field("reuseImages", "追问时带上最近一组图片", "checkbox");
 		full.parentElement.after(node("label", {}, "追问时带上最近一组图片", reuseImages));
 		const mineru = field("mineru", "使用本地 MinerU 解析结果", "checkbox");
+		const abstractHint = node("small", {}, "仅发送本轮问题和文库中的标题、摘要。侧聊还会附原问答和选中文本。");
 		panel.append(tabs, content);
 		question.form.after(panel);
 		let state;
@@ -142,6 +145,7 @@
 			full.checked = range.value === "full";
 			pages.hidden = range.value !== "pages";
 			section.hidden = range.value !== "section";
+			showOptions();
 			drawChips();
 			post("options", { options: options() });
 		}
@@ -157,10 +161,17 @@
 		};
 		pages.oninput = section.oninput = annotations.onchange = mineru.onchange = reuseImages.onchange = updateOptions;
 
+		function showOptions() {
+			const abstracts = range.value === "abstract";
+			abstractHint.hidden = !abstracts;
+			annotations.disabled = mineru.disabled = abstracts;
+			reuseImages.disabled = abstracts || state.busy;
+		}
+
 		function scope() {
 			pages.hidden = range.value !== "pages";
 			section.hidden = range.value !== "section";
-			content.replaceChildren(node("label", {}, "阅读范围", range), pages, section,
+			content.replaceChildren(node("label", {}, "阅读范围", range), pages, section, abstractHint,
 				node("label", {}, "包含批注", annotations), node("label", {}, "使用本地 MinerU 解析结果", mineru));
 			range.focus();
 		}
@@ -177,15 +188,26 @@
 				const scopeName = range.value === "pages" && pages.value ? "第 " + pages.value + " 页"
 					: range.value === "section" && section.value ? section.value
 					: range.value === "auto" ? "" : ranges[range.value];
-				const name = [scopeName, annotations.checked && "批注",
+				const name = range.value === "abstract" ? scopeName : [scopeName, annotations.checked && "批注",
 					mineru.checked && "MinerU"].filter(Boolean).join(" · ");
 				addChip(name, "修改阅读范围", () => open("范围"));
 				chips.lastElementChild.title = name;
 			}
 			const sources = state.sources || [];
-			for (const { key, title } of sources) {
-				addChip(title, "移除 " + title, () => post("remove", { key }));
-				chips.lastElementChild.append(" ×");
+			for (const { key, title, missingPDF } of sources) {
+				const remove = button("×", () => post("remove", { key }), "移除 " + title);
+				const locate = button("", () => post("openSource", { key, session: state.active }), (missingPDF ? "定位条目 " : "打开原文 ") + title);
+				locate.append(node("span", {}, title));
+				if (missingPDF) locate.append(node("small", {}, "无本地 PDF"));
+				remove.disabled = state.busy;
+				const group = node("div", { className: "source-chip" }, remove, locate);
+				group.onkeydown = event => {
+					if (event.key !== "Delete" && event.key !== "Backspace") return;
+					event.preventDefault();
+					remove.click();
+					question.focus();
+				};
+				chips.append(group);
 			}
 			if (sources.length > 1) addChip("清空", "移除全部附加文献", () => post("remove", { key: "*" }));
 		}
@@ -224,8 +246,13 @@
 				if (!name.toLowerCase().includes(query.toLowerCase())) continue;
 				const use = button(name, () => {
 					consume();
-					if (action === "annotations" && !annotations.checked) {
+					if (action === "annotations") {
+						if (range.value === "abstract") range.value = "auto";
 						annotations.checked = true;
+						updateOptions();
+					}
+					if (action === "abstract" || action === "full") {
+						range.value = action;
 						updateOptions();
 					}
 					insertPrompt(prompt);
@@ -279,6 +306,13 @@
 			if (!event.isComposing) suggest();
 		});
 		question.addEventListener("compositionend", suggest);
+		question.addEventListener("keydown", event => {
+			if (event.isComposing || state?.busy || !panel.hidden || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+			if (event.key === "Backspace" && !question.selectionStart && !question.selectionEnd && state?.sources?.length) {
+				event.preventDefault();
+				post("remove", { key: state.sources.at(-1).key });
+			}
+		});
 		document.addEventListener("keydown", event => {
 			if (panel.hidden || event.isComposing || event.keyCode === 229) return;
 			if (event.key === "Escape") {
@@ -321,6 +355,7 @@
 				reuseImages.checked = !!preferred.reuseImages;
 				full.checked = range.value === "full";
 			}
+			showOptions();
 			drawChips();
 		}
 		return { render };

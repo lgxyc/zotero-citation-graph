@@ -25,7 +25,7 @@ var ChatNotes = (() => {
 			}
 			const source = message.sources?.[Number(ordinal || 1) - 1];
 			const page = Number(number);
-			if (!page || (source ? !source.pages.includes(page) : ordinal || message.sources?.length)) {
+			if (!page || (!ordinal && message.sources?.length > 1) || (source ? !source.pages.includes(page) : ordinal || message.sources?.length)) {
 				html += escape(raw) + "（未匹配来源）";
 				continue;
 			}
@@ -45,11 +45,28 @@ var ChatNotes = (() => {
 		if (typeof text !== "string" || !message.text.includes(text)) throw Error("请选择同一回答中的原文");
 		const parent = attachment.parentItem;
 		if (!parent) throw Error("请先为独立 PDF 创建父条目");
+		if (parent.deleted || attachment.deleted || Zotero.Libraries.get?.(attachment.libraryID)?.editable === false) throw Error("当前文库或条目不可写");
 		const note = new Zotero.Item("note");
 		note.libraryID = attachment.libraryID;
 		note.parentID = parent.id;
-		note.setNote('<div data-schema-version="9"><p>' + answer(attachment, message, text) + "</p></div>");
+		note.setNote('<div data-schema-version="9"><p>' + answer(attachment, message, text) + "</p>" + coverage(attachment, message) + "</div>");
 		await note.saveTx();
+	}
+
+	function coverage(attachment, message) {
+		const html = [];
+		for (const [i, source] of (message.sources || []).entries()) {
+			if (!source.title) continue;
+			const title = "S" + (i + 1) + " · " + source.title;
+			const page = source.quotes?.[0]?.page || source.pages?.[0];
+			const label = page ? link(attachment, source.key, page, title) : escape(title);
+			const status = source.kind === "摘要" ? (source.abstract ? "仅摘要" : "缺少摘要") :
+				[source.kind, source.totalPages && (source.pages.length + " / " + source.totalPages + " 页"),
+					source.partial && "仅相关片段", (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
+			html.push("<p>" + label + " · " + escape(status) + "</p>");
+		}
+		for (const warning of message.warnings || []) html.push("<p>" + escape(warning) + "</p>");
+		return html.join("");
 	}
 
 	function transcript(attachment, session) {
@@ -71,7 +88,7 @@ var ChatNotes = (() => {
 				if (page) html.push(link(attachment, attachment.key, page, "p. " + page));
 				html.push("</figure>");
 			}
-			for (const warning of message.warnings || []) html.push("<p>" + escape(warning) + "</p>");
+			html.push(coverage(attachment, message));
 		}
 		for (const [index, message] of session.messages.entries()) {
 			turn(message);

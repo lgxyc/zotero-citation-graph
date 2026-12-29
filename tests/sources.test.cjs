@@ -63,8 +63,58 @@ function fixture() {
 		CitationGraph: { regular: items => items, localPDF: async item => pdfs[item.id - 1], descendantItemIDs: () => [1, 2, 3] }
 	};
 	const api = vm.runInNewContext(scripts + "\nSources", { Zotero, ChromeUtils: { importESModule: () => ({ Subprocess }) } });
-	return { api, main: pdfs[0], data, calls, win, reader, pages };
+	return { api, main: pdfs[0], data, calls, win, reader, pages, papers, pdfs, Zotero };
 }
+
+test("abstract screening resolves library metadata without reading files and never assigns page evidence", async () => {
+	const { api, main, papers, Zotero } = fixture();
+	Zotero.CitationGraph.localPDF = async () => null;
+	papers[1].isRegularItem = () => true;
+	Zotero.Items.getByLibraryAndKeyAsync = async (_, key) => papers.find(p => p.key === key);
+	Zotero.PDFWorker.getFullText = () => assert.fail("unexpected PDF extraction");
+	const sources = await api.resolve(main, { ids: [1, 2, 3] });
+	assert.equal(sources.length, 1);
+	assert.equal(sources[0].missingPDF, true);
+	const options = { sources, keys: [sources[0].key], range: "abstract", annotations: true, mineru: true };
+	await assert.rejects(api.context(main, "", options), /均无摘要/);
+	const original = papers[1].getField;
+	papers[1].getField = name => name === "abstractNote" ? "Cloud observations" : original(name);
+	const result = await api.context(main, "", options);
+	assert.match(result.paper, /S1 Rivers[\s\S]*无摘要[\s\S]*S2 Mountains[\s\S]*Cloud observations/);
+	assert.doesNotMatch(result.paper, /p\.|Follow up|Forests/);
+	assert.equal(result.sources[1].pages.length, 0);
+	result.checkQuotes("[S2 p. 3]⟦Cloud observations⟧");
+	assert.equal(result.sources[1].quotes, undefined);
+	assert.match(result.warnings.at(-1), /未在本轮/);
+});
+
+test("coverage distinguishes unavailable papers, blank pages and ambiguous citations", async () => {
+	const { api, main, pages } = fixture();
+	pages[1] = "";
+	const result = await api.context(main, "", { keys: ["FILE1", "MISSING"], range: "full",
+		sources: [{ key: "MISSING", title: "Clouds" }] });
+	assert.equal(result.sources[1].totalPages, 4);
+	assert.deepEqual([...result.sources[1].pages], [1, 3, 4]);
+	assert.deepEqual([...result.unavailable], ["Clouds"]);
+	assert.match(result.warnings.join("\n"), /Clouds 已跳过/);
+	assert.match(result.warnings[0], /1 页未提取到文字/);
+	result.checkQuotes("[p. 1]⟦Cover⟧ [S2 p. 2] [S2 p. 1]⟦Cover⟧");
+	assert.match(result.warnings.at(-1), /^2 处/);
+	assert.equal(result.sources[0].quotes, undefined);
+	assert.equal(result.sources[1].quotes.length, 1);
+});
+
+test("a failed primary extraction does not attribute the second paper to the first", async () => {
+	const { api, main, Zotero } = fixture();
+	Zotero.PDFWorker.getFullText = async id => ({ text: id === main.id ? "" : "Alpine snow", totalPages: 1 });
+	const result = await api.context(main, "", { keys: ["FILE1"], range: "full" });
+	assert.deepEqual([...result.unavailable], ["Rivers"]);
+	assert.equal(result.sources[0].title, "Mountains");
+	assert.equal(result.sources[0].key, "FILE1");
+	result.checkQuotes("[p. 1]⟦Alpine snow⟧");
+	assert.equal(result.sources[0].quotes[0].text, "Alpine snow");
+	await assert.rejects(api.context(main, "", { keys: ["MISSING"] }), /OCR/);
+});
 
 test("only same-library local papers can enter the comparison, including incoming relations and descendants", async () => {
 	const { api, main } = fixture();

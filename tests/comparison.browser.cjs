@@ -1,0 +1,137 @@
+/* global window, document */
+const assert = require("node:assert/strict");
+const { readFileSync, mkdirSync } = require("node:fs");
+const { join, dirname } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
+
+async function checkComparison(browser) {
+	const page = await browser.newPage({ viewport: { width: 480, height: 780 } });
+	page.setDefaultTimeout(4500);
+	const errors = [], opened = [], notes = [], prompts = [], files = new Map();
+	page.on("pageerror", error => errors.push(error.message));
+	const papers = ["河口观测", "山地观测", "湖泊观测"].map((title, i) => ({
+		id: i + 1, key: "PAPER" + i, libraryID: 1, isRegularItem: () => true,
+		getField: field => ({ title, date: "2025", abstractNote: title + "的季节变化" })[field]
+	}));
+	const pdfs = papers.slice(0, 2).map((parentItem, i) => ({
+		id: i + 10, key: "PDF" + i, libraryID: 1, parentItem, parentID: parentItem.id,
+		isRegularItem: () => false, isPDFAttachment: () => true, fileExists: async () => true, attachmentHash: "sample"
+	}));
+	const win = {
+		setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {},
+		document: { createXULElement: () => ({ setAttribute() {} }) },
+		PathUtils: { profileDir: "offline", join, parent: dirname },
+		IOUtils: {
+			exists: async key => files.has(key), readJSON: async key => JSON.parse(files.get(key)),
+			makeDirectory: async () => {}, writeJSON: async () => {}, writeUTF8: async (key, value) => files.set(key, value)
+		}
+	};
+	let serial = 0;
+	const Zotero = {
+		getMainWindow: () => win, Prefs: { get() {} }, Utilities: { randomString: () => "session" + ++serial },
+		Items: {
+			getAll: async () => papers, getAsync: async ids => papers.filter(item => ids.includes(item.id)),
+			loadDataTypes: async () => {}, getByLibraryAndKeyAsync: async (_, key) => [...pdfs, ...papers].find(item => item.key === key)
+		},
+		Reader: { open: id => opened.push(id) },
+		Collections: { getByLibrary: () => [] },
+		CitationGraph: { regular: items => items, localPDF: async item => pdfs.find(pdf => pdf.parentID === item.id) },
+		PDFWorker: { getFullText: async id => ({ text: "摘要\f" + (id === 10 ? "河口样点每周记录一次。" : "山地样点每月记录一次。"), totalPages: 2 }) }
+	};
+	const code = ["paper-index", "sources", "chat-memory", "paper-chat"].map(name => readFileSync("src/" + name + ".js", "utf8")).join("\n");
+	const { PaperPanel, PaperChat } = vm.runInNewContext(code + "\n({PaperPanel, PaperChat})", {
+		Zotero, PathUtils: win.PathUtils, IOUtils: win.IOUtils, CitationGraphResolver: { yearOf: () => 2025 },
+		ChatDock: { mount() {}, unmount() {} }, Passage: { open: (pdf, page, quote) => opened.push([pdf.id, page, quote]) },
+		ResearchNotes: { open: (_, pdf, items) => notes.push({ pdf, items }) },
+		CodexClient: class {
+			models() { return [{ id: "离线测试", efforts: [] }]; }
+			async ask({ prompt }) {
+				const input = JSON.parse(prompt.split("\n").at(-1));
+				prompts.push(input);
+				if (input.paper.includes("季节变化")) return "三篇摘要均涉及季节变化。摘要未说明观测频率。";
+				return "河口为每周一次 [S1 p. 2]⟦河口样点每周记录一次。⟧，山地为每月一次 [S2 p. 2]⟦山地样点每月记录一次。⟧。湖泊数据不足。";
+			}
+			close() {}
+		}
+	});
+	let panel, pending = Promise.resolve();
+	await page.exposeFunction("host", data => {
+		if (data.action !== "ready") return panel.handle(data).catch(error => errors.push(error.message));
+	});
+	await page.addInitScript(() => {
+		window.completed = [];
+		window.addEventListener("message", async ({ data }) => {
+			if (data.type !== "chat") return;
+			await window.host(data);
+			window.completed.push(data.action);
+		});
+	});
+	async function open() {
+		await page.goto(pathToFileURL("content/chat.html").href);
+		panel = new PaperPanel(win, pdfs[0], "");
+		panel.bind = async () => {};
+		panel.post = data => {
+			pending = pending.then(() => page.evaluate(message => window.postMessage(message, "*"), data));
+		};
+		await panel.start(PaperChat.pending);
+		await pending;
+	}
+	const input = page.locator("#question");
+	const source = page.locator(".sources").last();
+	async function add(title) {
+		await input.fill("@" + title);
+		await page.locator("#sourceResults .highlight").waitFor();
+		await input.press("Enter");
+		await page.getByRole("button", { name: "移除 " + title, exact: true }).waitFor();
+	}
+	async function ask(command, count) {
+		await input.fill("/" + command);
+		await input.press("Enter");
+		await page.locator("#send").click();
+		await page.locator(".sources").nth(count - 1).waitFor();
+	}
+	await open();
+	await add("山地观测");
+	await page.getByRole("button", { name: "打开原文 山地观测" }).click();
+	await page.waitForFunction(() => window.completed.includes("openSource"));
+	assert.equal(opened[0], 11);
+	await add("湖泊观测");
+	await input.press("Backspace");
+	await page.getByText("无本地 PDF", { exact: true }).waitFor({ state: "hidden" });
+	await add("湖泊观测");
+	await ask("摘要初筛", 1);
+	assert.match(prompts[0].paper, /S3 湖泊观测/);
+	assert.doesNotMatch(prompts[0].paper, /每月/);
+	await ask("论文精读", 2);
+	assert.match(prompts[1].paper, /每月/);
+	assert.deepEqual(prompts[1].unavailable, ["湖泊观测"]);
+	await source.locator("summary").click();
+	assert.match(await source.innerText(), /湖泊观测 已跳过/);
+	assert.match(await source.innerText(), /2 \/ 2 页 · 1 处引文匹配/);
+	const evidence = process.env.RESEARCH_EVIDENCE;
+	if (evidence) {
+		mkdirSync(evidence, { recursive: true });
+		await source.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: join(evidence, "comparison-coverage.png") });
+	}
+	await source.locator("section").last().getByTitle("定位原文").click();
+	await page.getByText("跨篇笔记").last().click();
+	await page.waitForFunction(() => window.completed.includes("comparisonNote"));
+	assert.deepEqual(opened.at(-1), [11, 2, "山地样点每月记录一次。"]);
+	assert.equal(notes[0].items[2].key, "PDF1");
+	panel.close();
+	await open();
+	await page.setViewportSize({ width: 300, height: 560 });
+	await page.locator(".sources").nth(1).waitFor();
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+	await page.getByRole("button", { name: "定位条目 湖泊观测" }).press("Delete");
+	await page.getByText("无本地 PDF", { exact: true }).waitFor({ state: "hidden" });
+	assert.equal(panel.current.messages.length, 4);
+	assert.equal(panel.current.sources.length, 1);
+	assert.deepEqual(errors, []);
+	panel.close();
+}
+
+module.exports = checkComparison;
+if (require.main === module) require("./browser.cjs")(checkComparison);

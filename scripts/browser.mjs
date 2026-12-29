@@ -308,9 +308,9 @@ try {
 			openResearch() {},
 			log() {},
 			async discover(kind, arg) {
-				if (kind === "shared") return [{ token: "1/0", title: "<img> Glacier " + arg.join("/"), identifier: "10.1234/test" }];
+				if (kind === "shared") return { rows: [{ token: "1/0", title: "<img> Glacier " + arg.join("/"), identifier: "10.1234/test" }] };
 				if (kind === "import") return "Imported " + arg.join(",");
-				if (kind === "calendar") return [{ title: "North", key: "sample", sub: "SC", rank: "A", due: Date.now() + 3600000 }];
+				if (kind === "calendar") return { rows: [{ title: "North", key: "sample", sub: "SC", rank: "A", due: Date.now() + 3600000 }] };
 				if (kind === "star") return true;
 				throw Error("Service unavailable");
 			}

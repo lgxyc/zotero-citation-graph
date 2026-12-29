@@ -55,13 +55,21 @@ Use the bottom-right zoom controls and **适应窗口** to fit the graph to the 
 
 ## Discover papers
 
-Even in an empty collection, click **文献发现** in the full graph sidebar, select a source and click **查询**. Queries run on demand and responses stay in memory for ten minutes.
+Open **文献发现** in the full graph sidebar. Rankings, feeds and keyword searches work even in an empty library. Check the data disclosure below the query and click **查询**. Cancel an active request or retry later after rate limiting. Closing the dialog or refreshing the graph clears the results.
 
-- **引用本文**, **参考文献** and **相似论文** look up citing papers, references and similar works in OpenAlex. Shift-click two papers to see the references both cite under **共同参考文献**. Only DOIs and public work IDs are sent. Each query displays up to 100 results and leaves Zotero links and timeline unchanged.
-- **arXiv 每日推荐** sends only a subject code such as `cs.CR` or `cs.LG`. New and cross-listed submissions from the latest bulletin are ranked locally using English terms from titles and tags in the current graph. Results show matching terms and retain feed order for ties.
-- **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds with known deadlines by field, grade or name. Star individual rounds to track them locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
+- **Hugging Face 榜单** lists trending, daily, weekly and monthly papers. Pick a date to browse its day, week or month. Sort by votes or publication date and use **仅 GitHub** to find papers with a code repository.
+- **arXiv 每日推荐** sends only a subject code such as `cs.LG` to arXiv. English terms from titles, tags and abstracts in the current graph rank new and cross-listed submissions locally. Results show the matching terms.
+- **OpenAlex 检索** sends the entered keywords. Select a graph node to find citing papers, references or similar works by DOI. Shift-click two nodes for **共同参考文献**.
+- **图谱新增引用** checks the current graph. Switch to a library, collection or saved search, then select the last 7, 30, 90 or 365 days. The plugin sends batches of DOIs, including those derived from arXiv links, and public work IDs to OpenAlex. Results identify recently published papers and the local titles they cite, with counts of matched and skipped records. The date filter uses publication dates, so repeat queries can return the same papers. Zotero relationships stay unchanged.
+- **CCF 截稿** reads the community CCFDDL calendar published on GitHub. Filter upcoming rounds by field, grade or name. Star individual rounds locally. Abstract and paper deadlines use local time. Click a conference title to check its website.
 
-Click a paper title to open the source. **隐藏图谱同名** checks titles in the current graph only. Select up to 100 papers with DOI or arXiv identifiers and click **导入所选**. The smart import module opens a preview when installed. Otherwise, the identifiers are copied for Zotero’s Add Item by Identifier.
+Filters, sorting and result searches apply to loaded records. **显示更多** reveals more of the current batch and **加载下一页** requests the next page. **隐藏图谱匹配** hides identifier and normalized title matches. Check title matches for ambiguity. The title, **阅读 PDF**, **原文页面** and **GitHub** open external links where available. Records without DOIs can use the source metadata.
+
+### Screen abstracts before reading full texts
+
+1. Select two to eight papers and click **比较摘要** to compare abstracts. For model assistance, edit the question and click **发送摘要给 Codex**. Only the question and the titles and abstracts of candidates with abstracts are sent. The report shows matched quotes per paper and flags missing or unverifiable evidence. No records have been saved yet.
+2. Deselect unwanted papers and click **导入所选**. Direct import without screening supports up to 100 records. Check the destination, metadata and duplicate matches before **确认保存**. The destination follows the Zotero selection when the import window opens and may differ from the graph scope.
+3. After saving, click **查找可用全文** to let Zotero search online and download eligible attachments. Availability depends on the source, access rights and library permissions. Alternatively, attach PDFs manually and retry. **继续精读** starts a conversation anchored to the first available local PDF. Review the full-text scope and question before sending.
 
 ## Highlight excerpts
 
@@ -100,6 +108,10 @@ Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the
 Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Put the opening delimiter on its own line. Reopening a conversation renders saved answers again.
 
 Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and save answers or selections as child notes.
+
+In the library, select multiple papers from one library and click **ChatGPT** in the right rail. At least one local PDF is required. Click an added paper’s label to open its PDF or locate a record without a local PDF. Click × or focus the label and press Delete or Backspace to remove it.
+
+Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. **跨篇笔记** sends the answer, warnings and matched quotations to the note window for review and saving.
 
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 

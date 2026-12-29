@@ -46,9 +46,86 @@ function fixture(Capture, overrides = {}) {
 			await panel.start(chat.pending);
 			return panel;
 		},
-		state: () => states.at(-1), queries, states
+		state: () => states.at(-1), queries, states, chat
 	};
 }
+
+test("discovery sends only selected titles, abstracts and question and verifies each quotation independently", async () => {
+	const rows = [
+		{ title: "Rivers", abstract: "Higher stream levels", identifier: "private-id", detail: "private-tags" },
+		{ title: "Peaks", abstract: "Mountain elevation", url: "private-url" },
+		{ title: "Fog" }
+	];
+	let calls = 0;
+	const { chat } = fixture(null, { CodexClient: class {
+		async ask({ prompt }) {
+			calls++;
+			assert.doesNotMatch(prompt, /private-|Fog/);
+			assert.match(prompt, /How high/);
+			return JSON.stringify([{ id: "S2", assessment: "Fake", quote: "Higher stream levels" },
+				{ id: "S1", assessment: "Relevant", quote: "stream levels" }]);
+		}
+		close() {}
+	} });
+	const report = await chat.screenDiscovery(rows, "How high?");
+	assert.match(report, /\[S1\] Rivers\nRelevant[\s\S]*stream levels[\s\S]*\[S2\] Peaks\n未匹配[\s\S]*\[S3\] Fog\n缺少摘要/);
+	assert.doesNotMatch(report, /Fake/);
+	await assert.rejects(chat.screenDiscovery(rows, "", AbortSignal.abort()), /取消/);
+	await assert.rejects(chat.screenDiscovery(rows.slice(0, 1), ""), /2 至 8/);
+	assert.equal(calls, 1);
+	assert.equal(chat.screenings.size, 0);
+});
+
+test("cancelling a discovery request closes the isolated client and discards late answers", async () => {
+	const controller = new AbortController(), pending = Promise.withResolvers();
+	const { chat } = fixture(null, { CodexClient: class {
+		ask() { return pending.promise; }
+		close() { pending.resolve("[]"); }
+	} });
+	const job = chat.screenDiscovery([{ title: "Rain", abstract: "Rainfall" }, { title: "Clouds" }], "Compare", controller.signal);
+	controller.abort();
+	await assert.rejects(job, /取消/);
+	assert.equal(chat.screenings.size, 0);
+});
+
+test("imported full-text sessions preserve drafts and abstract turns omit history and selections", async () => {
+	const { open, state, calls } = sideFixture();
+	const panel = await open("FIRST");
+	const id = state().active;
+	await panel.handle({ action: "draft", id, text: "Draft A" });
+	await panel.seed({ ids: [1, 2], prompt: "Read the papers", options: { range: "full" } });
+	assert.equal(panel.current.options.range, "full");
+	assert.equal(panel.current.draft.text, "Read the papers");
+	await panel.handle(request);
+	await panel.handle({ action: "options", options: { range: "abstract", reuseImages: true } });
+	await panel.handle({ ...request, question: "Screen" });
+	assert.equal(calls[1].input.selection, "");
+	assert.deepEqual(calls[1].input.history, []);
+	await assert.rejects(panel.handle({ ...request, images: [{ url: png }] }), /不发送图片/);
+	await panel.handle({ action: "switch", id });
+	assert.equal(state().draft.text, "Draft A");
+	panel.close();
+});
+
+test("cross-paper notes send only matched quotations as evidence and reject unrelated page jumps", async () => {
+	const notes = [];
+	const { open } = fixture(null, { ResearchNotes: { open: (_, pdf, entries) => notes.push({ pdf, entries }) } });
+	const panel = await open("FIRST");
+	const sources = [{ title: "Rain", key: "FIRST", pages: [1], quotes: [{ page: 1, text: "rainfall" }] },
+		{ title: "Fog", key: "SECOND", pages: [2] }];
+	panel.current.messages.push({ role: "assistant", text: "Summary", sources, warnings: ["Check source two"] });
+	await panel.handle({ action: "comparisonNote", session: "stale", index: 0 });
+	await panel.handle({ action: "comparisonNote", session: panel.active, index: 0 });
+	assert.equal(notes.length, 1);
+	const [{ entries }] = notes;
+	assert.match(entries[0].text, /Summary\nCheck source/);
+	assert.equal(entries[1].page, 1);
+	assert.match(entries[1].text, /rainfall/);
+	assert.equal(entries[2].page, undefined);
+	assert.equal(entries[2].key, "SECOND");
+	await assert.rejects(panel.handle({ action: "page", index: 0, source: 2, page: 3 }), /不包含/);
+	panel.close();
+});
 
 test("session name and model survive reopening only the associated paper", async () => {
 	const { open, state, queries } = fixture();

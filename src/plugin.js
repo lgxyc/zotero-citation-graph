@@ -73,6 +73,7 @@ var CitationGraph = {
 		BilingualReader.shutdown();
 		PaperChat.shutdown();
 		for (let [tabID, tab] of this._tabs) {
+			this.closeGraph(tabID);
 			try {
 				tab.win.Zotero_Tabs.close(tabID);
 			}
@@ -129,7 +130,7 @@ var CitationGraph = {
 		PaperImport.close(win);
 		ChatDock.unregister(win);
 		for (let [tabID, tab] of [...this._tabs]) {
-			if (tab.win === win) this._tabs.delete(tabID);
+			if (tab.win === win) this.closeGraph(tabID);
 		}
 		win.document?.getElementById("citation-graph-toolbar")?.remove();
 		win.document?.querySelector('link[rel="localization"][href="citation-graph.ftl"]')?.remove();
@@ -711,6 +712,11 @@ var CitationGraph = {
 		return this.selectGraph(scope, win, String(item.id));
 	},
 
+	closeGraph(tabID) {
+		this._tabs.get(tabID)?.host.cancelDiscovery();
+		this._tabs.delete(tabID);
+	},
+
 	async openGraph(scope, win = Zotero.getMainWindow(), focusID) {
 		if (!scope) return;
 		let doc = win.document;
@@ -720,7 +726,7 @@ var CitationGraph = {
 			title: `文献图谱 · ${name}`,
 			data: {},
 			select: true,
-			onClose: () => this._tabs.delete(tab.id)
+			onClose: () => this.closeGraph(tab.id)
 		});
 		let iframe = this.createFrame(doc, "full");
 		iframe.setAttribute("flex", "1");
@@ -871,20 +877,40 @@ var CitationGraph = {
 		return true;
 	},
 
+	async findImportedFiles(items) {
+		const library = Zotero.Libraries.get(items[0]?.libraryID);
+		if (!library?.editable || !library.filesEditable) throw Error("当前文库不允许添加附件。");
+		const candidates = items.filter(item => !item.deleted && item.libraryID === library.libraryID
+			&& item.isRegularItem() && Zotero.Attachments.canFindFileForItem(item));
+		if (!candidates.length) return false;
+		await Zotero.Attachments.addAvailableFiles(candidates);
+		return true;
+	},
+
+	readImported(win, items) {
+		const current = () => !win.closed && items.every(item =>
+			!item.deleted && item.isRegularItem() && item.libraryID === items[0].libraryID);
+		return this.openResearch(win, "imported", items, current);
+	},
+
 	async openResearch(win, mode, items, current) {
 		const ids = items.map(item => item.id);
 		const prompts = {
+			imported: ids.length === 1
+				? "精读这篇论文，说明研究问题、方法、实验和局限，注明原文出处。"
+				: "逐篇核对研究问题、方法、数据集、基线和结果，给出可查的原文出处。缺少全文或证据的项目请单独标明。",
 			compare: "请用表格逐篇对比研究问题、关键方法、实验设置、主要结果和局限，注明原文依据。",
 			related: "按发表年份梳理早于、同期和晚于当前论文的关联文献，年份未知的单列。比较研究问题、方法与结论，注明原文依据，不要从年份推断引用关系。",
 			scope: "请梳理这些文献的主要研究方向、代表性方法、分歧和研究空白，注明原文依据。"
 		};
-		if (!Object.hasOwn(prompts, mode) || !ids.length || (mode === "compare" && ids.length < 2)) return false;
+		if (!Object.hasOwn(prompts, mode) || !ids.length || (mode === "compare" && ids.length < 2) || !current()) return false;
 		for (const item of items) {
 			const pdf = await this.localPDF(item);
 			if (!current()) return false;
 			if (!pdf) continue;
-			const options = mode === "related" ? { related: true } : { ids };
-			await PaperChat.open(win, pdf, "", { ...options, prompt: prompts[mode] });
+			const seed = mode === "related" ? { related: true } : { ids };
+			if (mode === "imported") seed.options = { range: "full" };
+			await PaperChat.open(win, pdf, "", { ...seed, prompt: prompts[mode] });
 			return true;
 		}
 		return false;
@@ -969,6 +995,7 @@ var CitationGraph = {
 				scope = next;
 				await rename(data.name);
 			}
+			discovery?.cancel();
 			papers = new Map(data.nodes.map(node => [node.id, node]));
 			data.display = self.pref("display", "{}");
 			data.choices = choices.map(({ key, name }) => ({ key, name }));
@@ -980,6 +1007,7 @@ var CitationGraph = {
 			version: this.version,
 			get scope() { return scope; },
 			getGraph: graph,
+			cancelDiscovery: () => discovery?.cancel(),
 			discover(kind, value) {
 				discovery ??= PaperDiscovery.session();
 				return discovery(papers, kind, value);

@@ -30,3 +30,22 @@
 #discovery article button.btn { white-space: nowrap; margin-left: auto; }
 #discovery article summary { cursor: pointer; font-size: var(--text-secondary); }
 #discovery article details p { color: var(--ink-soft); }
+#discovery { box-sizing: border-box; overflow: auto; }
+#discovery #keywords, #discovery #lookup { flex: 1 1 145px; }
+#discovery #results:not(:empty) { min-height: min(180px, 38vh); }
+#discovery nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block: 6px; }
+#discovery nav:empty { display: none; }
+#discovery article nav button.btn { margin: 0; }
+#discovery textarea {
+  background: var(--paper); color: inherit; font: inherit; border: 1px solid var(--rule);
+  border-radius: 6px; padding: 6px; resize: vertical; width: 100%; min-height: 48px;
+}
+#discovery .screen-report { user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; width: 100%; line-height: 1.6; padding-bottom: 10px; }
+#discovery article p, #discovery article small { user-select: text; }
+#discovery #screening small { flex: 1 1 180px; }
+#discovery #send:enabled { background: var(--accent); color: var(--panel); }
+@media (max-width: 540px), (max-height: 580px) {
+  #discovery { padding: 10px; }
+  #discovery[open] { gap: 7px; }
+  #discovery #results:not(:empty) { min-height: 120px; }
+}

@@ -25,9 +25,10 @@ const Zotero = {
 };
 const PaperChat = { open() {} };
 const ResearchNotes = { selection() {} };
+const PaperDiscovery = { session() {} };
 const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
 const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
-	Zotero, PaperChat, ResearchNotes, CitationGraphResolver: { buildEdges: () => [] }
+	Zotero, PaperChat, ResearchNotes, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
 
@@ -297,4 +298,54 @@ test("collection traversal preserves item order and assigns overlapping papers a
 	const ego = await plugin.buildEgoGraph(items[0]);
 	assert.deepEqual(Array.from(ego.groups, g => g.name), ["A"]);
 	assert.equal(later.getChildItems.mock.callCount(), 1);
+});
+
+test("discovery results survive a failed scope switch but expire on success and tab close", async t => {
+	const session = Object.assign(() => "results", { cancel: t.mock.fn() });
+	t.mock.method(PaperDiscovery, "session", () => session);
+	const instance = Object.create(plugin);
+	const host = instance.makeHost({ scope: { type: "library", libraryID: 1 }, libraryID: 1, rename() {} });
+	instance._tabs = new Map([["graph", { host }]]);
+	await host.getGraph();
+	assert.equal(host.discover("daily"), "results");
+	await assert.rejects(host.getGraph("search:9"));
+	assert.equal(session.cancel.mock.callCount(), 0);
+	await host.getGraph("search:7");
+	assert.equal(session.cancel.mock.callCount(), 1);
+	instance.closeGraph("graph");
+	assert.equal(session.cancel.mock.callCount(), 2);
+	assert.equal(instance._tabs.size, 0);
+});
+
+test("full text lookup uses eligible saved records and respects library file permissions", async t => {
+	const library = { libraryID: 1, editable: true, filesEditable: false };
+	t.mock.method(Zotero.Libraries, "get", () => library);
+	const add = t.mock.fn();
+	Zotero.Attachments = { addAvailableFiles: add, canFindFileForItem: item => item.id !== 1 };
+	t.after(() => { delete Zotero.Attachments; });
+	await assert.rejects(plugin.findImportedFiles(items), /不允许添加附件/);
+	library.filesEditable = true;
+	assert.equal(await plugin.findImportedFiles([items[0]]), false);
+	assert.equal(await plugin.findImportedFiles([...items, { ...items[1], libraryID: 2 }]), true);
+	assert.equal(add.mock.callCount(), 1);
+	assert.deepEqual(add.mock.calls[0].arguments[0], [items[1]]);
+});
+
+test("reading a saved batch keeps all selected sources and seeds an editable full-text prompt", async t => {
+	const instance = Object.create(plugin);
+	const win = {};
+	const chat = t.mock.method(PaperChat, "open");
+	instance.localPDF = async () => null;
+	assert.equal(await instance.readImported(win, items.slice(0, 2)), false);
+	instance.localPDF = async item => item.id === 2 ? { id: 88 } : null;
+	assert.equal(await instance.readImported(win, [items[0], { ...items[1], libraryID: 2 }]), false);
+	assert.equal(await instance.readImported(win, items.slice(0, 2)), true);
+	assert.equal(await instance.readImported(win, [items[1]]), true);
+	assert.equal(chat.mock.callCount(), 2);
+	const [, pdf, , seed] = chat.mock.calls[0].arguments;
+	assert.equal(pdf.id, 88);
+	assert.deepEqual([...seed.ids], [1, 2]);
+	assert.equal(seed.options.range, "full");
+	assert.match(seed.prompt, /逐篇/);
+	assert.match(chat.mock.calls[1].arguments[3].prompt, /精读/);
 });

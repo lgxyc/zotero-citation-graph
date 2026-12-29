@@ -159,7 +159,7 @@ textarea { display: block; flex: 1; resize: none; min-width: 0; padding: 5px 0 5
 #deleteNow { color: light-dark(#b72d25, #ffada7); padding-inline: 10px; }
 #noResults { color: var(--muted); text-align: center; padding: 1em; }
 button[aria-pressed=true] { color: var(--accent); background: var(--tint); }
-.answer-actions { margin: 0 0 14px -5px; gap: 2px; }
+.answer-actions { margin: 0 0 14px -5px; gap: 2px; flex-wrap: wrap; }
 .answer-actions button { margin: 0; }
 .answer-actions svg, .revise svg { width: 17px; height: 17px; }
 #revision { padding-left: 8px; justify-content: space-between; color: var(--accent); }
@@ -172,6 +172,8 @@ button[aria-pressed=true] { color: var(--accent); background: var(--tint); }
 }
 .sources { margin: .5em 0; font-size: 14px; }
 .sources summary { cursor: pointer; color: var(--muted); }
+.sources .coverage { font-size: 13px; color: var(--accent); }
+.sources blockquote button { display: inline; color: var(--accent); min-height: 0; padding: 0; }
 .sources section { margin: 8px 0; border-left: 2px solid var(--line); padding-left: 10px; }
 .sources button { margin: 4px 4px 0 0; }
 .sources blockquote { margin: 6px 0; }
