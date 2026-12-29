@@ -32,6 +32,7 @@ async function startup({ id, version, rootURI }) {
 	else {
 		resProto.setSubstitution("citationgraph", contentURI);
 	}
+	Services.scriptloader.loadSubScript(rootURI + "src/import.js");
 	Services.scriptloader.loadSubScript(rootURI + "content/reading.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/discovery.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/resolver.js");
