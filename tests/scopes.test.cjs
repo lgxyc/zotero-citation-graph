@@ -24,7 +24,8 @@ const Zotero = {
 	Prefs: { get: () => undefined, set: () => {} }
 };
 const PaperChat = { open() {} };
-const plugin = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../content/reading.js"), "utf8") + "\n" + fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8") + "\nCitationGraph", {
+const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
+const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
 	Zotero, PaperChat, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
@@ -146,7 +147,7 @@ test("open only an available PDF of a paper in the current graph, in Zotero read
 	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachments[2], ""]]);
 });
 
-test("reader chat only appears for selected text in the displayed PDF", async t => {
+test("reader chat and translation only appear for selected text in the displayed PDF", async t => {
 	const attachment = { isPDFAttachment: () => true, fileExists: async () => true };
 	t.mock.method(Zotero.Items, "get", id => id === 42 ? attachment : null);
 	const win = { alert: t.mock.fn() };
@@ -167,8 +168,6 @@ test("reader chat only appears for selected text in the displayed PDF", async t 
 		append(button) {
 			buttons.push(button);
 			assert.equal(button["data-tabstop"], "1");
-			assert.equal(button.firstChild.tag, "svg");
-			assert.equal(button.firstChild["aria-hidden"], "true");
 			assert.equal(button.className, "toolbar-button wide-button");
 			assert.equal(button.style.width, "100%");
 		}
@@ -177,7 +176,9 @@ test("reader chat only appears for selected text in the displayed PDF", async t 
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  Selected text  " } } });
 	plugin.renderChatButton({ ...event, params: { annotation: { text: "  " } } });
 	plugin.renderChatButton({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
-	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex"]);
+	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex", "翻译选区"]);
+	assert.equal(buttons[0].firstChild.tag, "svg");
+	assert.equal(buttons[0].firstChild["aria-hidden"], "true");
 	await buttons[0].click();
 	attachment.deleted = true;
 	await buttons[0].click();

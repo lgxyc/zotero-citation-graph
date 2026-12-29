@@ -31,6 +31,7 @@ async function checkReader(browser) {
 			},
 			locate: (page, index) => window.calls.push(["locate", page, index]),
 			scroll: (page, progress, anchor) => window.calls.push(["scroll", page, progress, anchor]),
+			exportPDF: bilingual => { window.calls.push(["export", bilingual]); return "已导出 PDF。"; },
 			retryFailed: () => window.calls.push("retryFailed"),
 			retry: page => window.calls.push(["retry", page])
 		});
@@ -86,6 +87,10 @@ async function checkReader(browser) {
 	assert.equal(await page.evaluate(() => window.calls.at(-1)), "English");
 	await button("翻译设置").click();
 	assert.match(await ui.innerText(), /整篇.*Codex.*暂停/);
+	await button("导出双语 PDF").click();
+	assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), ["export", true]);
+	await button("导出译文 PDF").click();
+	assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), ["export", false]);
 	await ui.locator("textarea").fill("forest = 森林");
 	await button("保存").click();
 	await button("翻译设置").click();
@@ -113,6 +118,18 @@ async function checkReader(browser) {
 	assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), ["retry", 2]);
 	await page.evaluate(() => window.dispose());
 	assert.equal(await ui.count(), 0);
+	await page.evaluate(() => {
+		const view = window.BilingualView.selection(document, "<img>", ["简体中文", "English"], "简体中文",
+			language => view.show(language), () => view.remove());
+		view.show("<script>原文</script>");
+	});
+	const popup = page.locator(".cg-selection-translation");
+	assert.equal(await popup.locator("img, script").count(), 0);
+	assert.ok(await popup.evaluate(node => node.scrollWidth <= node.clientWidth));
+	await popup.getByRole("combobox").selectOption("English");
+	assert.equal(await popup.getByRole("status").innerText(), "English");
+	await popup.getByRole("combobox").press("Escape");
+	assert.equal(await popup.count(), 0);
 	assert.deepEqual(errors, []);
 }
 

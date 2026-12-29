@@ -2,6 +2,61 @@
 "use strict";
 
 var BilingualView = {
+	selection(doc, text, languages, language, translate, close) {
+		const popup = doc.createElement("aside");
+		popup.className = "cg-selection-translation";
+		popup.setAttribute("aria-label", "选区翻译");
+		const add = (tag, content = "") => {
+			const node = doc.createElement(tag);
+			node.textContent = content;
+			popup.append(node);
+			return node;
+		};
+		add("style", `
+			.cg-selection-translation { position:fixed; inset:auto 16px 16px auto; z-index:10000;
+				box-sizing:border-box; width:min(380px,100vw - 32px); max-height:55vh; overflow:auto;
+				padding:14px; border-radius:12px; background:Canvas; color:CanvasText; color-scheme:light dark;
+				font:14px/1.65 system-ui,sans-serif; box-shadow:0 4px 26px #0003; user-select:text }
+			.cg-selection-translation :is(button,select) { font:inherit; color:inherit; background:transparent;
+				border:1px solid #8886; border-radius:6px; padding:3px 8px; cursor:pointer }
+			.cg-selection-translation button { float:right; margin-left:6px }
+			.cg-selection-translation p { clear:both; overflow-wrap:anywhere; white-space:pre-wrap; margin:10px 0 0; user-select:text }
+			.cg-selection-translation p:first-of-type { opacity:.7; font-size:13px; max-height:6.6em; overflow:auto }
+			.cg-selection-translation [hidden] { display:none }
+		`);
+		const select = add("select");
+		select.setAttribute("aria-label", "选区翻译语言");
+		for (const label of languages) {
+			const option = doc.createElement("option");
+			option.textContent = label;
+			select.append(option);
+		}
+		select.value = language;
+		select.addEventListener("change", () => translate(select.value));
+		const dismiss = add("button", "关闭");
+		dismiss.addEventListener("click", close);
+		const retry = add("button", "重试");
+		retry.addEventListener("click", () => translate(select.value));
+		add("p", text);
+		const result = add("p");
+		result.setAttribute("role", "status");
+		popup.addEventListener("keydown", event => {
+			if (event.key !== "Escape") return;
+			event.stopPropagation();
+			close();
+		});
+		doc.body.append(popup);
+		dismiss.focus();
+		return {
+			show(value, error = false, busy = false) {
+				result.textContent = value;
+				result.setAttribute("aria-busy", String(busy));
+				retry.hidden = !error;
+			},
+			remove() { popup.remove(); }
+		};
+	},
+
 	mount(container, actions) {
 		const doc = container.ownerDocument;
 		const win = doc.defaultView;
@@ -80,6 +135,7 @@ var BilingualView = {
 		});
 		const progress = add(controls, "span", "cg-progress");
 		progress.setAttribute("role", "status");
+		const all = button(controls, "翻译全文", "cg-retry-all", () => actions.translateAll());
 		const retryAll = button(controls, "", "cg-retry-all", () => actions.retryFailed());
 		const glossary = button(controls, "", "cg-glossary", () => edit(editor.hidden));
 		glossary.setAttribute("aria-expanded", "false");
@@ -111,12 +167,24 @@ var BilingualView = {
 			else warning.textContent = "术语表未能保存，请重试。";
 		});
 		button(editor, "取消", "", () => edit(false));
-		add(editor, "p", "cg-info", "开启后，整篇论文的文字及术语表将发送给 Codex 翻译。关闭双语阅读会暂停翻译，已完成的译文保存在本机。");
+		const info = add(editor, "p", "cg-info");
+		const exportStatus = add(editor, "p", "cg-info");
+		exportStatus.setAttribute("role", "status");
+		const exportButtons = [true, false].map(bilingual => button(editor, bilingual ? "导出双语 PDF" : "导出译文 PDF", "cg-save", async () => {
+			for (const node of exportButtons) node.disabled = true;
+			exportStatus.textContent = "正在准备导出…";
+			try { exportStatus.textContent = await actions.exportPDF(bilingual); }
+			catch { exportStatus.textContent = "导出失败，请检查保存位置和可用空间。"; }
+			finally { for (const node of exportButtons) node.disabled = false; }
+		}));
 		function edit(open) {
 			editor.hidden = !open;
 			glossary.setAttribute("aria-expanded", String(open));
 			warning.textContent = "";
-			if (open) input.value = state.glossary;
+			if (open) {
+				input.value = state.glossary;
+				info.textContent = (state.manual ? "仅将手动选择的页面" : "将整篇论文的文字") + "及术语表发送给 Codex。关闭双语阅读会暂停翻译，已完成的译文保存在本机。导出仅包含已请求的页面，按段落重新排版。";
+			}
 			(open ? input : glossary).focus();
 		}
 		editor.addEventListener("keydown", event => {
@@ -136,6 +204,10 @@ var BilingualView = {
 			if (page.error) {
 				add(article, "span", "cg-error", page.error).setAttribute("role", "alert");
 				button(article, "重试", "cg-retry", () => actions.retry(page.index));
+			}
+			if (page.deferred) {
+				button(article, "翻译第 " + (page.index + 1) + " 页", "cg-retry", () => actions.retry(page.index));
+				return;
 			}
 			if (!translated) {
 				if (!page.error) add(article, "span", "", page.busy ? "正在翻译…" : "正在准备译文…").setAttribute("role", "status");
@@ -200,7 +272,8 @@ var BilingualView = {
 		});
 		function render(next) {
 			if (!next.followTranslation || !next.pages.some(page => page.index === localPosition?.pageIndex)) localPosition = null;
-			const message = next.total && next.completed < next.total ? "已翻译 " + next.completed + "/" + next.total + " 页" : "";
+			all.hidden = !next.manual;
+			const message = !next.manual && next.total && next.completed < next.total ? "已翻译 " + next.completed + "/" + next.total + " 页" : "";
 			if (progress.textContent !== message) progress.textContent = message;
 			progress.hidden = !message;
 			retryAll.hidden = !next.failed;
