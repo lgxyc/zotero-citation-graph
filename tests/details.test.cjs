@@ -6,13 +6,14 @@ const vm = require("node:vm");
 
 function details(fields = {}) {
 	const labels = fs.readFileSync(path.join(__dirname, "../content/labels.js"), "utf8");
+	const excerpts = fs.readFileSync(path.join(__dirname, "../content/excerpts.js"), "utf8");
 	const source = fs.readFileSync(path.join(__dirname, "../content/graph.js"), "utf8");
 	const box = { getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, right: 20 }) };
 	const view = {
 		...box, parentElement: box, style: {}, querySelector: () => ({ nextElementSibling: {} }),
 		querySelectorAll: () => []
 	};
-	const graph = vm.runInNewContext(labels + source.replace("const page = mode", "return Full; const page = mode"), {
+	const graph = vm.runInNewContext("const window = globalThis;\n" + excerpts + labels + source.replace("const page = mode", "return Full; const page = mode"), {
 		location: { hash: "" }, neighbors: () => [{ relation: "unknown", other: { id: "2", title: "Other", label: "Lee" } }]
 	});
 	const paper = { title: "Example", authors: [], notes: [], group: "Demo", label: "Lee", ...fields };
