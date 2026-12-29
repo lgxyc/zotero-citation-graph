@@ -23,13 +23,17 @@ module.exports = function fixture() {
 		getNote() { return this.html || ""; }
 		getField() { return this.title; }
 		getAnnotations() { return [...records.values()].filter(n => n.parentID === this.id && n.isAnnotation()).map(n => n.id); }
-		setNote(html) { this.html = html; }
+		setNote(html) {
+			this.html = Array.from(html).filter(c => !/\p{Cc}/u.test(c) || "\t\r\n".includes(c)).join("").trim();
+			this.changed = true;
+		}
 		async save() {
 			if (this.fail) throw Error("save failed");
 			this.saved = this.html;
+			this.changed = false;
 			records.set(this.id, this);
 		}
-		async reload() { this.html = this.saved; }
+		async reload() { this.html = this.saved; this.changed = false; }
 		async fileExists() { return true; }
 		async getFilePathAsync() { return this.url; }
 	}
@@ -74,13 +78,20 @@ module.exports = function fixture() {
 	};
 	const win = { atob, Blob, ZoteroPane: { openNoteWindow: id => events.push(["native", id]) } };
 	const source = readFileSync("src/paper-chat.js", "utf8").split("class PaperPanel")[0] + "\n" + readFileSync("src/research-notes.js", "utf8");
-	const api = vm.runInNewContext(source + "\nResearchNotes", { Zotero, PaperChat: {}, ChromeUtils: {
+	const api = vm.runInNewContext(source + "\nPaperChat.open = recordQuestion; ResearchNotes", { Zotero,
+		recordQuestion: (_, pdf, text) => events.push(["ask", pdf.key, text]), ChromeUtils: {
 		importESModule: () => ({ FilePicker: class {
 			init() {}
 			appendFilter() {}
-			show() { this.file = "notes.md"; return this.returnOK = 1; }
+			show() {
+				this.file = "notes." + this.defaultExtension;
+				this.returnOK = 1;
+				this.returnReplace = 2;
+				return library.pickerResult ?? this.returnOK;
+			}
 		} })
-	}, IOUtils: { createUniqueFile: () => "tmp", writeUTF8: (_, text) => events.push(["export", text]), move() {}, remove() {} },
+	}, BilingualExport: { print: html => events.push(["pdf", html]) },
+	IOUtils: { write: (_, bytes) => events.push(["png", bytes]), createUniqueFile: () => "tmp", writeUTF8: (_, text) => events.push(["export", text]), move() {}, remove() {} },
 	PathUtils: { parent: () => "" } });
 	return { newSession: () => api.workspace(win, 1), library, records, add, first, second, annotation, quote, events, pixel, Zotero };
 };

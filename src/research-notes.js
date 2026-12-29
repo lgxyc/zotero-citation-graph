@@ -1,5 +1,5 @@
 /* exported ResearchNotes */
-/* global Zotero, ChromeUtils, IOUtils, PathUtils, PaperChat, validatedImages */
+/* global Zotero, ChromeUtils, IOUtils, PathUtils, PaperChat, validatedImages, BilingualExport */
 "use strict";
 
 var ResearchNotes = (() => {
@@ -40,19 +40,52 @@ var ResearchNotes = (() => {
 		if (markup(text) === html) return text;
 	}
 
-	async function exportMarkdown(win, text) {
+	// Rebuild a passive document. Never pass HTML, links or arbitrary attributes from the content frame to the printer.
+	function printable(node) {
+		if (typeof node === "string") return escape(node);
+		if (!Array.isArray(node)) throw Error("笔记格式无效");
+		const [tag, value, ...children] = node;
+		if (tag === "annotation") return "";
+		if (tag === "img") {
+			const [{ url }] = validatedImages([{ url: value }]);
+			return '<img src="' + url + '">';
+		}
+		const body = children.map(printable).join("");
+		if (tag === "br" || tag === "hr") return "<" + tag + ">";
+		if (tag === "math") return '<math display="' + (value === "block" ? "block" : "inline") + '">' + body + "</math>";
+		if (typeof tag !== "string" || !/^(article|h[1-6]|p|strong|em|s|mark|span|pre|code|blockquote|ul|ol|li|table|thead|tbody|tr|td|th|semantics|m(?:i|n|o|s|text|row|frac|space|sqrt|root|sup|sub|subsup|over|under|underover|table|tr|td|style|padded|phantom|enclose|multiscripts|prescripts))$/.test(tag)) return body;
+		return "<" + tag + ">" + body + "</" + tag + ">";
+	}
+
+	async function exportNote(win, text, format = "md", data) {
+		if (!["md", "png", "pdf"].includes(format)) throw Error("不支持的导出格式");
 		const { FilePicker } = ChromeUtils.importESModule("chrome://zotero/content/modules/filePicker.mjs");
 		const picker = new FilePicker();
-		picker.init(win, "导出 Markdown 笔记", picker.modeSave);
-		picker.appendFilter("Markdown", "*.md");
-		picker.defaultExtension = "md";
-		picker.defaultString = (text.split("\n")[0].replace(/^#+\s*/, "").replace(/[\\/:*?"<>|\p{Cc}]/gu, "_").slice(0, 60) || "笔记") + ".md";
+		const label = format === "md" ? "Markdown" : format.toUpperCase();
+		picker.init(win, "导出 " + label + " 笔记", picker.modeSave);
+		picker.appendFilter(label, "*." + format);
+		picker.defaultExtension = format;
+		picker.defaultString = (text.split("\n")[0].replace(/^#+\s*/, "").replace(/[\\/:*?"<>|\p{Cc}]/gu, "_").slice(0, 60) || "笔记") + "." + format;
 		const result = await picker.show();
 		if (![picker.returnOK, picker.returnReplace].includes(result)) return false;
-		if (!/\.md$/i.test(picker.file)) throw Error("请使用 .md 扩展名");
-		const temp = await IOUtils.createUniqueFile(PathUtils.parent(picker.file), ".notes.md", 0o600);
+		if (!picker.file.toLowerCase().endsWith("." + format)) throw Error("请使用 ." + format + " 扩展名");
+		if (format !== "md" && result === picker.returnReplace) throw Error("为保护现有附件，请选择新的文件名。");
+		if (format === "pdf") {
+			const html = `<!doctype html><meta charset="utf-8">
+				<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+				<style>@page{size:A4;margin:18mm}body{font:11pt/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+				h1,h2,h3{break-after:avoid}img{display:block;max-width:100%;max-height:230mm}pre{white-space:pre-wrap}
+				table{border-collapse:collapse}td,th{border:1px solid #aaa;padding:4px}blockquote{border-left:2px solid #bbb;padding-left:1em}</style>`;
+			await BilingualExport.print(html + printable(data), picker.file, false);
+			return true;
+		}
+		const temp = await IOUtils.createUniqueFile(PathUtils.parent(picker.file), ".notes." + format, 0o600);
 		try {
-			await IOUtils.writeUTF8(temp, text);
+			if (format === "png") {
+				if (typeof data !== "string" || data.length > 48 * 1024 * 1024 || !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(data)) throw Error("图片无效或过大，请改用 PDF。");
+				await IOUtils.write(temp, Uint8Array.from(win.atob(data.split(",")[1]), c => c.charCodeAt(0)));
+			}
+			else await IOUtils.writeUTF8(temp, text);
 			await IOUtils.move(temp, picker.file, { noOverwrite: result === picker.returnOK });
 		}
 		finally { await IOUtils.remove(temp, { ignoreAbsent: true }); }
@@ -169,9 +202,12 @@ var ResearchNotes = (() => {
 							note.parentID = parent.id;
 						}
 					}
-					pending = markup(text);
-					note.setNote(pending);
-					if (note.getNote() !== pending) throw Error("笔记包含不支持的字符");
+					const html = markup(text);
+					note.setNote(html);
+					// Zotero strips control characters in setNote. Track the actual cached
+					// value so a failed write only reloads our own pending edit.
+					pending = note.getNote();
+					if (pending !== html) throw Error("笔记包含不支持的字符");
 					await note.save({ skipSelect: true });
 				});
 			}
@@ -190,6 +226,7 @@ var ResearchNotes = (() => {
 		}
 		async function save({ key, parent, text }) {
 			if (typeof text !== "string" || !text.trim()) throw Error("请先填写笔记");
+			if (/\p{Cc}/u.test(text.replace(/[\r\n\t]/g, ""))) throw Error("笔记包含不支持的字符");
 			let owner = check(key);
 			const paper = !key && parent ? await resolve(parent) : null;
 			const keys = new Set(Array.from(text.matchAll(picture), match => match[1]));
@@ -270,12 +307,13 @@ var ResearchNotes = (() => {
 					return PaperChat.open(win, active, text);
 				case "export": {
 					if (typeof text !== "string" || !text.trim()) throw Error("笔记为空");
+					if (request.format && request.format !== "md") return exportNote(win, text, request.format, request.data);
 					let output = text;
 					for (const [, id] of text.matchAll(picture)) {
 						const url = await image(id, revision && Zotero.Items.get(revision.id));
 						output = output.replaceAll("(attachment:" + id + ")", "(" + url + ")");
 					}
-					return exportMarkdown(win, output);
+					return exportNote(win, output);
 				}
 				default: throw Error("不支持的笔记操作");
 			}

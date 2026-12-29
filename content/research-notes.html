@@ -8,24 +8,53 @@
 	<link rel="stylesheet" href="research-notes.css">
 	<script defer src="lib/chat/markdown-it.min.js"></script>
 	<script defer src="lib/chat/katex.min.js"></script>
+	<script defer src="note-export.js"></script>
 	<script defer src="research-notes.js"></script>
 </head>
 <body>
 	<header>
-		<div class="row"><strong>研究笔记</strong><button id="find">查找笔记</button><button id="paper">新建论文笔记</button><button id="standalone">新建独立笔记</button></div>
+		<div class="row">
+			<strong>研究笔记</strong>
+			<button id="find">查找笔记</button>
+			<div class="group">
+				<button id="new" aria-expanded="false" aria-controls="create">新建</button>
+				<div class="menu" id="create" hidden>
+					<button id="paper">新建论文笔记</button>
+					<button id="standalone">新建独立笔记</button>
+				</div>
+			</div>
+			<div class="group">
+				<button id="more" aria-expanded="false" aria-controls="actions">更多</button>
+				<div class="menu" id="actions" hidden>
+					<button id="backlinks">反向链接</button>
+					<button id="ask">选区提问</button>
+					<button id="native" hidden>原生编辑器</button>
+					<div id="export-options">
+						<button id="export">导出 .md</button>
+						<button id="export-pdf">导出 PDF</button>
+						<button id="export-png">导出 PNG</button>
+					</div>
+				</div>
+			</div>
+		</div>
 		<div id="origin"></div>
 		<div id="owner" hidden></div>
 	</header>
 	<main>
 		<div class="row">
 			<strong id="kind">正在加载</strong>
-			<button id="preview" aria-pressed="false">预览</button><button id="native" hidden>原生编辑器</button>
+			<div class="group">
+				<button id="insert" aria-expanded="false" aria-controls="insertions">插入</button>
+				<div class="menu" id="insertions" hidden>
+					<button id="excerpt">插入批注</button>
+					<button id="source">插入来源</button>
+					<button id="link">链接笔记</button>
+					<button id="question">待问标记</button>
+				</div>
+			</div>
+			<button id="pending" title="定位 //TODO: 标记的问题">待问</button>
+			<button id="preview" aria-pressed="false">预览</button>
 			<button id="save" disabled title="Ctrl / ⌘ + S">保存</button>
-		</div>
-		<div class="row">
-			<button id="excerpt">插入批注</button><button id="source">插入来源</button>
-			<button id="link">链接笔记</button><button id="backlinks">反向链接</button>
-			<button id="ask">选区提问</button><button id="export">导出 .md</button>
 		</div>
 		<textarea id="editor" aria-label="Markdown 笔记" spellcheck="false" placeholder="首行写标题，正文支持 Markdown 和 $公式$。输入 [[ 搜索笔记或链接到小节。"></textarea>
 		<article id="rendered" tabindex="0" aria-label="笔记预览" hidden></article>

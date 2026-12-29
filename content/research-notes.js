@@ -1,4 +1,4 @@
-/* global markdownit, katex */
+/* global markdownit, katex, NoteExport */
 "use strict";
 
 (() => {
@@ -32,13 +32,14 @@
 		const locked = !current?.editable || current.native;
 		editor.readOnly = busy || locked;
 		for (const node of document.querySelectorAll("main button, header button")) node.disabled = busy;
-		for (const id of ["link", "excerpt", "source"]) $(id).disabled = busy || locked;
+		for (const id of ["insert", "question", "link", "excerpt", "source"]) $(id).disabled = busy || locked;
 		$("save").disabled = busy || locked || !dirty;
 		$("native").hidden = !current?.key;
 		$("backlinks").disabled = busy || !current?.key;
 		$("paper").disabled = busy || !context?.parent;
 		$("preview").disabled = busy || current?.native;
-		$("export").disabled = busy || current?.native;
+		$("pending").disabled = busy || current?.native;
+		for (const button of $("export-options").querySelectorAll("button")) button.disabled = busy || current?.native;
 		$("owner").hidden = !current?.parent || current.parent === context?.parent;
 		if (!$("owner").hidden) $("owner").textContent = $("owner").title = "笔记归属 · " + (current.parentTitle || current.parent);
 		$("kind").textContent = (current?.parent ? "论文笔记" : "独立笔记") + (dirty ? " · 未保存" : "") + (locked ? " · 只读" : "");
@@ -72,7 +73,68 @@
 	}
 	function leave() { return !dirty || confirm("放弃当前笔记尚未保存的更改？"); }
 
+	let opened;
+	function closeMenu() {
+		if (!opened) return;
+		$(opened.getAttribute("aria-controls")).hidden = true;
+		opened.setAttribute("aria-expanded", "false");
+		opened = null;
+	}
+	for (const trigger of document.querySelectorAll(".group > button")) {
+		trigger.onclick = () => {
+			const reopen = trigger !== opened;
+			closeMenu();
+			if (!reopen) return;
+			opened = trigger;
+			trigger.setAttribute("aria-expanded", "true");
+			const menu = $(trigger.getAttribute("aria-controls"));
+			menu.hidden = false;
+			menu.querySelector("button:not(:disabled):not([hidden])")?.focus();
+		};
+	}
+	document.addEventListener("click", event => {
+		if (!event.target.closest(".group > button")) closeMenu();
+	}, true);
+	document.addEventListener("focusin", event => {
+		if (opened && !opened.parentElement.contains(event.target)) closeMenu();
+	});
+	document.addEventListener("keydown", event => {
+		if (!opened) return;
+		if (event.key === "Escape") {
+			event.preventDefault();
+			opened.focus();
+			closeMenu();
+		}
+		else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+			event.preventDefault();
+			const items = [...opened.parentElement.querySelectorAll(".menu button:not(:disabled):not([hidden])")];
+			const index = items.indexOf(document.activeElement);
+			items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+		}
+	});
+
 	const md = markdownit({ breaks: true }).disable(["autolink"]);
+	// A display formula may contain a line of '=' which Markdown treats as a heading.
+	md.block.ruler.before("lheading", "displayMath", (state, start, end, silent) => {
+		if (state.sCount[start] - state.blkIndent >= 4) return false;
+		const line = i => state.src.slice(state.bMarks[i] + state.tShift[i], state.eMarks[i]).trim();
+		const open = line(start);
+		if (open !== "$$" && open !== "\\[") return false;
+		const close = open === "$$" ? "$$" : "\\]";
+		for (let i = start + 1; i < end; i++) {
+			if (state.sCount[i] < state.blkIndent && !state.isEmpty(i)) break;
+			if (/^(`{3}|~{3})/.test(line(i))) break;
+			if (line(i) !== close) continue;
+			if (silent) return true;
+			const token = state.push("math", "", 0);
+			token.content = state.getLines(start + 1, i, state.blkIndent, false);
+			token.block = true;
+			token.map = [start, i + 1];
+			state.line = i + 1;
+			return true;
+		}
+		return false;
+	}, { alt: ["paragraph"] });
 	md.inline.ruler.before("escape", "math", (state, silent) => {
 		const start = state.pos, source = state.src;
 		const open = /^(?:\$\$?|\\[([])/.exec(source.slice(start, start + 2))?.[0];
@@ -104,26 +166,61 @@
 		return target?.attrGet("href").startsWith("zotero://") ? "</button>" : "</span>";
 	};
 
-	function resolveLink(text) {
-		const [name, ...rest] = text.split("#");
-		const matches = catalog.filter(n => n.title === name);
-		if (matches.length !== 1) return;
-		return noteLink(matches[0], rest.join("#"));
-	}
-	function headings(note) {
-		return Array.from(note.text.matchAll(/^#{1,6}\s+(.+)$/gm), m => m[1].trim());
+	function noteTarget(note, section) {
+		return "zotero://select/" + context.scope + "/items/" + note.key +
+			(section ? "#" + encodeURIComponent(section).replace(/[!'()*]/g, char => "%" + char.charCodeAt(0).toString(16)) : "");
 	}
 	function noteLink(note, section) {
 		const label = note.title.replace(/[[\]]/g, "") + (section ? " · " + section.replace(/[[\]]/g, "") : "");
-		return "[" + label + "](zotero://select/" + context.scope + "/items/" + note.key +
-			(section ? "#" + encodeURIComponent(section).replaceAll("(", "%28").replaceAll(")", "%29") : "") + ")";
+		return "[" + label + "](" + noteTarget(note, section) + ")";
 	}
-	function expand(text) {
-		return text.replace(/\[\[([^\]\n]+)\]\]/g, (raw, ref) => resolveLink(ref) || raw);
+	// Parse wiki links in the inline grammar so code, escapes and math stay literal.
+	md.inline.ruler.before("link", "wiki", (state, silent) => {
+		if (state.linkLevel || !state.src.startsWith("[[", state.pos)) return false;
+		const end = state.src.indexOf("]]", state.pos + 2);
+		if (end < 0 || end >= state.posMax) return false;
+		const ref = state.src.slice(state.pos + 2, end);
+		if (!ref || /[\]\n]/.test(ref)) return false;
+		if (!silent) {
+			const token = state.push("wiki", "", 0);
+			token.content = ref;
+			const [name, ...rest] = ref.split("#");
+			const matches = catalog.filter(n => n.title === name);
+			if (matches.length === 1) token.attrSet("href", noteTarget(matches[0], rest.join("#")));
+		}
+		state.pos = end + 2;
+		return true;
+	});
+	md.renderer.rules.wiki = (tokens, index) => {
+		const token = tokens[index], href = token.attrGet("href");
+		const label = md.utils.escapeHtml(token.content);
+		return href ? '<button data-source="' + md.utils.escapeHtml(href) + '">' + label + '</button>' : "[[" + label + "]]";
+	};
+	md.renderer.rules.text = (tokens, index) => md.utils.escapeHtml(tokens[index].content)
+		.replace(/\/\/TODO[:：][^\n]*/g, "<mark data-question>$&</mark>");
+	function sections(tokens) {
+		const headings = [];
+		for (const [i, token] of tokens.entries()) {
+			if (token.type !== "heading_open") continue;
+			const inline = tokens[i + 1];
+			const plain = inline.children.map(child => child.content).join("").trim();
+			headings.push({ source: inline.content.trim(), plain });
+		}
+		return headings;
+	}
+	function containsLink(text, predicate) {
+		return md.parse(text, {}).some(token => token.children?.some(child =>
+			(child.type === "wiki" || child.type === "link_open") && predicate(child)));
+	}
+	function focusTarget(target) {
+		target.tabIndex = -1;
+		target.focus();
+		target.scrollIntoView({ block: "center" });
 	}
 	async function showPreview(section) {
 		if (editor.value.includes("[[")) catalog = await request("catalog");
-		preview.innerHTML = md.render(expand(editor.value));
+		const tokens = md.parse(editor.value, {});
+		preview.innerHTML = md.renderer.render(tokens, md.options, {});
 		preview.hidden = false;
 		editor.hidden = true;
 		$("preview").setAttribute("aria-pressed", "true");
@@ -131,12 +228,11 @@
 		preview.focus();
 		preview.scrollTop = 0;
 		if (section) {
-			const target = [...preview.querySelectorAll("h1,h2,h3,h4,h5,h6")].find(h => h.textContent.trim() === section);
-			if (target) {
-				target.tabIndex = -1;
-				target.focus();
-				target.scrollIntoView({ block: "start" });
-			}
+			const headings = sections(tokens);
+			let index = headings.findIndex(h => h.source === section);
+			if (index < 0) index = headings.findIndex(h => h.plain === section);
+			const target = preview.querySelectorAll("h1,h2,h3,h4,h5,h6")[index];
+			if (target) focusTarget(target);
 			else status("目标小节已改名或不存在，已打开整篇笔记。", true);
 		}
 		for (const img of preview.querySelectorAll("img[data-key]")) {
@@ -207,7 +303,9 @@
 			const detail = (n.parent === context.parent && n.parent ? "当前论文" : n.parent ? "论文笔记" : "独立笔记") + " · " + n.key;
 			const add = section => insert(noteLink(n, section), mode === "typed");
 			row(n.title, detail, () => linking ? add() : read(n.key));
-			if (linking) for (const name of headings(n)) row("↳ " + name, "", () => add(name), true);
+			if (linking && !n.native) for (const { source, plain } of sections(md.parse(n.text, {}))) {
+				row("↳ " + plain, "", () => add(source), true);
+			}
 		}
 		if (!matching.length) results.textContent = mode === "excerpt" ? "没有匹配的批注" : "没有匹配的笔记";
 		if (matching.length > 100) results.append("仅显示前 100 项，可继续输入筛选。");
@@ -227,8 +325,9 @@
 				catalog = await request("catalog");
 				options = catalog.slice().sort((a, b) => Number(b.parent === context.parent) - Number(a.parent === context.parent));
 				if (kind === "backlinks") {
-					const target = "zotero://select/" + context.scope + "/items/" + current.key;
-					options = options.filter(n => n.key !== current.key && expand(n.text).includes(target));
+					const target = noteTarget(current);
+					options = options.filter(n => n.key !== current.key && !n.native && (n.text.includes(target) || n.text.includes("[[")) &&
+						containsLink(n.text, token => token.attrGet("href")?.split("#")[0] === target));
 				}
 			}
 			renderList();
@@ -252,6 +351,29 @@
 			status("已保存到 Zotero");
 		});
 	}
+	$("question").onclick = () => run(() => {
+		insert("//TODO:");
+		const cursor = editor.selectionEnd - 2;
+		editor.setSelectionRange(cursor, cursor);
+	});
+	$("pending").onclick = () => run(async () => {
+		if (preview.hidden) await showPreview();
+		const marks = [...preview.querySelectorAll("mark[data-question]")];
+		$("heading").textContent = "待问问题";
+		$("search").hidden = true;
+		$("results").replaceChildren();
+		if (!marks.length) $("results").textContent = "暂无待问问题。在正文中用 //TODO: 记录问题，改为 //DONE: 后从这里移除。";
+		for (const mark of marks) {
+			const button = document.createElement("button");
+			button.textContent = mark.textContent.replace(/^\/\/TODO[:：]/, "").trim() || "未填写问题";
+			button.onclick = () => {
+				dialog.close();
+				focusTarget(mark);
+			};
+			$("results").append(button);
+		}
+		dialog.showModal();
+	});
 	$("save").onclick = save;
 	$("paper").onclick = () => { if (leave()) fresh(context.parent); };
 	$("standalone").onclick = () => { if (leave()) fresh(); };
@@ -261,6 +383,12 @@
 	$("export").onclick = () => run(async () => {
 		const ok = await request("export", { text: editor.value });
 		status(ok ? "已导出 Markdown 笔记" : "已取消导出");
+	});
+	for (const format of ["pdf", "png"]) $("export-" + format).onclick = () => run(async () => {
+		if (!editor.value.trim()) throw Error("笔记为空");
+		if (preview.hidden) await showPreview();
+		const ok = await NoteExport.save({ format, preview, text: editor.value, request });
+		status(ok ? "已导出 " + format.toUpperCase() + " 笔记" : "已取消导出");
 	});
 	$("preview").onclick = () => run(() => preview.hidden ? showPreview() : editable());
 	for (const kind of ["find", "excerpt", "link", "backlinks"]) $(kind).onclick = () => run(() => list(kind));
@@ -273,7 +401,9 @@
 		changed();
 		if (event.data === "[" && editor.value.slice(0, editor.selectionEnd).endsWith("[[")) {
 			insertionPoint = editor.selectionEnd;
-			run(() => list("typed"));
+			const marker = "note-" + insertionPoint;
+			const probe = editor.value.slice(0, insertionPoint) + marker + "]]" + editor.value.slice(insertionPoint);
+			if (containsLink(probe, token => token.type === "wiki" && token.content === marker)) run(() => list("typed"));
 		}
 	};
 	document.addEventListener("keydown", event => {

@@ -79,3 +79,49 @@ test("multiple papers retain image snapshots and links through retry, reopen, de
 	await assert.rejects(next.handle({ action: "page", key: "BAD", page: 3 }), /移除/);
 	await assert.rejects(next.handle({ action: "save", key, text: "![图表](attachment:" + first.key + ")" }), /无效/);
 });
+
+test("a normalized write cannot contaminate cached notes or erase a concurrent edit", async () => {
+	const { newSession, records } = fixture();
+	const session = newSession();
+	const { note: { key } } = await session.handle({ action: "save", text: "old" });
+	const item = [...records.values()].find(n => n.key === key);
+	const save = text => session.handle({ action: "save", key, text });
+	await assert.rejects(save("new\u0001text"), /不支持/);
+	assert.equal(item.html, item.saved);
+	assert.equal(item.hasChanged(), false);
+	const write = item.setNote.bind(item);
+	item.setNote = html => write(html.replace("normalized", "stripped"));
+	await assert.rejects(save("normalized"), /不支持/);
+	assert.equal(item.html, item.saved);
+	assert.equal(item.hasChanged(), false);
+	assert.equal((await save("newtext")).note.text, "newtext");
+	item.save = async () => {
+		item.setNote("<p>Another editor</p>");
+		throw Error("database failure");
+	};
+	await assert.rejects(save("attempt"), /database failure/);
+	assert.equal(item.html, "<p>Another editor</p>");
+	assert.equal(item.hasChanged(), true);
+});
+
+test("exports reject remote images and prevent replacement of existing attachments", async () => {
+	const { newSession, first, events, library } = fixture();
+	const session = newSession();
+	const primary = first.parentItem;
+	const { parent, insert } = await session.context(primary, [{ key: primary.key, text: "Abstract evidence" }]);
+	assert.equal(parent, primary.key);
+	assert.match(insert.text, /zotero:\/\/select/);
+	assert.equal((await session.handle({ action: "annotations" })).length, 0);
+	const output = (format, data) => session.handle({ action: "export", format, text: "Atlas", data });
+	await assert.rejects(output("pdf", ["img", "https://example.invalid/pixel"]), /图片/);
+	await assert.rejects(output("png", "data:image/jpeg;base64,ab"), /图片/);
+	library.pickerResult = 2;
+	for (const format of ["png", "pdf"]) await assert.rejects(output(format), /新的文件名/);
+	library.pickerResult = 0;
+	assert.equal(await output("png"), false);
+	assert.equal(events.length, 0);
+	library.pickerResult = 1;
+	await output("pdf", ["article", null, ["script", null, "literal"], ["p", null, "<iframe>"]]);
+	assert.doesNotMatch(events[0][1], /<script|<iframe/);
+	assert.match(events[0][1], /&lt;iframe&gt;/);
+});
