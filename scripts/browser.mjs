@@ -286,7 +286,47 @@ try {
 	await page.locator("#fit").click();
 	await checkVenueFilters();
 	await checkExcerpts();
+	await checkDiscovery();
 	assert.deepEqual(errors, []);
+
+	async function checkDiscovery() {
+		await page.setViewportSize({ width: 520, height: 700 });
+		await page.goto(new URL("../content/graph.html?discovery#full", import.meta.url).href);
+		await page.evaluate(() => globalThis.CitationGraphPage.start({
+			getGraph: async () => JSON.stringify({ name: "Example", groups: [], edges: [],
+				nodes: ["1", "2"].map(id => ({ id, title: "Sample " + id, authors: [], notes: [] })) }),
+			openResearch() {},
+			log() {},
+			async discover(kind, arg) {
+				if (kind === "shared") return [{ token: "1/0", title: "<img> Glacier " + arg.join("/"), identifier: "10.1234/test" }];
+				if (kind === "import") return "Imported " + arg.join(",");
+				if (kind === "calendar") return [{ title: "North", key: "sample", sub: "SC", rank: "A", due: Date.now() + 3600000 }];
+				if (kind === "star") return true;
+				throw Error("Service unavailable");
+			}
+		}));
+		await page.locator("#discover").click();
+		const dialog = page.locator("#discovery");
+		const query = dialog.locator("#query");
+		await query.click();
+		await dialog.getByText("Service unavailable").waitFor();
+		await dialog.locator("#kind").selectOption("shared");
+		await query.click();
+		await dialog.getByText("<img> Glacier 1/2").waitFor();
+		assert.equal(await dialog.locator("img").count(), 0);
+		await dialog.locator("article input").check();
+		await dialog.locator("#collect").click();
+		await dialog.getByText("Imported 1/0").waitFor();
+		await dialog.locator("#kind").selectOption("calendar");
+		await query.click();
+		await dialog.getByText("☆ 收藏").click();
+		await dialog.locator("#only").check();
+		await dialog.getByText("★ 已收藏").waitFor();
+		await dialog.locator("#rank").selectOption("B");
+		assert.equal(await dialog.locator("article").count(), 0);
+		await page.keyboard.press("Escape");
+		await dialog.waitFor({ state: "detached" });
+	}
 
 	async function checkExcerpts() {
 		await page.setViewportSize({ width: 1200, height: 780 });
