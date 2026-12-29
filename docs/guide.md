@@ -53,6 +53,12 @@ Search, pin or delete conversations from history. Edits and retries create branc
 
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
 
+## Bilingual reading
+
+Select **双语阅读** on the Zotero PDF reader toolbar to inspect the current page. Only an explicit translation request sends the page text and glossary to the model through Codex CLI. Run `codex login` and sign in with ChatGPT before translating.
+
+Switch between side-by-side, interleaved and translation-only views, or return to the original PDF to annotate it. Save glossary entries before translating to keep terminology consistent. Translations are cached locally. Changes to the page text or glossary require a new translation. Changing pages or closing bilingual reading cancels a pending request. Scanned pages without extractable text require OCR first.
+
 ## Reading status
 
 In Zotero, open **Settings → 文献图谱 → 阅读状态**. The initial rules draw a green ring for the tag `已读` and an orange ring for `正在阅读`. All other papers default to `未读` with no marker. Add, remove or reorder states, edit their names, icons and colors, and choose a ring, fill or no marker. Click **保存阅读设置** to save, then **刷新** in the graph. The rules stay on this computer and leave Zotero items unchanged.

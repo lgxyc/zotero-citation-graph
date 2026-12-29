@@ -1,5 +1,5 @@
 /* exported CitationGraph */
-/* global Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock */
+/* global Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
 
 "use strict";
 
@@ -59,6 +59,7 @@ var CitationGraph = {
 				Zotero.Reader.registerEventListener(type, this.renderChatButton, this.id);
 			}
 		});
+		await step("bilingual reader", () => Zotero.Reader.registerEventListener("renderToolbar", BilingualReader.toolbar, this.id));
 		for (let win of Zotero.getMainWindows()) {
 			this.onMainWindowLoad(win);
 		}
@@ -66,6 +67,7 @@ var CitationGraph = {
 	},
 
 	shutdown() {
+		BilingualReader.shutdown();
 		PaperChat.shutdown();
 		for (let [tabID, tab] of this._tabs) {
 			try {
