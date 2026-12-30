@@ -698,16 +698,20 @@ function nativeFixture() {
 	const commands = [], created = [];
 	const pdf = { id: 7, key: "SNOW", libraryID: 2, isRegularItem: () => false,
 		parentItem: { id: 3, libraryID: 2, isRegularItem: () => true, isEditable: () => true, getField: () => "Ice & Snow" } };
-	const note = { libraryID: 2, isNote: () => true, isEditable: () => true,
+	const note = { id: 22, libraryID: 2, getAttachments: () => [50], getNote: () => "Old content", isNote: () => true, isEditable: () => true,
 		setNote: () => assert.fail("must not replace existing note HTML") };
-	const instance = { _item: note, _initPromise: Promise.resolve(), _iframeWindow: {},
+	const instance = { _item: note, _initPromise: Promise.resolve(), _iframeWindow: { wrappedJSObject: { getDataSync: () => ({ html: "Draft" }) } },
 		_postMessage: command => commands.push(command) };
 	const editor = { item: note, isConnected: true, getCurrentInstance: () => instance };
 	const context = { libraryID: 2, mode: "childNote", tabNotesDeck: { selectedPanel: { getAttribute: name => name === "data-tab-id" ? "A" : null } } };
 	const pane = { context: { mode: "notes", hidden: true, _getCurrentNotesContext: () => context }, activeEditor: editor };
 	const win = { ZoteroContextPane: pane, Zotero_Tabs: { selectedType: "reader", selectedID: "A" } };
 	const library = { editable: true };
+	const files = new Map(), erased = [];
 	const notes = noteHost({
+		Notes: { _editorInstances: [instance] },
+		Items: { getByLibraryAndKey: (_, key) => files.get(key) },
+		logError: error => assert.fail(error),
 		Reader: { getByTabID: () => ({ itemID: pdf.id }) }, Libraries: { get: () => library, userLibraryID: 1 },
 		Groups: { getGroupIDFromLibraryID: () => 41 },
 		Item: class {
@@ -715,7 +719,11 @@ function nativeFixture() {
 			async saveTx() { created.push(this); }
 		}
 	});
-	return { commands, created, pdf, note, instance, editor, pane, win, notes, context, library };
+	function image(key, id) {
+		files.set(key, { id, key, parentID: note.id, libraryID: note.libraryID,
+			isEmbeddedImageAttachment: () => true, eraseTx: async () => erased.push(id) });
+	}
+	return { commands, created, pdf, note, instance, editor, pane, win, notes, context, library, erased, image };
 }
 
 test("hidden reader deck inserts Markdown, native math and escaped PDF excerpts without replacing editor state", async () => {
@@ -805,4 +813,43 @@ test("list and quoted paragraph selections render only the selected Markdown and
 	assert.doesNotMatch(commands[0].html, /Omitted|After\.|First sentence|was active/);
 	assert.match(commands[1].html, /First sentence .*SNOW\?page=1.*资料摘录.*The first was active.*and next/);
 	assert.doesNotMatch(commands[1].html, /Omitted|After\.|Second result/);
+});
+
+test("standalone pane accepts only an independent note or a child of this paper", async () => {
+	const { context, note, notes, pdf, win, created, commands } = nativeFixture();
+	context.mode = "standaloneNote";
+	note.parentID = 999;
+	const save = text => notes.save(pdf, { role: "assistant", text }, null, win);
+	await assert.rejects(save("Wrong parent"), /其他论文/);
+	note.parentID = pdf.parentItem.id;
+	await save("Same parent");
+	note.parentID = false;
+	await save("Standalone");
+	assert.equal(created.length, 0);
+	assert.equal(commands.length, 2);
+});
+
+test("capture failures stop between imports and clean only unused attachments created by this insertion", async () => {
+	for (const failure of ["switch", "import", "post", "old", "saved", "draft"]) {
+		const { instance, note, pane, notes, pdf, win, commands, erased, image } = nativeFixture();
+		let imported = 0;
+		instance._ensureNoteCreated = async () => {};
+		instance.importImages = async annotations => {
+			for (const entry of annotations) {
+				imported++;
+				if (failure === "import" && imported === 2) throw Error("import failed");
+				entry.imageAttachmentKey = "IMAGE" + imported;
+				image(entry.imageAttachmentKey, failure === "old" ? 50 : 50 + imported);
+				if (failure === "saved") note.getNote = () => '<img data-attachment-key="IMAGE1">';
+				if (failure === "draft") instance._iframeWindow.wrappedJSObject.getDataSync = () => ({ html: '<img data-attachment-key="IMAGE1">' });
+				if (!["import", "post"].includes(failure)) pane.activeEditor = null;
+			}
+		};
+		if (failure === "post") instance._postMessage = () => { throw Error("post failed"); };
+		const captures = [1, 2].map(page => ({ page, url: png }));
+		await assert.rejects(notes.excerpts(win, pdf, [], captures));
+		assert.equal(imported, ["import", "post"].includes(failure) ? 2 : 1, failure);
+		assert.equal(commands.length, 0);
+		assert.deepEqual(erased, { switch: [51], import: [51], post: [51, 52], old: [], saved: [], draft: [] }[failure], failure);
+	}
 });

@@ -27,6 +27,25 @@ var NativeNotes = (() => {
 			throw Error("当前文库或条目不可写");
 	}
 
+	// Zotero's general image cleanup covers the entire note. A failed insertion
+	// owns only the newly imported keys, never other unused attachments.
+	async function discardImports(note, prior, keys) {
+		for (const key of keys) {
+			try {
+				const file = Zotero.Items.getByLibraryAndKey(note.libraryID, key);
+				if (!file || prior.has(file.id) || file.deleted || file.libraryID !== note.libraryID
+					|| file.parentID !== note.id || !file.isEmbeddedImageAttachment() || note.getNote().includes(key)) continue;
+				const referenced = Zotero.Notes._editorInstances.some(editor => {
+					if (editor._item?.id !== note.id) return false;
+					const data = editor._iframeWindow.wrappedJSObject.getDataSync(false);
+					return typeof data?.html !== "string" || data.html.includes(key);
+				});
+				if (!referenced) await file.eraseTx();
+			}
+			catch (error) { Zotero.logError(error); }
+		}
+	}
+
 	async function insert(win, pdf, destination, html, images) {
 		const { editor, tab } = destination;
 		const note = editor.item;
@@ -39,24 +58,37 @@ var NativeNotes = (() => {
 				|| note.deleted || note.parentItem?.deleted || !note.isEditable() || instance._readOnly || instance._disableSaving
 				|| !instance._iframeWindow || !editor.isConnected)
 				throw Error("笔记不可写或已切换，请重新确认当前笔记");
+			if (note.parentID && note.parentID !== pdf.parentItem?.id)
+				throw Error("当前笔记属于其他论文，请切换至本篇笔记或独立笔记");
 		}
 		check();
 		await instance._initPromise;
 		check();
-		if (images.length) {
-			if (instance._filesReadOnly) throw Error("当前文库不允许保存图片");
-			await instance._ensureNoteCreated();
-			check();
-			const annotations = images.map(({ url }) => ({ image: url }));
-			await instance.importImages(annotations);
-			check();
-			for (const { imageAttachmentKey: key } of annotations) {
-				if (!/^[A-Z0-9]+$/.test(key || "")) throw Error("图片导入失败");
-				html += '<p><img data-attachment-key="' + key + '"></p>';
+		const imported = [];
+		let prior;
+		try {
+			if (images.length) {
+				if (instance._filesReadOnly) throw Error("当前文库不允许保存图片");
+				await instance._ensureNoteCreated();
+				check();
+				prior = new Set(note.getAttachments(true));
+				for (const { url } of images) {
+					const annotation = { image: url };
+					await instance.importImages([annotation]);
+					const key = annotation.imageAttachmentKey;
+					if (!/^[A-Z0-9]+$/.test(key || "")) throw Error("图片导入失败");
+					imported.push(key);
+					check();
+					html += '<p><img data-attachment-key="' + key + '"></p>';
+				}
 			}
+			// Same insertion command as Zotero 10 EditorInstance.insertAnnotations.
+			instance._postMessage({ action: "insertHTML", pos: null, html });
 		}
-		// Same insertion command as Zotero 10 EditorInstance.insertAnnotations.
-		instance._postMessage({ action: "insertHTML", pos: null, html });
+		catch (error) {
+			await discardImports(note, prior, imported);
+			throw error;
+		}
 		return "已发送至当前笔记";
 	}
 

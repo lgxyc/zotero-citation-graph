@@ -95,7 +95,7 @@ Navigation uses extractable Chinese and English captions, equation numbers and t
 
 ## Zotero notes
 
-Open a note in the PDF reader’s notes pane. Use Zotero’s **Add to Note** and annotation tools for the original passage. Choose **翻译选区** and click **加入笔记** when the translation appears. The note receives the original text, translation and a link back to the PDF page. Delimited LaTeX becomes native math. In **图表**, choose **摘记** to collect selected text and captures. Screenshots require an open editable note and permission to add attachments.
+In the PDF reader’s notes pane, open a child note of the current paper or a standalone note in the same library. If another paper’s child note is still visible, switch notes first. Use Zotero’s **Add to Note** and annotation tools for the original passage. Choose **翻译选区** and click **加入笔记** when the translation appears. The note receives the original text, translation and a link back to the PDF page. Delimited LaTeX becomes native math. In **图表**, choose **摘记** to collect selected text and captures. Screenshots require an open editable note and permission to add attachments.
 
 Chat temporarily hides the note for the same PDF. Click the note button below a main or side answer to insert the answer or a selected passage with headings, lists, formulas and sources. Close chat to see the note. Without an active note, single-paper content goes into a new child note. A child note created from the reader’s notes list opens for subsequent additions. For a standalone PDF, open a note in the same library or create a parent item first.
 
