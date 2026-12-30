@@ -103,7 +103,11 @@ Save pending drafts in the old editor before upgrading. Saved notes, embedded im
 
 ## Ask about a PDF
 
-Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. The tools above the input provide attachments, screenshot capture and settings. Click **框选截图** to capture a figure or paste an image into the input. Click a page citation to check the original passage. Reopen the same PDF to resume a saved conversation.
+Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. Above the input, click **+** to add papers, **框选截图** to capture a figure or the model name to choose a model and reasoning effort. You can also paste images into the input. Reopen the same PDF to resume a saved conversation.
+
+Choose a starter question to draft a prompt. Switching starters replaces the previous unedited template and keeps your own text and edits. Press Enter to send or Shift + Enter for a new line.
+
+Scroll up to keep reading while an answer streams. Click the down arrow above the input to return to the latest message. Hover over a page citation or focus it with Tab to preview the source and any available quotation. Press Esc to dismiss the preview. Click the citation or press Enter to open the original passage.
 
 If no paper is selected or a local PDF is missing, a notice appears near the bottom of the window and disappears automatically. You can keep typing or select a paper immediately.
 
@@ -121,15 +125,19 @@ Ordinary questions retrieve relevant passages automatically, even in older conve
 
 Click **引用** below a screenshot or pasted image in a previous question to add just that image to the current draft. The text and other attachments stay in place. Click a thumbnail to preview it or **×** to remove it from the draft. New questions send only the images shown in the composer, even in older conversations. Retrying an answer uses the original question’s images. `/摘要初筛` sends no images.
 
-Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
+Hover over an earlier message or press Tab to reach its actions. Edit or reuse a question, or open **更多操作** below an answer to regenerate it or start a branch. Sending an edit or regenerating an answer preserves the original conversation. Use the arrow keys to move through the menu, Enter to select and Esc to return to the button.
+
+Open **会话历史** at the top to search, pin or rename conversations. Use **更多会话操作** at the bottom of the history panel to export or delete the active conversation. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 
 Select text or click a formula in an answer, then choose **侧边聊天** to ask follow-up questions, even while the main answer is streaming. The side chat button below an answer opens a discussion of the whole answer or resumes its most recent thread. Its count shows how many threads belong to that answer. Use **+** to start another thread on the same passage. The history button lists threads in the current conversation and lets you switch or delete them.
 
-Drag the divider to resize the panes. Narrow windows show one pane at a time. Press Esc or click the close button to return to the main conversation. A pending reply continues after the side pane closes. Threads and drafts are stored locally with the parent conversation and deleted with it. Side questions use the main model settings and share the selection, original question and answer, relevant paper material and side thread context with the model. Side messages stay out of the main conversation. Select **本次附上主问题图片** to resend all original images for one follow-up. Each retry or new question requires a fresh selection.
+Drag the divider or focus it and use the left and right arrow keys to resize the panes. Double-click to restore the default split. Narrow windows show one pane at a time. Press Esc or click the close button to return to the main conversation. A pending reply continues after the side pane closes. Threads and drafts are stored locally with the parent conversation and deleted with it. Side questions use the main model settings and share the selection, original question and answer, relevant paper material and side thread context with the model. Side messages stay out of the main conversation.
+
+If the original question includes images, expand **引用主问题图片** above the side input. Click a thumbnail to preview it. Use **引用** or **移除** for each image. Only selected images accompany this request. Each retry or new question requires a fresh selection.
 
 Detach a conversation to keep it open while discussing a different paper in the sidebar. Opening the same attachment focuses its existing window. Close or detach the other conversation before docking a window.
 
-Search history by message, side discussion or source title. The export button saves the active conversation and its side discussions to an offline HTML file. This includes submitted selections, images and quotations. Drafts are excluded. The file may contain private material.
+Search history by message, side discussion or source title. Choose **导出 HTML** to save the active conversation and its side discussions to an offline HTML file. This includes submitted selections, images and quotations. Drafts are excluded. The file may contain private material.
 
 Use the note button below a main or side answer to save the answer or a selected passage. Notes retain verified quotations and page links. **资料摘录** requires a match in both the supplied passage and the PDF text on that page. Annotations can guide retrieval but cannot establish a match. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
 

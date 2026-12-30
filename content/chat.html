@@ -13,6 +13,10 @@
 	<script defer src="research.js"></script>
 	<link rel="stylesheet" href="side-selection.css">
 	<link rel="stylesheet" href="side-chat.css">
+	<script defer src="chat-controls.js"></script>
+	<script defer src="chat-renderer.js"></script>
+	<script defer src="chat-scroll.js"></script>
+	<script defer src="chat-transcript.js"></script>
 	<script defer src="side-selection.js"></script>
 	<script defer src="side-chat.js"></script>
 	<script defer src="chat.js"></script>
@@ -20,17 +24,16 @@
 <body>
 	<header>
 		<div class="row">
-			<h1><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /><path d="M7 11h10" /><path d="M7 15h6" /><path d="M7 7h8" /></svg>Codex</h1>
-			<button id="history" aria-controls="historyPanel" aria-expanded="false" aria-label="会话历史" title="会话历史"><svg viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 1 9M12 7v5l4 2"/></svg></button>
-			<button id="new" disabled aria-label="新建会话" title="新建会话"><svg viewBox="0 0 24 24"><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8z"/></svg></button>
-			<button id="alwaysOnTop" hidden title="窗口置顶" aria-label="窗口置顶"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3l-2 9-3 3h14l-3-3-2-9M12 15v6"/></svg></button>
-			<button id="float" title="在独立窗口打开" aria-label="在独立窗口打开"><svg viewBox="0 0 24 24"><path d="M12 4H4v16h16v-8M14 3h7v7M21 3l-10 10"/></svg></button>
-			<button id="close" aria-label="关闭论文问答" title="关闭论文问答"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+			<h1 aria-label="Codex"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /><path d="M7 11h10" /><path d="M7 15h6" /><path d="M7 7h8" /></svg>Codex</h1>
+			<div class="row window-tools">
+				<button id="history" aria-controls="historyPanel" aria-expanded="false" aria-label="会话历史" title="会话历史"><svg viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 1 9M12 7v5l4 2"/></svg></button>
+				<button id="new" disabled aria-label="新建会话" title="新建会话"><svg viewBox="0 0 24 24"><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8z"/></svg></button>
+				<button id="alwaysOnTop" hidden title="窗口置顶" aria-label="窗口置顶"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3l-2 9-3 3h14l-3-3-2-9M12 15v6"/></svg></button>
+				<button id="float" title="在独立窗口打开" aria-label="在独立窗口打开"><svg viewBox="0 0 24 24"><path d="M12 4H4v16h16v-8M14 3h7v7M21 3l-10 10"/></svg></button>
+				<button id="close" aria-label="关闭论文问答" title="关闭论文问答"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+			</div>
 		</div>
-		<div class="row paper">
-			<svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>
-			<div id="title"></div>
-		</div>
+		<div id="title" class="paper"></div>
 		<section id="historyPanel" class="popover" aria-label="会话历史" hidden>
 			<input id="searchHistory" type="search" aria-label="搜索会话" placeholder="搜索会话、侧聊或来源" autocomplete="off">
 			<select id="session" aria-label="当前会话" title="切换会话" size="2" disabled></select>
@@ -58,25 +61,29 @@
 	</header>
 	<main id="messages" role="log" aria-label="对话记录" aria-live="polite" tabindex="0"></main>
 	<footer>
-		<div id="notice" role="status" hidden></div>
-		<div id="status" role="status">正在连接…</div>
-		<div id="error" role="alert"></div>
-		<div id="imageWarning" role="alert" hidden>请在设置中选择支持图片的模型</div>
+		<div class="feedback">
+			<div id="notice" role="status" hidden></div>
+			<div id="status" role="status">正在连接…</div>
+			<div id="error" role="alert"></div>
+			<div id="imageWarning" role="alert" hidden>请在设置中选择支持图片的模型</div>
+		</div>
 		<div class="row composer-tools" role="group" aria-label="输入工具">
 			<button id="capture" type="button" disabled aria-label="框选截图" title="在 PDF 中框选截图"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/><rect x="7" y="8" width="10" height="8" rx="1.5"/></svg></button>
 			<button id="settings" aria-controls="settingsPanel" aria-expanded="false" type="button" aria-label="问答设置" title="问答设置"><svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></button>
 			<button id="latest" hidden title="回到最新消息" aria-label="回到最新消息"><svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></button>
 		</div>
 		<form id="composer">
-			<div class="row" id="revision" hidden>编辑后将创建新分支<button type="button" id="cancelRevision" aria-label="取消编辑">×</button></div>
-			<div class="row" id="selection" hidden>
-				<div>
-					<button id="toggleSelection" type="button" aria-expanded="false" aria-controls="passage">选中文本</button>
-					<blockquote id="passage"></blockquote>
+			<div id="context">
+				<div class="row" id="revision" hidden>编辑后将创建新分支<button type="button" id="cancelRevision" aria-label="取消编辑">×</button></div>
+				<div class="row" id="selection" hidden>
+					<div>
+						<button id="toggleSelection" type="button" aria-expanded="false" aria-controls="passage">选中文本</button>
+						<blockquote id="passage"></blockquote>
+					</div>
+					<button id="clearSelection" type="button" title="移除选文" aria-label="移除选文">×</button>
 				</div>
-				<button id="clearSelection" type="button" title="移除选文" aria-label="移除选文">×</button>
+				<div id="attachments" class="images"></div>
 			</div>
-			<div id="attachments" class="images"></div>
 			<div class="row input">
 				<textarea id="question" rows="1" aria-label="问题" placeholder="询问这篇论文…" title="可粘贴截图，Enter 发送，Shift + Enter 换行"></textarea>
 				<button id="send" type="submit" disabled aria-label="发送" title="发送"><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
@@ -106,11 +113,20 @@
 		</div>
 		<div id="sideMessages" tabindex="0" role="log" aria-label="侧聊消息" aria-live="polite"></div>
 		<div class="side-footer">
-			<div class="row side-feedback">
-				<div id="sideStatus" role="status"></div>
-				<button id="sideRetry" hidden>重试</button>
+			<div class="feedback">
+				<div id="sideNotice" role="status" hidden></div>
+				<div class="row side-feedback">
+					<div id="sideStatus" role="status"></div>
+					<button id="sideRetry" hidden>重试</button>
+				</div>
 			</div>
-			<label id="sideImageChoice" hidden><input type="checkbox" id="sideImages">本次附上主问题图片 <span id="sideImageCount"></span></label>
+			<div class="row side-context">
+				<details id="sideImageChoice" hidden>
+					<summary>引用主问题图片 <span id="sideImageCount"></span></summary>
+					<div id="sideImages" class="images"></div>
+				</details>
+				<button id="sideLatest" hidden title="回到最新侧聊" aria-label="回到最新侧聊"></button>
+			</div>
 			<form id="sideComposer" class="row input">
 				<textarea id="sideQuestion" rows="1" aria-label="侧聊问题" placeholder="继续追问…" title="Enter 发送，Shift + Enter 换行"></textarea>
 				<button id="sideSend" type="submit" aria-label="发送侧聊" title="发送侧聊" disabled></button>

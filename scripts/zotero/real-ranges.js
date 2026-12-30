@@ -75,9 +75,11 @@ async function checkRealRanges(context) {
 	await ask("full", " Focus only on this question. Which task is evaluated in Table 4? Answer in one short English sentence and cite the page of Table 4.", /constituency pars/i, 10);
 	const session = find("#session").value;
 	await click(find("#history"));
+	await click(find("#historyTools .more"));
 	await click(find("#deleteSession"));
 	await click(find("#cancelDelete"));
 	if (find("#session").value !== session) throw Error("Cancel removed the current session");
+	await click(find("#historyTools .more"));
 	await click(find("#deleteSession"));
 	await click(find("#deleteNow"));
 	await wait(() => find("#session").options.length === 2 && all("#session option").every(el => el.value !== session), "temporary session removed");

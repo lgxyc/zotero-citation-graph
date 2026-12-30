@@ -497,7 +497,13 @@ class PaperPanel {
 		const last = thread.messages.at(-1);
 		let question = m.question, interrupted;
 		const original = parent.messages[thread.index - 1];
-		const images = m.reuseImages === true ? validatedImages(original?.images || []) : [];
+		const indices = m.imageIndices ?? [];
+		if (!Array.isArray(indices) || indices.length > (original?.images?.length || 0)
+			|| new Set(indices).size !== indices.length || indices.some(i => !Number.isSafeInteger(i) || !original.images[i])) {
+			thread.error = "请重新选择要引用的主问题图片";
+			return this.renderSide();
+		}
+		const images = validatedImages(indices.map(i => original.images[i]));
 		if (images.length && option.supportsImages === false) {
 			thread.error = "当前模型不支持图片";
 			return this.renderSide();
@@ -514,8 +520,9 @@ class PaperPanel {
 			thread.draft = "";
 		}
 		const request = thread.messages.at(-1);
-		if (images.length) request.reuseImages = true;
-		else delete request.reuseImages;
+		delete request.reuseImages;
+		if (images.length) request.imageIndices = indices;
+		else delete request.imageIndices;
 		const answer = parent.messages[thread.index];
 		const context = answerContext(original, answer);
 		// Page numbers guide retrieval even when the user leaves the images out.

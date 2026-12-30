@@ -21,8 +21,9 @@ async function checkSideChat(browser) {
 		return page.evaluate(() => window.actions.splice(0).at(-1));
 	}
 	await action("ready");
+	const picture = await page.evaluate(() => document.createElement("canvas").toDataURL());
 	const turns = [
-		{ role: "user", text: "Explain the winter observations.", images: [{ url: "data:image/png;base64,iVBORw0KGgo=" }] },
+		{ role: "user", text: "Explain the winter observations.", images: [{ url: picture, page: 3 }, { url: picture, page: 7 }] },
 		{ role: "assistant", text: "The sampling interval is $t^2$.\n\n".repeat(60) },
 		{ role: "user", text: "Continue." },
 		{ role: "assistant", text: "In spring", interrupted: true }
@@ -62,21 +63,32 @@ async function checkSideChat(browser) {
 	await divider.waitFor();
 
 	const scroll = await main.evaluate(el => el.scrollTop = 755);
-	await page.locator("#sideImages").check();
+	await page.locator("#sideImageChoice summary").click();
+	const imageChoices = page.locator("#sideImages .quote-image");
+	assert.equal(await imageChoices.count(), 2);
+	await imageChoices.first().click();
+	await imageChoices.last().click();
+	await imageChoices.first().click();
+	await page.locator("#sideImages img").last().click();
+	await page.locator("#preview[open]").waitFor();
+	assert.equal(await page.locator("#preview img").getAttribute("alt"), "第 7 页截图");
+	await page.keyboard.press("Escape");
+	assert.ok(await panel.isVisible());
 	await question.fill("Why squared?");
 	assert.equal((await action("sideDraft")).text, "Why squared?");
 	await question.press("Shift+Enter");
 	assert.equal(await question.inputValue(), "Why squared?\n");
 	await question.press("Enter");
 	const request = await action("sideAsk");
-	assert.equal(request.reuseImages, true);
-	assert.equal(await page.locator("#sideImages").isChecked(), false);
+	assert.deepEqual(request.imageIndices, [1]);
+	assert.equal(await page.locator("#sideImages [aria-pressed=true]").count(), 0);
 	assert.deepEqual([request.session, request.id, request.question, request.model, request.effort],
 		["a", "one", "Why squared?", "model", "high"]);
-	const user = { role: "user", text: request.question };
+	const user = { role: "user", text: request.question, imageIndices: request.imageIndices };
 	const running = { ...original, busy: true, messages: [user, { role: "assistant", text: "", interrupted: true }] };
 	await show(running);
 	await page.locator("#sideStop").waitFor();
+	assert.deepEqual(await panel.locator(".user img").evaluateAll(images => images.map(img => img.alt)), ["第 7 页截图"]);
 	await notify({ type: "delta", text: " the snow melted." });
 	await notify({ type: "sideDelta", id: second.id, text: "Wrong thread" });
 	await notify({ type: "sideDelta", id: original.id, text: "**Time** squared" });
@@ -89,10 +101,24 @@ async function checkSideChat(browser) {
 	assert.equal((await action("sideStop")).id, original.id);
 	await show({ ...original, messages: [user], error: "Connection lost" });
 	await page.locator("#sideRetry").click();
-	assert.equal((await action("sideRetry")).id, original.id);
-	const done = { ...original, messages: [user, { role: "assistant", text: "$t^2$ [S2 p. 4]⟦Sample time⟧" }] };
+	const retried = await action("sideRetry");
+	assert.equal(retried.id, original.id);
+	assert.deepEqual(retried.imageIndices, []);
+	const done = { ...original, messages: [{ ...user, imageIndices: [] }, {
+		role: "assistant", text: "$t^2$ [S2 p. 4]⟦Sample time⟧",
+		sources: [{ title: "First", pages: [3] }, { title: "Second", pages: [4], quotes: [{ page: 4, text: "Sample time" }] }]
+	}] };
 	await show(done);
 	await output.locator("math").waitFor();
+	assert.equal(await panel.locator(".user img").count(), 0);
+	const disclosure = panel.locator(".sources");
+	await disclosure.locator("summary").click();
+	const formula = await output.locator("math").elementHandle();
+	await show({ ...done, error: "Offline" });
+	await page.getByText("Offline").waitFor();
+	assert.ok(await disclosure.evaluate(node => node.open));
+	assert.ok(await formula.evaluate(node => node.isConnected));
+	await disclosure.locator("summary").click();
 	await page.locator("#sideMessages .note").click();
 	assert.equal((await action("sideNote")).index, 1);
 	await output.locator("[data-formula]").evaluate(node => {
@@ -109,6 +135,13 @@ async function checkSideChat(browser) {
 	}
 	await note.click();
 	assert.equal((await action("sideNote")).selection, "$t^2$");
+	await output.locator("[data-page]").focus();
+	await page.locator("#citationPreview").waitFor();
+	assert.match(await page.locator("#citationPreview").innerText(), /Sample time/);
+	await page.keyboard.press("Escape");
+	assert.ok(await page.locator("#citationPreview").isHidden());
+	assert.equal(await output.locator("[data-page]").getAttribute("aria-describedby"), null);
+	assert.ok(await panel.isVisible());
 	await output.locator("[data-page]").click();
 	assert.deepEqual(await action("sidePage"), {
 		type: "chat", action: "sidePage", session: "a", id: original.id, index: 1, page: 4, source: 2, quote: "Sample time"

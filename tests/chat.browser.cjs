@@ -59,6 +59,7 @@ async function checkChat(browser) {
 	assert.equal(await page.locator("#model").isVisible(), false);
 	assert.doesNotMatch(await page.locator("body").innerText(), /本机 Codex|Codex 云端/);
 	await page.locator("#history").click();
+	await page.locator("#historyTools .more").click();
 	await page.locator("#exportSession").click();
 	assert.equal((await action("exportSession")).id, "a");
 	await page.locator("#history").click();
@@ -322,6 +323,7 @@ async function checkChat(browser) {
 	assert.equal(await page.locator("#session").inputValue(), "b");
 	await page.locator("#pin").click();
 	assert.equal((await action("pin")).id, "b");
+	await page.locator("#historyTools .more").click();
 	await page.locator("#deleteSession").click();
 	await page.locator("#cancelDelete").click();
 	await page.keyboard.press("Escape");
@@ -335,8 +337,10 @@ async function checkChat(browser) {
 		quote: "Second source <b>sentence</b>" });
 	await page.locator(".sources summary").click();
 	assert.match(await page.locator(".sources").innerText(), /An excerpt/);
+	await page.locator(".answer-actions .more").click();
 	await page.locator(".retry").click();
 	assert.equal((await action("retry")).index, 1);
+	await page.locator(".answer-actions .more").click();
 	await page.locator(".branch").click();
 	assert.equal((await action("branch")).index, 1);
 	await page.locator(".assistant p").evaluate(node => {
@@ -361,6 +365,11 @@ async function checkChat(browser) {
 	assert.equal((await action("draft")).task, "abstract");
 	const cancelTask = page.getByRole("button", { name: "取消本次任务" });
 	await cancelTask.click();
+	const saved = await input.inputValue();
+	await page.locator(".revise").click();
+	await page.locator("#cancelRevision").click();
+	assert.equal(await input.inputValue(), saved);
+	assert.equal(await thumbnails.count(), 1);
 	await page.locator(".revise").click();
 	assert.equal(await input.inputValue(), "Original");
 	assert.ok(await cancelTask.isVisible());
