@@ -16,7 +16,7 @@ var Sources = (() => {
 	async function attachment(main, key) {
 		const item = await lookup(main, key);
 		const pdf = item.isRegularItem?.() ? await Zotero.CitationGraph.localPDF(item) : item;
-		if (!pdf || pdf.libraryID !== main.libraryID || !await pdf.fileExists()) throw Error("无本地 PDF，请下载附件或切换到仅摘要");
+		if (!pdf || pdf.libraryID !== main.libraryID || !await pdf.fileExists()) throw Error("无本地 PDF，请下载附件或使用 /摘要初筛");
 		return pdf;
 	}
 
@@ -78,7 +78,7 @@ var Sources = (() => {
 		const pages = new Set();
 		for (const part of String(input).split(/[,，]/)) {
 			const match = part.trim().match(/^(\d+)(?:\s*[-–—]\s*(\d+))?$/);
-			if (!match) throw Error("请输入 PDF 页码，如 1-3, 5");
+			if (!match) throw Error("历史问题的 PDF 页码无效，请重新提问");
 			const start = Number(match[1]), end = Number(match[2] || start);
 			if (start < 1 || start > end || end > count) throw Error("页码超出范围，PDF 共 " + count + " 页");
 			for (let page = start; page <= end; page++) pages.add(page - 1);
@@ -119,7 +119,7 @@ var Sources = (() => {
 
 	function sectionPages(pages, section) {
 		const target = normalize(String(section || ""));
-		if (!target) throw Error("请输入章节标题");
+		if (!target) throw Error("历史问题缺少章节标题，请重新提问");
 		const result = Array(pages.length).fill("");
 		let level = 0;
 		for (const [index, page] of pages.entries()) {
@@ -130,7 +130,7 @@ var Sources = (() => {
 				if (level) result[index] += line + "\n";
 			}
 		}
-		if (!level) throw Error("未找到章节，请核对标题或指定页码");
+		if (!level) throw Error("未找到历史问题指定的章节，请重新提问");
 		return result;
 	}
 
@@ -197,9 +197,9 @@ var Sources = (() => {
 			selected.sort((a, b) => a - b);
 		}
 		else if (range === "section" || range === "full") selected = pages.map((_, i) => i);
-		else throw Error("无法识别阅读范围");
+		else throw Error("无法识别历史问题的检索设置，请重新提问");
 		selected = selected.filter(i => pages[i]);
-		if (!selected.length && !imagePages.length) throw Error("所选范围没有可提取的文字，请先进行 OCR");
+		if (!selected.length && !imagePages.length) throw Error("未找到可提取的文字，请先进行 OCR");
 		const covered = selected.filter(i => body[i].trim()).length;
 		if (range === "full" && covered < count) warnings.push(title + " 有 " + (count - covered) + " 页未提取到文字");
 		if (covered < selected.length) warnings.push(title + " 的部分页面只有批注，不能作为论文原文引用");
@@ -262,7 +262,7 @@ var Sources = (() => {
 			}
 		}
 		if (!sources.length) throw Error(warnings.join("\n"));
-		if (abstracts && !evidence.some(chunks => chunks.length)) throw Error("所选文献均无摘要，请更改阅读范围");
+		if (abstracts && !evidence.some(chunks => chunks.length)) throw Error("所选文献均无摘要，请补充摘要或改选其他文献");
 		const parts = [];
 		for (const [i, chunks] of evidence.entries()) {
 			const label = sources.length > 1 || abstracts ? "S" + (i + 1) + " " : "";

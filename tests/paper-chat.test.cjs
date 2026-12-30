@@ -105,17 +105,121 @@ test("imported full-text sessions preserve drafts and abstract turns omit histor
 	const panel = await open("FIRST");
 	const id = state().active;
 	await panel.handle({ action: "draft", id, text: "Draft A" });
-	await panel.seed({ ids: [1, 2], prompt: "Read the papers", options: { range: "full" } });
-	assert.equal(panel.current.options.range, "full");
+	await panel.seed({ ids: [1, 2], prompt: "Read the papers", task: "full" });
+	assert.equal(state().draft.task, "full");
 	assert.equal(panel.current.draft.text, "Read the papers");
 	await panel.handle(request);
-	await panel.handle({ action: "options", options: { range: "abstract", reuseImages: true } });
-	await panel.handle({ ...request, question: "Screen" });
+	assert.equal(panel.current.messages[0].context.options.range, "full");
+	await panel.handle({ action: "options", options: { reuseImages: true } });
+	await panel.handle({ ...request, task: "abstract", question: "Screen" });
 	assert.equal(calls[1].input.selection, "");
 	assert.deepEqual(calls[1].input.history, []);
-	await assert.rejects(panel.handle({ ...request, images: [{ url: png }] }), /不发送图片/);
+	await assert.rejects(panel.handle({ ...request, task: "abstract", images: [{ url: png }] }), /不发送图片/);
 	await panel.handle({ action: "switch", id });
 	assert.equal(state().draft.text, "Draft A");
+	panel.close();
+});
+
+test("an explicit passage stays isolated unless the question adds papers, images or a task", async () => {
+	const { open } = fixture();
+	const panel = await open("FIRST");
+	async function ask(fields, range) {
+		await panel.handle({ ...request, ...fields });
+		const context = panel.current.messages.at(-2).context;
+		assert.equal(context.options.range, range);
+		assert.equal(context.selection, "selected phrase");
+	}
+	await ask({}, "selection");
+	await ask({ task: "full" }, "full");
+	await ask({ task: "annotations" }, "auto");
+	await ask({ images: [{ url: png }] }, "auto");
+	await panel.handle({ action: "add", ids: [11] });
+	await ask({}, "auto");
+	panel.close();
+});
+
+test("legacy scopes stay with the original answer, its side chat and explicit retries", async () => {
+	for (const range of ["pages", "section", "current", "selection", "full", "abstract"]) {
+		let retrieved;
+		const { open, state } = sideFixture((_, options) => {
+			retrieved = options;
+			return "Evidence";
+		});
+		let panel = await open("FIRST");
+		await panel.handle(request);
+		const old = { range, pages: "1-3", section: "Methods", annotations: true, mineru: true, reuseImages: true };
+		panel.current.options = old;
+		panel.current.messages[0].context.options = old;
+		await panel.save();
+		panel.close();
+		panel = await open("FIRST");
+		assert.deepEqual({ ...state().options }, { reuseImages: true });
+		await panel.handle({ action: "options", options: old });
+		await panel.handle({ action: "clearSelection" });
+		await panel.handle({ action: "sideOpen", session: panel.active, index: 1 });
+		await panel.handle({ action: "sideAsk", session: panel.active, id: state().side.id, question: "Explain" });
+		assert.equal(retrieved.range, range === "current" ? "pages" : range);
+		if (range === "current") assert.equal(retrieved.pages, "3");
+		await panel.handle({ ...request, full: true });
+		assert.deepEqual({ ...panel.current.messages[2].context.options }, { range: "auto" });
+		assert.equal(panel.current.messages[2].context.selection, "");
+		await panel.handle({ action: "retry", index: 1, model: "example" });
+		const retried = panel.current.messages[0].context;
+		assert.equal(retried.options.range, range === "current" ? "pages" : range);
+		if (range === "current") assert.equal(retried.options.pages, "3");
+		if (range === "pages") assert.equal(retried.options.pages, "1-3");
+		if (range === "section") assert.equal(retried.options.section, "Methods");
+		if (range === "abstract") assert.equal(retried.selection, "");
+		await panel.handle(request);
+		assert.deepEqual({ ...panel.current.messages[2].context.options }, { range: "auto" });
+		assert.equal(state().options.reuseImages, true);
+		panel.close();
+	}
+});
+
+test("draft tasks survive reopen, can be cancelled and never become session defaults", async () => {
+	const contexts = [];
+	const { open, state, calls } = sideFixture((_, options) => {
+		contexts.push(options);
+		return "Evidence";
+	});
+	let panel = await open("FIRST");
+	const id = panel.active;
+	panel.current.draft = { text: "Screen" };
+	panel.current.options = { range: "abstract", reuseImages: true };
+	await panel.save();
+	panel.close();
+	panel = await open("FIRST");
+	assert.equal(state().draft.task, "abstract");
+	await panel.handle({ action: "draft", id, text: "Screen", task: "" });
+	await panel.handle({ ...request, images: [{ url: png }] });
+	assert.equal(contexts[0].range, "auto");
+	for (const task of ["abstract", "full", "annotations", "mineru"]) {
+		await panel.handle({ action: "draft", id, text: "Task", task });
+		panel.close();
+		panel = await open("FIRST");
+		assert.equal(state().draft.task, task);
+		await panel.handle({ ...request, task });
+		assert.equal(state().draft, undefined);
+		const context = contexts.at(-1);
+		assert.equal(context.range, ["full", "abstract"].includes(task) ? task : "auto");
+		assert.equal(!!context.annotations, task === "annotations");
+		assert.equal(!!context.mineru, task === "mineru");
+		if (task === "abstract") {
+			assert.equal(calls.at(-1).images.length, 0);
+			assert.equal(calls.at(-1).input.selection, "");
+			assert.deepEqual(calls.at(-1).input.history, []);
+		}
+		await panel.handle({ action: "sideOpen", session: id, index: panel.current.messages.length - 1 });
+		await panel.handle({ action: "sideAsk", session: id, id: state().side.id, question: "Explain" });
+		assert.equal(contexts.at(-1).range, context.range);
+		assert.equal(contexts.at(-1).annotations, context.annotations);
+		assert.equal(contexts.at(-1).mineru, context.mineru);
+		await panel.handle(request);
+		assert.equal(contexts.at(-1).range, "auto");
+		assert.ok(!contexts.at(-1).annotations && !contexts.at(-1).mineru);
+		assert.equal(calls.at(-1).images[0].url, png);
+	}
 	panel.close();
 });
 
@@ -290,7 +394,7 @@ test("draft images, pins, sources and options persist across an immediate close 
 	let panel = await open("FIRST");
 	const id = state().active;
 	await panel.handle({ action: "add", ids: [11] });
-	await panel.handle({ action: "options", options: { range: "pages", pages: "1-3" } });
+	await panel.handle({ action: "options", options: { reuseImages: true } });
 	await panel.handle({ action: "pin", id });
 	await panel.handle({ action: "draft", id, text: "Q", images: [{ url: png }] });
 	await panel.handle({ action: "draft", id, text: "Question" });
@@ -306,7 +410,7 @@ test("draft images, pins, sources and options persist across an immediate close 
 	await panel.handle({ action: "retry", index: 1, model: "example" });
 	assert.notEqual(state().active, id);
 	assert.equal(state().sources[0].key, "B");
-	assert.equal(state().options.pages, "1-3");
+	assert.equal(state().options.reuseImages, true);
 	await panel.handle({ ...request, question: "New text", editIndex: 0 });
 	assert.equal(panel.current.messages.length, 2);
 	await panel.handle({ action: "searchHistory", query: "new TEXT" });

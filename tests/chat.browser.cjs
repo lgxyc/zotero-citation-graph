@@ -80,9 +80,9 @@ async function checkChat(browser) {
 	const settingsPanel = page.locator("#settingsPanel");
 	assert.doesNotMatch(await settingsPanel.innerText(), /本机 Codex|云端/);
 	assert.deepEqual(await settingsPanel.locator("label > select, label > input").evaluateAll(
-		controls => controls.map(control => control.id)), ["model", "effort", "full", "reuseImages"]);
+		controls => controls.map(control => control.id)), ["model", "effort", "reuseImages"]);
 	await page.locator("#effort").selectOption("high");
-	await page.locator("#full").check();
+	assert.doesNotMatch(await settingsPanel.innerText(), /使用全文|阅读范围/);
 	await page.keyboard.press("Escape");
 	assert.equal(await page.locator("#settingsPanel").isVisible(), false);
 	const input = page.locator("#question");
@@ -95,7 +95,7 @@ async function checkChat(browser) {
 	assert.equal(await input.inputValue(), "Question\n");
 	await input.press("Enter");
 	assert.deepEqual(await action("ask"), {
-		type: "chat", action: "ask", question: "Question", full: true, model: "test", effort: "high"
+		type: "chat", action: "ask", question: "Question", task: "", model: "test", effort: "high"
 	});
 	state.sessions[0].messages.push({ role: "user", text: "Question" });
 	await notify({ ...state, busy: true });
@@ -262,7 +262,7 @@ async function checkChat(browser) {
 	await notify({ ...state, active: "b", draft: { text: "Unsaved", images: [image] },
 		floating: true, alwaysOnTop: true, memory: "Short summary",
 		sessions: [state.sessions[0], { id: "b", title: "A long title ".repeat(10), pinned: true, messages: [
-			{ role: "user", text: "Original" },
+			{ role: "user", text: "Original", context: { options: { range: "abstract" } } },
 			{ role: "assistant", text: "Result **is** clear [S2 p. 4]⟦Second source <b>sentence</b>⟧", sources: [
 				{ title: "First", pages: [3] },
 				{ title: "Second", pages: [4], excerpts: [{ page: 4, text: "An excerpt" }] }
@@ -324,11 +324,18 @@ async function checkChat(browser) {
 	await page.locator(".note").click();
 	await page.waitForFunction(() => window.actions.filter(item => item.action === "note").length === 2);
 	assert.equal((await action("note")).selection, "Result **is** clear");
+	await page.locator(".reuse").click();
+	assert.equal((await action("draft")).task, "abstract");
+	const cancelTask = page.getByRole("button", { name: "取消本次任务" });
+	await cancelTask.click();
 	await page.locator(".revise").click();
 	assert.equal(await input.inputValue(), "Original");
+	assert.ok(await cancelTask.isVisible());
 	await input.fill("Updated");
 	await input.press("Enter");
-	assert.equal((await action("ask")).editIndex, 0);
+	const revision = await action("ask");
+	assert.equal(revision.editIndex, 0);
+	assert.equal(revision.task, "abstract");
 	await notify({ type: "restoreDraft", draft: { text: "Updated", editIndex: 0 } });
 	await page.locator("#revision").waitFor();
 	assert.equal(await input.inputValue(), "Updated");

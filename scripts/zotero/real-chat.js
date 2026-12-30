@@ -12,10 +12,10 @@ async function checkRealChat(context) {
 		await type(text);
 		await wait(() => input.value === text, "typed " + selector);
 	}
-	async function select(selector, target, prefix = target) {
+	async function select(selector, target) {
 		const control = find(selector);
 		await wait(() => doc.activeElement === control && control.getBoundingClientRect().width, "focused " + selector);
-		await type(prefix);
+		await type(target);
 		await wait(() => control.value === target, "selected " + target);
 	}
 	async function clickMessage(element) {
@@ -54,11 +54,6 @@ async function checkRealChat(context) {
 	if (find("#model").value !== model || find("#settings span").textContent !== model) throw Error("Model not restored");
 	await key("Escape");
 	await record("model", { model, alternate, restored: true });
-	await click(find("#research"));
-	await click([...doc.querySelectorAll(".research-tabs button")].find(button => button.textContent === "范围"));
-	await select("#range", "pages", "指");
-	await fill("#pages", "1");
-	await key("Escape");
 	const question = "Which two types of neural networks did dominant sequence transduction models use? Reply in one short English sentence. Cite the complete first sentence of the abstract verbatim using the required page and exact sentence format.";
 	const answer = await ask(false, question);
 	const citation = find('#messages .assistant button[data-page="1"][data-quote]');
@@ -66,8 +61,10 @@ async function checkRealChat(context) {
 		normalize(citation.dataset.quote) !== normalize(expected) || !find('#messages .sources [data-page="1"]')) {
 		throw Error("Incorrect abstract answer or citation: " + answer + " / " + citation?.dataset.quote);
 	}
+	const pages = [...doc.querySelectorAll("#messages .sources [data-page]")].map(el => el.dataset.page);
+	if (pages.length !== 6 || new Set(pages).size !== 6) throw Error("Unexpected automatic retrieval: " + pages);
 	const quote = citation.dataset.quote;
-	await record("chat", { model, question, answer, quote });
+	await record("chat", { model, question, answer, quote, pages });
 	const annotations = pdf.getAnnotations().length;
 	const container = viewer.container;
 	for (let attempt = 0; attempt < 8 && viewer.currentPageNumber !== 3; attempt++) {

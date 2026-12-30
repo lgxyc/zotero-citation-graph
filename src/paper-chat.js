@@ -123,6 +123,25 @@ function validatedImages(images) {
 	});
 }
 
+function draftTask(task) {
+	return ["abstract", "full", "annotations", "mineru"].includes(task) ? task : "";
+}
+
+function taskOptions(task) {
+	if (task === "abstract" || task === "full") return { range: task };
+	if (task === "annotations" || task === "mineru") return { range: "auto", [task]: true };
+	return { range: "auto" };
+}
+
+function answerContext(original, answer) {
+	const context = { ...original?.context };
+	// A legacy "current page" answer refers to the page read then, even after the reader moves.
+	const page = answer.sources?.[0]?.pages?.[0];
+	if (context.options?.range === "current" && page)
+		context.options = { ...context.options, range: "pages", pages: String(page) };
+	return context;
+}
+
 class PaperPanel {
 	constructor(win, attachment, selection) {
 		this.win = win;
@@ -216,6 +235,12 @@ class PaperPanel {
 		if (this.closed) return;
 		if (await IOUtils.exists(this.path)) {
 			const { sessions, active } = await IOUtils.readJSON(this.path);
+			// Protect unsent abstract-only drafts without carrying old retrieval settings into future turns.
+			for (const session of sessions) {
+				if (session.options?.range === "abstract" && session.draft?.text?.trim() && session.draft.task == null)
+					session.draft.task = "abstract";
+				session.options = { reuseImages: session.options?.reuseImages === true };
+			}
 			// Earlier sessions matched citations against text mixed with annotations or parser output.
 			for (const session of sessions) for (const thread of [session, ...(session.sideThreads || [])]) {
 				for (const message of thread.messages) for (const source of message.sources || []) {
@@ -238,8 +263,7 @@ class PaperPanel {
 		if (!this.current || seed) this.createSession();
 		if (seed) {
 			const session = this.current;
-			if (["abstract", "full"].includes(seed.options?.range)) session.options = { range: seed.options.range };
-			this.current.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []) };
+			session.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []), task: draftTask(seed.task) };
 			const saved = seed.images ? await this.save() : await this.add(seed);
 			if (this.closed) return;
 			if (saved === false) throw Error("无法保存问答草稿，请检查本机存储后重试。");
@@ -359,7 +383,7 @@ class PaperPanel {
 		this.post({
 			type: "state", title, selection, sessions, models, error, ...this.sideState(), busy: !!this.turn,
 			floating, alwaysOnTop, collections, commands, draft: current?.draft, memory: current?.memory?.summary,
-			sources: current?.sources || [], options: current?.options || { range: "auto" },
+			sources: current?.sources || [], options: current?.options || { reuseImages: false },
 			canCapture: tabs?.selectedType === "reader" && Zotero.Reader.getByTabID(tabs.selectedID)?.itemID === this.attachment.id,
 			preferredModel: current?.model, preferredEffort: current?.effort
 		});
@@ -493,12 +517,9 @@ class PaperPanel {
 		if (images.length) request.reuseImages = true;
 		else delete request.reuseImages;
 		const answer = parent.messages[thread.index];
-		const context = { ...original?.context };
+		const context = answerContext(original, answer);
 		// Page numbers guide retrieval even when the user leaves the images out.
 		if (original?.images) context.imagePages = original.images.map(image => image.page ?? null);
-		const page = answer.sources?.[0]?.pages?.[0];
-		if (context.options?.range === "current" && page)
-			context.options = { ...context.options, range: "pages", pages: String(page) };
 		const focus = { quote: thread.quote, question: original?.text, answer: answer.text };
 		const turn = { cancelled: false, client: new CodexClient(), interrupted };
 		parent.sideThreads = [thread, ...parent.sideThreads.filter(t => t !== thread)];
@@ -540,7 +561,7 @@ class PaperPanel {
 		if (["page", "imagePage"].includes(m.action)) return this.navigate(m);
 		if (m.action === "draft" && m.id === this.active && typeof m.text === "string") {
 			const images = m.images === undefined ? session.draft?.images || [] : validatedImages(m.images);
-			session.draft = { text: m.text, images, editIndex: m.editIndex };
+			session.draft = { text: m.text, images, editIndex: m.editIndex, task: draftTask(m.task) };
 			this.saveDraft();
 			return;
 		}
@@ -613,21 +634,20 @@ class PaperPanel {
 				Zotero.Prefs.set("citationgraph.commands", JSON.stringify(m.commands));
 				this.commands = m.commands;
 				return;
-			case "options": {
-				const { range, pages, section, annotations, mineru, reuseImages } = m.options;
-				if (!["auto","full","abstract","current","pages","section","selection"].includes(range)) return;
-				session.options = { range, pages: String(pages || ""), section: String(section || ""),
-					annotations: !!annotations, mineru: !!mineru, reuseImages: !!reuseImages };
+			case "options":
+				if (typeof m.options?.reuseImages !== "boolean") return;
+				session.options = { reuseImages: m.options.reuseImages };
 				return this.save();
-			}
 			case "add": return this.add(m);
 			case "remove":
 				session.sources = (session.sources || []).filter(s => m.key !== "*" && s.key !== m.key);
 				break;
 			case "retry": {
 				const previous = session.messages[m.index - 1];
-				if (session.messages[m.index]?.role !== "assistant" || previous?.role !== "user") return;
-				return this.ask({ ...m, question: previous.text, images: previous.images, editIndex: m.index - 1 }, previous.context);
+				const answer = session.messages[m.index];
+				if (answer?.role !== "assistant" || previous?.role !== "user") return;
+				return this.ask({ ...m, question: previous.text, images: previous.images, editIndex: m.index - 1 },
+					answerContext(previous, answer));
 			}
 			case "ask": return this.ask(m);
 			default: return;
@@ -635,20 +655,21 @@ class PaperPanel {
 		this.save();
 		this.render();
 	}
-	async ask({ question, full, model, effort, images: input = [], editIndex }, previous) {
+	async ask({ question, task, model, effort, images: input = [], editIndex }, previous) {
 		if (this.resolving) throw Error("正在添加文献，请稍后发送");
 		if (typeof question !== "string" || !question.trim()) return;
 		const option = this.models.find(item => item.id === model);
 		if (!option || (effort && !option.efforts.includes(effort))) throw Error("请选择可用模型和推理强度");
 		const original = this.current;
-		const options = previous?.options || original.options || { range: "auto" };
+		const activeTask = draftTask(task ?? original.draft?.task);
+		const options = previous?.options || taskOptions(previous ? "" : activeTask);
 		const editing = Number.isInteger(editIndex);
 		if (editing && original.messages[editIndex]?.role !== "user") throw Error("未找到原问题");
 		const earlier = editing ? original.messages.slice(0, editIndex) : original.messages;
 		let images = validatedImages(input);
-		const abstracts = !full && options.range === "abstract";
-		if (abstracts && images.length) throw Error("仅摘要模式不发送图片，请移除图片或更改阅读范围");
-		if (!abstracts && !images.length && options.reuseImages) images = earlier.findLast(m => m.images?.length)?.images || [];
+		const abstracts = options.range === "abstract";
+		if (abstracts && images.length) throw Error("摘要初筛不发送图片，请移除图片或取消本次初筛");
+		if (!previous && !abstracts && !images.length && original.options?.reuseImages) images = earlier.findLast(m => m.images?.length)?.images || [];
 		if (images.length && option.supportsImages === false) throw Error("当前模型不支持图片，请切换到支持图片的模型");
 		if (editing) {
 			if (!previous) delete original.draft;
@@ -656,12 +677,10 @@ class PaperPanel {
 		}
 		const session = this.current;
 		const selection = abstracts ? "" : previous?.selection ?? this.selection;
-		if (previous) {
-			session.sources = [...previous.sources];
-			session.options = options;
-		}
+		if (previous?.sources) session.sources = [...previous.sources];
 		const sources = [...(session.sources || [])];
-		const context = { selection, sources, options: full ? { ...options, range: "full" } : options };
+		if (!previous && !activeTask && selection && !sources.length && !images.length) options.range = "selection";
+		const context = { selection, sources, options };
 		session.updated = Date.now();
 		delete session.draft;
 		const turn = this.turn = { cancelled: false };

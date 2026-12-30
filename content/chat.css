@@ -52,7 +52,7 @@ option { color: CanvasText; background: Canvas; }
 #session option { padding: 6px 8px; border-radius: 7px; overflow: hidden; text-overflow: ellipsis; }
 #session option:checked { color: var(--accent); background: var(--tint); }
 #edit, #renameTitle { flex: 1; min-width: 0; }
-#full { width: 18px; height: 18px; accent-color: var(--accent); }
+#reuseImages { width: 18px; height: 18px; accent-color: var(--accent); }
 #messages { overflow: auto; padding: 18px var(--gutter) 10px; }
 :is(#messages, #sideMessages, #sideQuote, .popover, textarea, pre, table, .katex, #sourceChips, #error) {
 	scrollbar-width: thin;

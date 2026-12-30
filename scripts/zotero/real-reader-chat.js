@@ -1,5 +1,5 @@
 /* exported readerChat */
-function readerChat({ win, reader, item, wait, click }) {
+function readerChat({ win, reader, item, wait, click, type, key }) {
 	const chat = (target = win) => target.document.querySelector(".citation-graph-chat")?.contentDocument;
 	const find = selector => chat()?.querySelector(selector);
 	const dock = () => wait(() => {
@@ -19,5 +19,14 @@ function readerChat({ win, reader, item, wait, click }) {
 		await click(find("#close"));
 		await wait(() => !chat(), "closed chat");
 	}
-	return { open, close, dock, find, chat };
+	async function command(name) {
+		const input = find("#question");
+		await click(input);
+		await type("/" + name);
+		await wait(() => find("#researchContent .highlight")?.textContent === name, "suggest " + name);
+		await key("Enter");
+		await wait(() => find('button[aria-label="取消本次任务"]')?.textContent.includes(name)
+			&& !input.value.includes("/" + name) && find("#researchPanel").hidden, "selected " + name);
+	}
+	return { open, close, dock, find, chat, command };
 }

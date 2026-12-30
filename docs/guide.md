@@ -69,7 +69,7 @@ Click **筛选** to display the extra filters. Select a paper to reveal the comp
 
 1. Select two to eight papers and click **比较摘要** to compare abstracts. For model assistance, edit the question and click **发送摘要给 Codex**. Only the question and the titles and abstracts of candidates with abstracts are sent. The report shows matched quotes per paper and flags missing or unverifiable evidence. No records have been saved yet.
 2. Deselect unwanted papers and click **导入所选**. Direct import without screening supports up to 100 records. Check the destination, metadata and duplicate matches before **确认保存**. The destination follows the Zotero selection when the import window opens and may differ from the graph scope.
-3. After saving, click **查找可用全文** to let Zotero search online and download eligible attachments. Availability depends on the source, access rights and library permissions. Alternatively, attach PDFs manually and retry. **继续精读** starts a conversation anchored to the first available local PDF. Review the full-text scope and question before sending. If the current chat or a side chat is busy, the import window stays open. Retry after the answer finishes. The new draft occupies a separate session.
+3. After saving, click **查找可用全文** to let Zotero search online and download eligible attachments. Availability depends on the source, access rights and library permissions. Alternatively, attach PDFs manually and retry. **继续精读** starts a conversation anchored to the first available local PDF. Review the one-time reading task and question before sending. If the current chat or a side chat is busy, the import window stays open. Retry after the answer finishes. The new draft occupies a separate session.
 
 ## Highlight excerpts
 
@@ -109,13 +109,17 @@ If no paper is selected or a local PDF is missing, a notice appears near the bot
 
 Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Put the opening delimiter on its own line. Reopening a conversation renders saved answers again.
 
-Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and use the note button to save answers or selections.
+Click **+** to search for papers, add related papers or choose a collection. Type `@` to mention a paper directly. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and use the note button to save answers or selections.
 
 In the library, select multiple papers from one library and click **ChatGPT** in the right rail. If none of the selected papers has a local PDF, comparison starts in abstract mode when at least one record has an abstract. Click an added paper’s label to open its PDF or locate a record without a local PDF. Click × or focus the label and press Delete or Backspace to remove it.
 
 Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. The note button below a multi-paper answer creates a standalone note in the same library with the comparison, source coverage, matched quotations and missing-source warnings.
 
-In **问答设置**, select **使用全文** to set the reading range to **全文** (full text). Clear it to return to **自动检索** (automatic retrieval). With **追问时带上最近一组图片** enabled, a follow-up without new images resends all images from the most recent question with images in the same main conversation. **仅摘要** (abstract only) sends no images.
+Type `/` at the start of a line or after a space and filter by name. Use ↑ and ↓ then Enter, or click a command. Esc closes the list. The command replaces only the slash and query. Review the draft before sending. Use **＋ 自定义指令** to save a prompt and **编辑** to change or delete it.
+
+Ordinary questions retrieve relevant passages automatically, even in older conversations. Choose `/梳理批注` to include annotations or `/MinerU` to use existing local results without starting a parser. The task above the input applies to one question. Click × to cancel it. A retry uses the original question’s context.
+
+With **追问时带上最近一组图片** enabled in **问答设置**, a follow-up without new images resends all images from the most recent question with images in the same main conversation. `/摘要初筛` sends no images.
 
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 
