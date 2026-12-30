@@ -64,8 +64,14 @@ var PaperChat = {
 		if (existing) {
 			if (floating) existing.frame.ownerGlobal.focus();
 			else existing.frame.focus();
-			if (seed) await existing.seed(seed);
-			if (existing.closed) return null;
+			try {
+				if (seed) await existing.seed(seed);
+			}
+			catch (error) {
+				if (existing.closed || win.closed) return null;
+				throw error;
+			}
+			if (existing.closed || win.closed) return null;
 			existing.selection = selection;
 			existing.render();
 			return true;
@@ -188,7 +194,9 @@ class PaperPanel {
 	}
 
 	async bind(frame) {
-		await Zotero.CitationGraph.whenLoaded(frame);
+		this.loading = new this.win.AbortController();
+		try { await Zotero.CitationGraph.whenLoaded(frame, this.loading.signal); }
+		finally { this.loading = null; }
 		if (this.closed) return;
 		frame.contentWindow.addEventListener("message", event => {
 			if (frame !== this.frame || event.source !== event.currentTarget || event.data?.type !== "chat"
@@ -203,6 +211,7 @@ class PaperPanel {
 	async start(previous, seed) {
 		ChatDock.mount(this.win, this.frame);
 		await this.bind(this.frame);
+		if (this.closed) return;
 		await previous;
 		if (this.closed) return;
 		if (await IOUtils.exists(this.path)) {
@@ -292,6 +301,7 @@ class PaperPanel {
 	close() {
 		if (this.closed) return;
 		this.closed = true;
+		this.loading?.abort();
 		this.cancelCapture?.();
 		if (this.turn) this.turn.cancelled = true;
 		for (const thread of this.sideTurns.keys()) this.stopSide(thread);

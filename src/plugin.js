@@ -750,29 +750,28 @@ var CitationGraph = {
 		return browser;
 	},
 
-	/** Resolves once the frame shows our page (the load event of the content document). */
-	whenLoaded(frame) {
-		return new Promise((resolve) => {
-			let done = false;
-			let finish = () => {
-				if (done) return;
-				done = true;
+	/** Wait for the content document or cancellation by its owner. */
+	whenLoaded(frame, signal) {
+		return new Promise(resolve => {
+			if (signal?.aborted) return resolve();
+			let timer, tries = 0;
+			const finish = () => {
+				clearTimeout(timer);
+				frame.removeEventListener("load", onLoad, true);
+				signal?.removeEventListener("abort", finish);
 				resolve();
 			};
-			let onLoad = (event) => {
-				if (event.target !== frame.contentDocument) return;
-				frame.removeEventListener("load", onLoad, true);
-				finish();
+			const onLoad = event => {
+				if (event.target === frame.contentDocument) finish();
+			};
+			const poll = () => {
+				const doc = frame.contentDocument;
+				if (doc && doc.readyState === "complete" && /citationgraph/.test(doc.documentURI || "")) return finish();
+				if (++tries < 100) timer = setTimeout(poll, 100);
 			};
 			frame.addEventListener("load", onLoad, true);
-			let tries = 0;
-			let poll = () => {
-				if (done) return;
-				let doc = frame.contentDocument;
-				if (doc && doc.readyState === "complete" && /citationgraph/.test(doc.documentURI || "")) return finish();
-				if (++tries < 100) setTimeout(poll, 100);
-			};
-			setTimeout(poll, 100);
+			signal?.addEventListener("abort", finish, { once: true });
+			timer = setTimeout(poll, 100);
 		});
 	},
 

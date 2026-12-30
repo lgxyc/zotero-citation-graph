@@ -16,7 +16,7 @@ function fixture(Capture, overrides = {}) {
 	};
 	let serial = 0;
 	const win = {
-		setTimeout, clearTimeout,
+		setTimeout, clearTimeout, AbortController,
 		Zotero_Tabs: { selectedType: "reader" },
 		addEventListener() {}, removeEventListener() {},
 		document: {
@@ -638,4 +638,55 @@ test("a live panel reports model failure inline and a failed mount uses the host
 	});
 	assert.equal(await failed.chat.open(failed.win, paper), false);
 	assert.deepEqual(notices, ["侧栏不可用"]);
+});
+
+test("closing a comparison before the browser loads settles open and clears its listener and poll", async () => {
+	const timers = new Set(), listeners = new Set();
+	const CitationGraph = vm.runInNewContext(readFileSync("src/plugin.js", "utf8") + "\nCitationGraph", {
+		setTimeout(fn) { timers.add(fn); return fn; },
+		clearTimeout(fn) { timers.delete(fn); }
+	});
+	const { chat, win } = fixture(null, {
+		Zotero: { CitationGraph, Prefs: { get() {} } },
+		ChatDock: {
+			mount(_, frame) {
+				frame.addEventListener = (_, fn) => listeners.add(fn);
+				frame.removeEventListener = (_, fn) => listeners.delete(fn);
+			},
+			unmount(frame) { frame.contentDocument = null; }
+		}
+	});
+	for (const polls of [0, 100]) {
+		const opening = chat.open(win, { id: 10, getField: () => "Rivers" }, "", { ids: [10, 20] });
+		assert.equal(listeners.size, 1);
+		assert.equal(timers.size, 1);
+		for (let i = 0; i < polls; i++) {
+			const [poll] = timers;
+			timers.delete(poll);
+			poll();
+		}
+		chat.panel.close();
+		assert.equal(await Promise.race([opening, new Promise(resolve => setImmediate(resolve, "pending"))]), null);
+		assert.equal(listeners.size, 0);
+		assert.equal(timers.size, 0);
+	}
+});
+
+test("an existing chat ignores a late source failure only after closing", async () => {
+	for (const close of [true, false]) {
+		const pending = Promise.withResolvers();
+		const { chat, win } = fixture(null, {
+			Sources: { collections: () => [], resolve: () => pending.promise }
+		});
+		const paper = { id: 10, getField: () => "Rivers" };
+		await chat.open(win, paper);
+		const panel = chat.panel;
+		const opening = chat.open(win, paper, "", { ids: [10, 20] });
+		assert.equal(panel.resolving, 1);
+		if (close) panel.close();
+		pending.reject(Error("资料查询失败"));
+		if (close) assert.equal(await opening, null);
+		else await assert.rejects(opening, /资料查询失败/);
+		assert.equal(panel.resolving, 0);
+	}
 });
