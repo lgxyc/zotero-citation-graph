@@ -115,6 +115,8 @@ In the library, select multiple papers from one library and click **ChatGPT** in
 
 Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. The note button below a multi-paper answer creates a standalone note in the same library with the comparison, source coverage, matched quotations and missing-source warnings.
 
+In **问答设置**, select **使用全文** to set the reading range to **全文** (full text). Clear it to return to **自动检索** (automatic retrieval). With **追问时带上最近一组图片** enabled, a follow-up without new images resends all images from the most recent question with images in the same main conversation. **仅摘要** (abstract only) sends no images.
+
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 
 Select text or click a formula in an answer, then choose **侧边聊天** to ask follow-up questions, even while the main answer is streaming. The side chat button below an answer opens a discussion of the whole answer or resumes its most recent thread. Its count shows how many threads belong to that answer. Use **+** to start another thread on the same passage. The history button lists threads in the current conversation and lets you switch or delete them.
