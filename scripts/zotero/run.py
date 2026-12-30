@@ -46,7 +46,12 @@ def run(binary, xpi, root, probe=None, *, timeout=90, gecko_menus=False, api_por
     addon["update_url"] = "https://127.0.0.1:0/probe.json"
     manifest.pop("icons", None)
     manifest["name"] = "Graph integration probe"
-    script = (probe or Path(__file__).with_name("probe.js")).read_text()
+    default_probe = Path(__file__).with_name("probe.js")
+    if probe is None or probe.resolve() == default_probe.resolve():
+        from chat import sample_pdf
+
+        (root / "sample.pdf").write_text(sample_pdf())
+    script = (probe or default_probe).read_text()
     script += "\n" + Path(__file__).with_name("run-probe.js").read_text()
     with zipfile.ZipFile(extensions / (addon["id"] + ".xpi"), "w") as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
@@ -93,9 +98,6 @@ def run(binary, xpi, root, probe=None, *, timeout=90, gecko_menus=False, api_por
 
 
 if __name__ == "__main__":
-    from chat import sample_pdf
-
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
-        (root / "sample.pdf").write_text(sample_pdf())
         run(sys.argv[1], Path(sys.argv[2]), root)
