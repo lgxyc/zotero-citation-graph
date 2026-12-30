@@ -1,6 +1,6 @@
 /* exported CitationGraph */
 /* global PaperImport */
-/* global Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
+/* global Notices, Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
 /* global ReaderElements, ResearchNotes */
 
 "use strict";
@@ -69,6 +69,7 @@ var CitationGraph = {
 	},
 
 	shutdown() {
+		Notices.shutdown();
 		ResearchNotes.shutdown();
 		BilingualReader.shutdown();
 		PaperChat.shutdown();
@@ -749,29 +750,28 @@ var CitationGraph = {
 		return browser;
 	},
 
-	/** Resolves once the frame shows our page (the load event of the content document). */
-	whenLoaded(frame) {
-		return new Promise((resolve) => {
-			let done = false;
-			let finish = () => {
-				if (done) return;
-				done = true;
+	/** Wait for the content document or cancellation by its owner. */
+	whenLoaded(frame, signal) {
+		return new Promise(resolve => {
+			if (signal?.aborted) return resolve();
+			let timer, tries = 0;
+			const finish = () => {
+				clearTimeout(timer);
+				frame.removeEventListener("load", onLoad, true);
+				signal?.removeEventListener("abort", finish);
 				resolve();
 			};
-			let onLoad = (event) => {
-				if (event.target !== frame.contentDocument) return;
-				frame.removeEventListener("load", onLoad, true);
-				finish();
+			const onLoad = event => {
+				if (event.target === frame.contentDocument) finish();
+			};
+			const poll = () => {
+				const doc = frame.contentDocument;
+				if (doc && doc.readyState === "complete" && /citationgraph/.test(doc.documentURI || "")) return finish();
+				if (++tries < 100) timer = setTimeout(poll, 100);
 			};
 			frame.addEventListener("load", onLoad, true);
-			let tries = 0;
-			let poll = () => {
-				if (done) return;
-				let doc = frame.contentDocument;
-				if (doc && doc.readyState === "complete" && /citationgraph/.test(doc.documentURI || "")) return finish();
-				if (++tries < 100) setTimeout(poll, 100);
-			};
-			setTimeout(poll, 100);
+			signal?.addEventListener("abort", finish, { once: true });
+			timer = setTimeout(poll, 100);
 		});
 	},
 
@@ -810,7 +810,8 @@ var CitationGraph = {
 	},
 
 	renderChatButton({ reader, doc, params, append }) {
-		const attachment = reader.itemID && Zotero.Items.get(reader.itemID);
+		const itemID = reader.itemID;
+		const attachment = itemID && Zotero.Items.get(itemID);
 		if (!attachment || attachment.deleted || !attachment.isPDFAttachment()) return;
 		const selection = params?.annotation?.text?.trim();
 		if (!selection) return;
@@ -840,16 +841,20 @@ var CitationGraph = {
 		button.prepend(icon);
 		button.addEventListener("click", async () => {
 			const win = Zotero.getMainWindow();
+			const current = () => !win.closed && !doc.defaultView?.closed && reader.itemID === itemID;
 			try {
-				if (attachment.deleted || !await attachment.fileExists()) {
-					win.alert("本地未找到这篇论文的 PDF。");
+				const available = !attachment.deleted && await attachment.fileExists();
+				if (!current()) return;
+				if (!available || attachment.deleted) {
+					Notices.show(doc.defaultView || win, "本地未找到这篇论文的 PDF。");
 					return;
 				}
 				await PaperChat.open(win, attachment, selection);
 			}
 			catch (error) {
+				if (!current()) return;
 				Zotero.logError(error);
-				win.alert("无法打开 Codex 论文问答。");
+				Notices.show(doc.defaultView || win, "无法打开 Codex 论文问答。");
 			}
 		});
 		append(button);
@@ -1032,18 +1037,26 @@ var CitationGraph = {
 				const win = Zotero.getMainWindow();
 				const snapshot = papers;
 				const focus = this.chatItemID;
-				const current = () => papers === snapshot && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this
+				const current = () => !win.closed && papers === snapshot && self._tabs.get(win.Zotero_Tabs.selectedID)?.host === this
 					&& (mode !== "related" || focus === this.chatItemID);
-				if (!current()) return false;
+				if (!current()) return null;
 				let ids;
 				if (mode === "scope") ids = [...papers.keys()];
 				else if (mode === "related") ids = [focus];
 				else if (mode === "compare" && Array.isArray(selection)) ids = [...new Set(selection)];
 				else return false;
 				if (!ids.length || ids.some(id => !papers.has(id))) return false;
-				const items = self.regular(await Zotero.Items.getAsync(ids.map(Number)));
-				if (!current() || items.length !== ids.length || items.some(item => item.libraryID !== libraryID)) return false;
-				return self.openResearch(win, mode, items, current);
+				try {
+					const items = self.regular(await Zotero.Items.getAsync(ids.map(Number)));
+					if (!current()) return null;
+					if (items.length !== ids.length || items.some(item => item.libraryID !== libraryID)) return false;
+					const opened = await self.openResearch(win, mode, items, current);
+					return current() ? opened : null;
+				}
+				catch (error) {
+					if (!current()) return null;
+					throw error;
+				}
 			},
 			saveNoteSummary: (id, ...args) => self.saveNoteSummary(papers.get(id), libraryID, ...args),
 			saveDisplay(changes) {

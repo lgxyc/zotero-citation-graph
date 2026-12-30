@@ -86,6 +86,9 @@ test("graph comparison starts from the pinned paper and retains the selection fo
 	assert.equal(controls["#ask-compare"].disabled, false);
 	await graph.askResearch("compare");
 	assert.equal(controls["[role=alert]"].hidden, false);
+	available = null;
+	await graph.askResearch("compare");
+	assert.equal(controls["[role=alert]"].hidden, true);
 	assert.equal(graph.state.comparison.size, 2);
 	graph.toggleComparison(graph.nodes[1]);
 	assert.equal(controls["#ask-compare"].disabled, true);

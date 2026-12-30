@@ -1,5 +1,5 @@
 /* exported BilingualReader */
-/* global Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, ReaderMarks */
+/* global Notices, Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, ReaderMarks */
 
 var BilingualReader = (() => {
 	const panels = new Map();
@@ -278,7 +278,7 @@ var BilingualReader = (() => {
 			}
 			catch (error) {
 				Zotero.logError(error);
-				Zotero.getMainWindow().alert("当前阅读器无法打开双语阅读，请重新打开 PDF。");
+				Notices.show(doc.defaultView, "当前阅读器无法打开双语阅读，请重新打开 PDF。");
 			}
 		});
 		append(button);

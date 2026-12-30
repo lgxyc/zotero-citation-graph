@@ -108,6 +108,8 @@ Edit existing rich text with **原生编辑器**. Changes to the underlying form
 
 Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. The tools above the input provide attachments, screenshot capture and settings. Click **框选截图** to capture a figure or paste an image into the input. Click a page citation to check the original passage. Reopen the same PDF to resume a saved conversation.
 
+If no paper is selected or a local PDF is missing, a notice appears near the bottom of the window and disappears automatically. You can keep typing or select a paper immediately.
+
 Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Put the opening delimiter on its own line. Reopening a conversation renders saved answers again.
 
 Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and save answers or selections as child notes.

@@ -24,11 +24,12 @@ const Zotero = {
 	Prefs: { get: () => undefined, set: () => {} }
 };
 const PaperChat = { open() { return true; } };
+const Notices = { show() {} };
 const ResearchNotes = { selection() {} };
 const PaperDiscovery = { session() {} };
 const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
 const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
-	Zotero, PaperChat, ResearchNotes, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
+	Zotero, PaperChat, Notices, ResearchNotes, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
 
@@ -152,7 +153,8 @@ test("open only an available PDF of a paper in the current graph, in Zotero read
 test("reader chat and translation only appear for selected text in the displayed PDF", async t => {
 	const attachment = { isPDFAttachment: () => true, fileExists: async () => true };
 	t.mock.method(Zotero.Items, "get", id => id === 42 ? attachment : null);
-	const win = { alert: t.mock.fn() };
+	const win = {};
+	const notice = t.mock.method(Notices, "show");
 	Zotero.getMainWindow = () => win;
 	t.after(() => { delete Zotero.getMainWindow; });
 	const chat = t.mock.method(PaperChat, "open");
@@ -187,7 +189,7 @@ test("reader chat and translation only appear for selected text in the displayed
 	await buttons[0].click();
 	attachment.deleted = true;
 	await buttons[0].click();
-	assert.equal(win.alert.mock.callCount(), 1);
+	assert.deepEqual([...notice.mock.calls[0].arguments], [win, "本地未找到这篇论文的 PDF。"]);
 	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachment, "Selected text"]]);
 });
 
@@ -277,9 +279,9 @@ test("research stays within the current graph, uses the first local PDF and reje
 		await host.getGraph();
 		return { id: 202 };
 	};
-	assert.equal(await host.openResearch("scope"), false);
+	assert.equal(await host.openResearch("scope"), null);
 	win.Zotero_Tabs.selectedID = "reader";
-	assert.equal(await host.openResearch("scope"), false);
+	assert.equal(await host.openResearch("scope"), null);
 	assert.equal(chat.mock.callCount(), 3);
 });
 
@@ -374,7 +376,7 @@ test("import waits for an actual comparison draft and can retry after a busy mai
 	assert.match(panel.current.draft.text, /逐篇/);
 	assert.equal(prior.draft.text, "keep this");
 	panel.seed = async () => { panel.closed = true; };
-	await assert.rejects(open(), /重试/);
+	assert.equal(await open(), null);
 });
 
 test("comparison with no local files opens an abstract draft only for records containing abstracts", async t => {

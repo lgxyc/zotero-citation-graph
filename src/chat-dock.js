@@ -1,9 +1,10 @@
 /* exported ChatDock */
-/* global Zotero, PaperChat */
+/* global Notices, Zotero, PaperChat */
 "use strict";
 
 var ChatDock = {
 	windows: new Map(),
+	requests: new WeakMap(),
 
 	register(win, plugin) {
 		const doc = win.document;
@@ -22,6 +23,7 @@ var ChatDock = {
 		`;
 		doc.documentElement.append(style);
 		const close = () => {
+			this.requests.delete(win);
 			if (PaperChat.panel?.frame.ownerGlobal === win) PaperChat.panel?.close();
 		};
 		const onClick = event => {
@@ -38,7 +40,7 @@ var ChatDock = {
 				if (button.getAttribute("aria-pressed") === "true") return close();
 				this.open(win, plugin).catch(error => {
 					Zotero.logError(error);
-					win.alert("无法打开论文问答，请检查本地 PDF。");
+					Notices.show(win, "无法打开论文问答。" + (error.message || String(error)));
 				});
 			});
 			nav.querySelector(".inherit-flex").before(button);
@@ -47,8 +49,9 @@ var ChatDock = {
 		});
 		const outer = doc.getElementById("zotero-context-pane");
 		const observer = Zotero.Notifier.registerObserver({
-			notify(action, type, ids, data) {
+			notify: (action, type, ids, data) => {
 				if (action !== "select" || ids[0] !== win.Zotero_Tabs.selectedID) return;
+				this.requests.delete(win);
 				const tab = data[ids[0]];
 				outer?.classList.toggle("citation-graph-active", tab.type === plugin.TAB_TYPE);
 				if (context && tab.type === plugin.TAB_TYPE) context.hidden = false;
@@ -78,27 +81,32 @@ var ChatDock = {
 		const tabs = win.Zotero_Tabs;
 		const id = tabs.selectedID;
 		const graph = plugin._tabs.get(id);
-		if (!graph && tabs.selectedType === "library") {
-			const items = win.ZoteroPane.getSelectedItems();
+		const library = !graph && tabs.selectedType === "library";
+		const items = library ? win.ZoteroPane.getSelectedItems() : [];
+		const selected = () => graph ? graph.host.chatItemID : Zotero.Reader.getByTabID(id)?.itemID;
+		const key = library ? items.map(item => item.id).join(",") : selected();
+		const current = () => !win.closed && this.requests.get(win) === current && tabs.selectedID === id
+			&& (library ? this.librarySelection(win) : selected()) === key;
+		this.requests.set(win, current);
+		try {
 			if (items.length > 1 && items.every(item => item.isRegularItem?.() && !item.deleted && item.libraryID === items[0].libraryID)) {
-				const key = items.map(item => item.id).join(",");
-				const current = () => tabs.selectedID === id && this.librarySelection(win) === key;
-				if (!await plugin.openResearch(win, "compare", items, current) && current()) win.alert("所选论文中没有可用的本地 PDF 或摘要。");
+				const opened = await plugin.openResearch(win, "compare", items, current);
+				if (opened === false && current()) Notices.show(win, "所选论文中没有可用的本地 PDF 或摘要。");
 				return;
 			}
+			const itemID = library ? (items.length === 1 && items[0].id) : key;
+			if (!itemID) return Notices.show(win, graph ? "请在图谱中选中一篇论文。" : "请选择一篇论文或 PDF。");
+			const pdf = await plugin.localPDF(Zotero.Items.get(Number(itemID)));
+			if (!current()) return;
+			if (!pdf) return Notices.show(win, "本地未找到这篇论文的 PDF。");
+			await PaperChat.open(win, pdf, "");
 		}
-		const selected = () => {
-			if (graph) return graph.host.chatItemID;
-			if (tabs.selectedType !== "library") return Zotero.Reader.getByTabID(id)?.itemID;
-			const items = win.ZoteroPane.getSelectedItems();
-			return items.length === 1 ? items[0].id : null;
-		};
-		const itemID = selected();
-		if (!itemID) return win.alert(graph ? "请在图谱中选中一篇论文。" : "请选择一篇论文或 PDF。");
-		const pdf = await plugin.localPDF(Zotero.Items.get(Number(itemID)));
-		if (tabs.selectedID !== id || selected() !== itemID) return;
-		if (!pdf) return win.alert("本地未找到这篇论文的 PDF。");
-		PaperChat.open(win, pdf, "");
+		catch (error) {
+			if (current()) throw error;
+		}
+		finally {
+			if (this.requests.get(win) === current) this.requests.delete(win);
+		}
 	},
 
 	librarySelection(win) {
