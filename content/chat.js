@@ -33,7 +33,7 @@
 	let frame;
 	let editIndex;
 	let noticeTimeout;
-	const research = window.Research.init({ post, insertPrompt });
+	const research = window.Research.init({ post, saveDraft, updateQuestion });
 	const search = element("searchHistory");
 	const tooltip = element("citationPreview");
 	const current = () => state.sessions.find(s => s.id === state.active);
@@ -424,8 +424,10 @@
 		else {
 			const row = document.createElement("div");
 			row.className = "row user-row";
+			const abstract = history()[index]?.context?.options?.range === "abstract";
 			const reuse = actionButton("reuse", "重新使用问题");
 			reuse.onclick = () => {
+				if (abstract) research.setTask("abstract");
 				insertPrompt(text);
 				for (const image of pictures) addImage({ ...image });
 			};
@@ -439,7 +441,7 @@
 			const revise = actionButton("revise", "编辑问题并创建分支");
 			revise.disabled = state.busy;
 			revise.onclick = () => {
-				restoreDraft({ text, images: pictures, editIndex: index });
+				restoreDraft({ text, images: pictures, editIndex: index, task: abstract ? "abstract" : "" });
 				saveDraft(true);
 				question.focus();
 			};
@@ -588,7 +590,7 @@
 
 	function saveDraft(withImages = false) {
 		if (state?.active) post("draft", {
-			id: state.active, text: question.value, editIndex, ...(withImages ? { images } : {})
+			id: state.active, text: question.value, task: research.task, editIndex, ...(withImages ? { images } : {})
 		});
 	}
 
@@ -596,6 +598,7 @@
 		images = [...(draft?.images ?? [])];
 		attachments.replaceChildren(...images.map(image => thumbnail(image, true)));
 		question.value = draft?.text || "";
+		research.setTask(draft?.task);
 		editIndex = draft?.editIndex;
 		element("revision").hidden = !Number.isInteger(editIndex);
 		resizeQuestion();
@@ -683,7 +686,7 @@
 			passage.textContent = state.selection;
 		}
 		element("selection").hidden = !state.selection;
-		question.placeholder = state.selection ? "询问选中的内容…" : "询问这篇论文…";
+		question.placeholder = state.selection ? "询问选中的内容…" : "询问这篇论文，/ 使用指令";
 		showHistory();
 		if (openButton === element("history") && search.value.trim()) search.oninput();
 		element("memory").hidden = !state.memory;
@@ -699,7 +702,6 @@
 		send.hidden = state.busy;
 		stop.hidden = !state.busy;
 		stop.disabled = false;
-		element("full").disabled = state.busy;
 		renderMessages(changed);
 		side.render(state);
 	}
@@ -775,11 +777,12 @@
 		stop.disabled = true;
 		post("stop");
 	};
-	question.oninput = () => {
+	function updateQuestion() {
 		saveDraft();
 		resizeQuestion();
 		updateSend();
-	};
+	}
+	question.oninput = updateQuestion;
 	new ResizeObserver(() => resizeQuestion()).observe(messages);
 	question.onkeydown = event => {
 		if (event.defaultPrevented) return;
@@ -795,7 +798,7 @@
 			...(Number.isInteger(editIndex) ? { editIndex } : {}),
 			question: question.value.trim() || "请结合论文解释附图中的内容。",
 			...(images.length ? { images } : {}),
-			model: model.value, effort: effort.value, full: element("full").checked
+			model: model.value, effort: effort.value, task: research.task
 		});
 		restoreDraft();
 		question.focus();

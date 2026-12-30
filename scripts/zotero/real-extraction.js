@@ -1,26 +1,15 @@
 /* global readerChat, fixture, Zotero */
 /* exported checkRealExtraction */
 async function checkRealExtraction(context) {
-	const { win, pdf, reader, viewer, click, key, type, wait, shot, record } = context;
-	const { open, close, find } = readerChat(context);
-	const doc = await open();
-	await click(find("#research"));
-	await click([...doc.querySelectorAll(".research-tabs button")].find(button => button.textContent === "范围"));
-	await wait(() => doc.activeElement === find("#range"), "range selector");
-	await type("指");
-	await wait(() => find("#range").value === "pages", "page range");
-	await click(find("#pages"));
-	await type("4");
-	await wait(() => find("#pages").value === "4", "page number 4");
-	if (fixture.case === "mineru") {
-		await click(find("#mineru"));
-		if (!find("#mineru").checked) throw Error("MinerU was not enabled");
-	}
-	await shot("scope");
-	await key("Escape");
-	const question = "Which operation between queries and keys is performed before scaling? Name it in English and cite page 4.";
+	const { win, pdf, reader, viewer, click, type, wait, shot, record } = context;
+	const { open, close, find, command } = readerChat(context);
+	await open();
+	if (fixture.case === "mineru") await command("MinerU");
+	const question = "In Scaled Dot-Product Attention, which operation between queries and keys is performed before scaling? Name it in English and cite page 4.";
 	await click(find("#question"));
 	await type(question);
+	await wait(() => find("#question").value === question, "extraction question");
+	await shot("question");
 	await click(find("#send"));
 	if (fixture.case === "scan") {
 		const error = await wait(() => find("#error").textContent, "scan requires OCR");
@@ -41,7 +30,7 @@ async function checkRealExtraction(context) {
 			const { sessions, active } = await IOUtils.readJSON(path);
 			return sessions.find(s => s.id === active)?.messages.at(-1)?.sources?.[0];
 		}, "saved source");
-		if (source.pages.join() !== "4" || source.kind !== (fixture.case === "mineru" ? "MinerU" : "PDF"))
+		if (!source.pages.includes(4) || source.pages.length !== 6 || new Set(source.pages).size !== 6 || source.kind !== (fixture.case === "mineru" ? "MinerU" : "PDF"))
 			throw Error("Unexpected source " + JSON.stringify(source));
 		await shot("answer");
 		if (viewer.currentPageNumber !== 1) throw Error("Expected page 1 before jump");

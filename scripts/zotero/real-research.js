@@ -17,15 +17,9 @@ async function checkRealResearch({ win, graph, item, pdf, other, otherPDF, click
 	await wait(() => control("#model").value && input.value.includes("对比") && control("#sourceChips").textContent.includes("BERT"), "comparison prompt and BERT", 65000);
 	await click(input);
 	await key("a", { metaKey: true });
-	const question = "Name the model proposed in each abstract and compare their goals in one short English sentence. Cite page 1 of each source separately.";
+	const question = "Based on the first page abstracts about sequence transduction and pre-training deep bidirectional representations, name the model proposed in each abstract and compare their goals in one short English sentence. Cite page 1 of each source separately.";
 	await type(question);
 	await wait(() => input.value === question, "edited comparison prompt");
-	await click(control("#research"));
-	await click([...doc.querySelectorAll(".research-tabs button")].find(button => button.textContent === "范围"));
-	await type("指");
-	await wait(() => doc.activeElement === control("#pages"), "comparison page range");
-	await type("1");
-	await key("Escape");
 	await click(control("#send"));
 	const answer = await wait(() => {
 		if (control("#error").textContent) throw Error(control("#error").textContent);
@@ -33,6 +27,9 @@ async function checkRealResearch({ win, graph, item, pdf, other, otherPDF, click
 	}, "two-paper answer", 180000);
 	if (!/BERT/i.test(answer) || !/transformer/i.test(answer)) throw Error("Missing model name: " + answer);
 	for (const source of [1, 2]) {
+		const pages = [...doc.querySelectorAll('.sources [data-source="' + source + '"][data-page]')].map(el => el.dataset.page);
+		if (pages.length !== 6 || new Set(pages).size !== 6 || !pages.includes("1"))
+			throw Error("Unexpected retrieval for source " + source + ": " + pages);
 		if (!control('.assistant [data-source="' + source + '"][data-page="1"]')) throw Error("Missing source " + source + " in " + answer);
 	}
 	await shot("answer");

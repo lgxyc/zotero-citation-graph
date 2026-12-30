@@ -45,13 +45,6 @@ async function checkRealRestart(context, saved) {
 		if (!expected.test(answer)) throw Error("Answer does not match the paper: " + answer);
 	}
 	if (!saved) {
-		await click(find("#research"));
-		await click(all(".research-tabs button").find(button => button.textContent === "范围"));
-		await wait(() => doc.activeElement === find("#range"), "range select");
-		await type("指");
-		await wait(() => find("#range").value === "pages", "page range");
-		await fill("#pages", "1");
-		await key("Escape");
 		await ask("What new architecture does the abstract propose? Name it in one short English sentence and cite page 1.", /transformer/i);
 		await fill("#question", mainDraft);
 		await click(find("#messages .sideOpen"));
