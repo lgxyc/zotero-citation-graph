@@ -119,7 +119,7 @@ Type `/` at the start of a line or after a space and filter by name. Use ↑ and
 
 Ordinary questions retrieve relevant passages automatically, even in older conversations. Choose `/梳理批注` to include annotations or `/MinerU` to use existing local results without starting a parser. The task above the input applies to one question. Click × to cancel it. A retry uses the original question’s context.
 
-With **追问时带上最近一组图片** enabled in **问答设置**, a follow-up without new images resends all images from the most recent question with images in the same main conversation. `/摘要初筛` sends no images.
+Click **引用** below a screenshot or pasted image in a previous question to add just that image to the current draft. The text and other attachments stay in place. Click a thumbnail to preview it or **×** to remove it from the draft. New questions send only the images shown in the composer, even in older conversations. Retrying an answer uses the original question’s images. `/摘要初筛` sends no images.
 
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 

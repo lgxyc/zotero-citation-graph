@@ -218,6 +218,20 @@
 			};
 			tile.append(remove);
 		}
+		else {
+			const quote = document.createElement("button");
+			quote.type = "button";
+			quote.className = "quote-image";
+			quote.textContent = "引用";
+			quote.title = "将这张图片添加到当前问题";
+			quote.setAttribute("aria-label", "引用第 " + (imageIndex + 1) + " 张图片，" + img.alt);
+			quote.onclick = () => {
+				if (images.some(item => item.url === image.url && item.page === image.page
+					&& String(item.rect) === String(image.rect))) question.focus();
+				else addImage({ ...image });
+			};
+			tile.append(quote);
+		}
 		return tile;
 	}
 

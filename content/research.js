@@ -34,7 +34,6 @@
 
 	function init({ post, saveDraft, updateQuestion }) {
 		const question = document.getElementById("question");
-		const reuseImages = document.getElementById("reuseImages");
 		const chips = node("div", { id: "sourceChips" });
 		const plus = button("+", () => panel.hidden || token ? open("文献") : dismiss(), "添加文献");
 		plus.id = "research";
@@ -122,8 +121,6 @@
 			searchPapers();
 		}
 
-		reuseImages.onchange = () => post("options", { options: { reuseImages: reuseImages.checked } });
-
 		function setTask(value) {
 			task = tasks.has(value) ? value : "";
 			if (state) drawChips();
@@ -137,7 +134,6 @@
 				chip.disabled = state.busy;
 				chips.append(chip);
 			};
-			reuseImages.disabled = state.busy || task === "abstract";
 			if (task) {
 				addChip("本次：" + tasks.get(task) + " ×", "取消本次任务", () => {
 					setTask("");
@@ -290,10 +286,9 @@
 		function render(next) {
 			const changed = state?.active !== next.active;
 			state = next;
-			plus.disabled = reuseImages.disabled = state.busy;
+			plus.disabled = state.busy;
 			commands = state.commands || [];
 			if (changed || state.busy) dismiss();
-			if (state.options || changed) reuseImages.checked = !!state.options?.reuseImages;
 			drawChips();
 		}
 		return { render, setTask, get task() { return task; } };

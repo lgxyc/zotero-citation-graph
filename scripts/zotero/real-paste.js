@@ -35,6 +35,12 @@ async function checkRealPaste(context) {
 	const saved = await wait(() => find("#messages .images img")?.naturalWidth && find("#messages .images img"), "saved pasted figure");
 	if (saved.src !== url || find(".image-page") || find(".assistant").textContent !== answer) throw Error("Changed pasted figure, page or answer");
 	await shot("restored");
+	await click(find("#messages .quote-image"));
+	await wait(() => find("#attachments img")?.src === url && !find("#attachments span")
+		&& !find("#question").value && find("#question:focus"), "quote pasted figure without a page");
+	await shot("quoted");
+	await click(find(".remove-image"));
+	await wait(() => !find("#attachments img") && saved.isConnected, "keep pasted figure in history");
 	await record("paste-answer", { model: find("#model").value, question, answer, restored: true, pageBadge: false });
 	await close();
 }
