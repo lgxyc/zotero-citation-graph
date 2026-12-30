@@ -2,7 +2,7 @@
 "use strict";
 
 var BilingualView = {
-	selection(doc, text, languages, language, translate, close, pin) {
+	selection(doc, text, languages, language, translate, close, pin, insert) {
 		const popup = doc.createElement("aside");
 		popup.className = "cg-selection-translation";
 		popup.setAttribute("aria-label", "选区翻译");
@@ -43,8 +43,17 @@ var BilingualView = {
 		add("p", text);
 		const result = add("p");
 		const save = add("button", "固定译文");
+		const note = add("button", "加入笔记");
 		const lookup = add("button", "用 Codex 翻译");
 		const origin = add("small");
+		origin.setAttribute("aria-live", "polite");
+		note.addEventListener("click", async () => {
+			const pinned = save.disabled;
+			note.disabled = select.disabled = lookup.disabled = save.disabled = true;
+			try { origin.textContent = await insert(result.textContent); }
+			catch (error) { origin.textContent = error.message; note.disabled = false; }
+			finally { select.disabled = lookup.disabled = false; save.disabled = pinned; }
+		});
 		save.title = "在本机保存，稍后从图表 → 固定译文找回";
 		lookup.addEventListener("click", () => {
 			online = !online;
@@ -74,6 +83,8 @@ var BilingualView = {
 		dismiss.focus();
 		return {
 			show(value, error = false, busy = false, source = "") {
+				note.hidden = !insert || error || busy || !value;
+				note.disabled = false;
 				save.hidden = !pin || error || busy;
 				save.disabled = false;
 				save.textContent = "固定译文";

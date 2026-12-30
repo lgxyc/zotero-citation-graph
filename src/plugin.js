@@ -1,7 +1,7 @@
 /* exported CitationGraph */
 /* global PaperImport */
 /* global Notices, Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
-/* global ReaderElements, ResearchNotes */
+/* global ReaderElements */
 
 "use strict";
 
@@ -60,7 +60,6 @@ var CitationGraph = {
 		await step("section", () => this.registerSection());
 		await step("preferences", () => this.registerPrefPane());
 		await step("reader chat", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", this.renderChatButton, this.id));
-		await step("research notes", () => Zotero.Reader.registerEventListener("renderToolbar", ResearchNotes.toolbar, this.id));
 		await step("bilingual reader", () => Zotero.Reader.registerEventListener("renderToolbar", BilingualReader.toolbar, this.id));
 		for (let win of Zotero.getMainWindows()) {
 			this.onMainWindowLoad(win);
@@ -70,7 +69,6 @@ var CitationGraph = {
 
 	shutdown() {
 		Notices.shutdown();
-		ResearchNotes.shutdown();
 		BilingualReader.shutdown();
 		PaperChat.shutdown();
 		for (let [tabID, tab] of this._tabs) {
@@ -858,8 +856,7 @@ var CitationGraph = {
 			}
 		});
 		append(button);
-		BilingualReader.selection(doc, attachment, selection, append, params.annotation.position);
-		ResearchNotes.selection(doc, attachment, params.annotation, append);
+		BilingualReader.selection(doc, attachment, selection, append, params.annotation.position, reader);
 	},
 
 	async localPDF(item) {

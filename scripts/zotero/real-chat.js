@@ -104,6 +104,13 @@ async function checkRealChat(context) {
 	await wait(() => !find("#sideChat").hidden, "side chat");
 	const reply = await ask(true, followup);
 	if (!/transformer/i.test(reply) || !/attention/i.test(reply)) throw Error("Unexpected side answer: " + reply);
+	await wait(() => win.ZoteroContextPane.activeEditor?.item?.id === note.id, "pinned reader note behind chat");
+	const beforeSide = note.getNote();
+	await click(find("#sideMessages .note"));
+	await wait(() => note.getNote() !== beforeSide && /transformer/i.test(note.getNote()) && /attention/i.test(note.getNote()), "side answer in the same note");
+	if (item.getNotes().length !== notes.size + 1 || !note.getNote().includes(link) || !/convolutional/i.test(note.getNote()))
+		throw Error("Side answer replaced the original answer or created another note");
+	await record("side-note", { sameNote: true, mainAnswerRetained: true });
 	function checkHistory() {
 		for (const [area, prompt, text] of [["#messages", question, answer], ["#sideMessages", followup, reply]]) {
 			if (doc.querySelectorAll(area + " .user").length !== 1 || doc.querySelectorAll(area + " .assistant").length !== 1 ||

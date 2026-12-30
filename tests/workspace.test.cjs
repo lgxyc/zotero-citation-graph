@@ -31,7 +31,7 @@ test("bootstrap connects the PDF toolbar and selection actions in a single plugi
 	load("bootstrap.js");
 	await context.startup({ id: "test", version: "1", rootURI: "" });
 	assert.deepEqual(errors, []);
-	assert.ok(listeners.get("renderToolbar").includes(context.ResearchNotes.toolbar));
+	assert.equal(listeners.get("renderToolbar").length, 2);
 	assert.ok(listeners.get("renderToolbar").includes(context.ReaderElements.toolbar));
 	assert.ok(listeners.get("renderToolbar").includes(context.BilingualReader.toolbar));
 	const buttons = [];
@@ -42,7 +42,7 @@ test("bootstrap connects the PDF toolbar and selection actions in a single plugi
 		append: button => buttons.push(button.textContent)
 	};
 	for (const handler of listeners.get("renderTextSelectionPopup")) await handler(event);
-	assert.deepEqual(buttons, ["询问 Codex", "翻译选区", "摘入笔记"]);
+	assert.deepEqual(buttons, ["询问 Codex", "翻译选区"]);
 	context.shutdown();
 	assert.equal(Zotero.CitationGraph, undefined);
 	assert.deepEqual(errors, []);

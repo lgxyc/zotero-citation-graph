@@ -39,11 +39,15 @@ async function checkComparison(browser) {
 		CitationGraph: { regular: items => items, localPDF: async item => pdfs.find(pdf => pdf.parentID === item.id) },
 		PDFWorker: { getFullText: async id => ({ text: "摘要\f" + (id === 10 ? "河口样点每周记录一次。" : "山地样点每月记录一次。"), totalPages: 2 }) }
 	};
-	const code = ["paper-index", "sources", "chat-memory", "paper-chat"].map(name => readFileSync("src/" + name + ".js", "utf8")).join("\n");
+	Zotero.Libraries = { userLibraryID: 1, get: () => ({ editable: true }) };
+	Zotero.Item = class {
+		setNote(html) { this.html = html; }
+		async saveTx() { notes.push(this); }
+	};
+	const code = ["../content/lib/chat/markdown-it.min", "../content/paper-markdown", "native-notes", "chat-notes", "paper-index", "sources", "chat-memory", "paper-chat"].map(name => readFileSync("src/" + name + ".js", "utf8")).join("\n");
 	const { PaperPanel, PaperChat } = vm.runInNewContext(code + "\n({PaperPanel, PaperChat})", {
 		Zotero, PathUtils: win.PathUtils, IOUtils: win.IOUtils, CitationGraphResolver: { yearOf: () => 2025 },
 		ChatDock: { mount() {}, unmount() {} }, Passage: { open: (pdf, page, quote) => opened.push([pdf.id, page, quote]) },
-		ResearchNotes: { open: (_, pdf, items) => notes.push({ pdf, items }) },
 		CodexClient: class {
 			models() { return [{ id: "离线测试", efforts: [] }]; }
 			async ask({ prompt }) {
@@ -116,10 +120,19 @@ async function checkComparison(browser) {
 		await page.screenshot({ path: join(evidence, "comparison-coverage.png") });
 	}
 	await source.locator("section").last().getByTitle("定位原文").click();
-	await page.getByText("跨篇笔记").last().click();
-	await page.waitForFunction(() => window.completed.includes("comparisonNote"));
+	await page.locator("#messages .note").last().click();
+	await page.waitForFunction(() => window.completed.includes("note"));
 	assert.deepEqual(opened.at(-1), [11, 2, "山地样点每月记录一次。"]);
-	assert.equal(notes[0].items[2].key, "PDF1");
+	assert.equal(notes.length, 1);
+	assert.equal(notes[0].parentID, undefined);
+	assert.match(notes[0].html, /PDF1\?page=2/);
+	assert.match(notes[0].html, /湖泊观测 已跳过/);
+	assert.match(notes[0].html, /山地样点每月记录一次/);
+	if (evidence) {
+		const preview = await browser.newPage({ viewport: { width: 590, height: 630 } });
+		await preview.setContent("<h3>Chromium · 笔记 HTML 预览（虚拟数据）</h3>" + notes[0].html);
+		await preview.screenshot({ path: join(evidence, "comparison-html.png") });
+	}
 	panel.close();
 	await open();
 	await page.setViewportSize({ width: 300, height: 560 });

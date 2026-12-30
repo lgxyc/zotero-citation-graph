@@ -1,5 +1,5 @@
 /* exported BilingualReader */
-/* global Notices, Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, ReaderMarks */
+/* global Notices, Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, ReaderMarks, ChatNotes */
 
 var BilingualReader = (() => {
 	const panels = new Map();
@@ -318,7 +318,7 @@ var BilingualReader = (() => {
 		if (language === "简体中文" && terms.has(key)) return [terms.get(key), "本地科研词典"];
 	}
 
-	function selection(doc, pdf, text, append, position) {
+	function selection(doc, pdf, text, append, position, reader) {
 		const button = doc.createElement("button");
 		button.type = "button";
 		button.className = "toolbar-button wide-button";
@@ -336,7 +336,10 @@ var BilingualReader = (() => {
 				rects: Array.from(position.rects, rect => Array.from(rect)),
 				nextPageRects: position.nextPageRects && Array.from(position.nextPageRects, rect => Array.from(rect))
 			}) : null;
-			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close, pin);
+			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close, pin,
+				Number.isSafeInteger(position?.pageIndex) && position.pageIndex >= 0
+					? translation => ChatNotes.excerpts(reader?._window || Zotero.getMainWindow(), pdf, [{ page: position.pageIndex + 1, text, translation }])
+					: null);
 			function close() {
 				client?.close();
 				client = null;

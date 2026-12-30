@@ -1,5 +1,6 @@
 /* global document, window */
 const assert = require("node:assert/strict");
+const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 async function checkSideChat(browser) {
@@ -94,6 +95,20 @@ async function checkSideChat(browser) {
 	await output.locator("math").waitFor();
 	await page.locator("#sideMessages .note").click();
 	assert.equal((await action("sideNote")).index, 1);
+	await output.locator("[data-formula]").evaluate(node => {
+		const range = document.createRange();
+		range.selectNode(node);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(range);
+	});
+	const note = page.locator("#sideMessages .note");
+	assert.ok(await note.isEnabled());
+	if (process.env.RESEARCH_EVIDENCE) {
+		await note.hover();
+		await panel.screenshot({ path: join(process.env.RESEARCH_EVIDENCE, "side-formula.png") });
+	}
+	await note.click();
+	assert.equal((await action("sideNote")).selection, "$t^2$");
 	await output.locator("[data-page]").click();
 	assert.deepEqual(await action("sidePage"), {
 		type: "chat", action: "sidePage", session: "a", id: original.id, index: 1, page: 4, source: 2, quote: "Sample time"

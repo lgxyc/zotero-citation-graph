@@ -93,16 +93,13 @@ Check text across categories and click **加入问答** to review the selected p
 
 Navigation uses extractable Chinese and English captions, equation numbers and text coordinates. For pages without a text layer, matching local MinerU advanced cache entries support page-level navigation. Capture scans directly or reopen a searchable PDF after OCR. Unnumbered equations, complex columns and scattered glyphs can cause missed or incorrect matches. Closing the panel stops analysis and discards selections that have not been added to chat.
 
-## Research notes
+## Zotero notes
 
-Click **笔记** in the PDF toolbar and open **新建**. Choose **新建论文笔记** for a child note or **新建独立笔记** for a standalone note in the same library. The first line is the title. Click **保存** or press Cmd+S or Ctrl+S. Reopen with **查找笔记** and search titles or text across the library.
+Open a note in the PDF reader’s notes pane. Use Zotero’s **Add to Note** and annotation tools for the original passage. Choose **翻译选区** and click **加入笔记** when the translation appears. The note receives the original text, translation and a link back to the PDF page. Delimited LaTeX becomes native math. In **图表**, choose **摘记** to collect selected text and captures. Screenshots require an open editable note and permission to add attachments.
 
-- **Collect evidence.** Start a standalone note from the first paper. Use **插入 → 插入批注** to choose a highlight or image annotation. In a second PDF in the same library, select text and click **摘入笔记**, or select passages and capture figures in **图表**, then click **摘记**. Each library reuses its note window. Check the active note and save. Follow page links in **预览** to the PDF or annotation. Use **插入来源** for a record link alone.
-- **Connect notes.** Type `[[` or click **插入 → 链接笔记** to search and select a note or Markdown heading. Save and follow the link in preview. **更多 → 反向链接** lists notes that refer to the current note. A handwritten `[[title#heading]]` requires a unique note title.
-- **Formulas and questions.** **预览** renders Markdown and KaTeX. Use `$x^2$` or `\(x^2\)` inline and `$$x^2$$` or `\[x^2\]` for display math. Add `//TODO: Check the baseline` after a sentence or choose **插入 → 待问标记**. Click **待问** to list questions and jump to one. Each question includes the rest of its line, including formulas and emphasized text. Change `TODO` to `DONE` to remove it from the list. Inline and fenced code preserve literal links and question markers. Select text and use **更多 → 选区提问** to review it in chat before sending.
-- **Export.** Choose Markdown, PDF or PNG under **更多**. Markdown embeds images. Zotero links require the corresponding library and files. A4 PDFs and long PNG images are rendered locally from the preview and include source labels. Choose a new filename for PDF and PNG files. Check attachments if an image is missing. Use PDF for notes that exceed the image size limit. Exporting does not save the draft to Zotero.
+Chat temporarily hides the note for the same PDF. Click the note button below a main or side answer to insert the answer or a selected passage with headings, lists, formulas and sources. Close chat to see the note. Without an active note, single-paper content goes into a new child note. A child note created from the reader’s notes list opens for subsequent additions. For a standalone PDF, open a note in the same library or create a parent item first.
 
-Edit existing rich text with **原生编辑器**. Changes to the underlying format in Zotero transfer editing to its native editor. Read-only libraries cannot save edits. If the note is open elsewhere or has changed, export the draft before reopening. The first save of a note with images creates a text note before importing its images. If only text was saved, keep the window open and retry.
+Save pending drafts in the old editor before upgrading. Saved notes, embedded images and source links remain in their original library without conversion. Find and edit them in Zotero. Handwritten `[[title]]` references and question markers remain plain text.
 
 ## Ask about a PDF
 
@@ -112,11 +109,11 @@ If no paper is selected or a local PDF is missing, a notice appears near the bot
 
 Chat renders multiline LaTeX between `\[` and `\]` or paired `$$` delimiters. Put the opening delimiter on its own line. Reopening a conversation renders saved answers again.
 
-Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and save answers or selections as child notes.
+Type `@` to add papers and `/` for saved prompts. Use **+** to include collections, related papers, annotations or cached MinerU text and choose the reading scope. Shift-click graph nodes to compare them. Expand sources to inspect evidence, click citations to open the corresponding PDF and use the note button to save answers or selections.
 
 In the library, select multiple papers from one library and click **ChatGPT** in the right rail. If none of the selected papers has a local PDF, comparison starts in abstract mode when at least one record has an abstract. Click an added paper’s label to open its PDF or locate a record without a local PDF. Click × or focus the label and press Delete or Backspace to remove it.
 
-Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. **跨篇笔记** sends the answer, warnings and matched quotations to the note window for review and saving.
+Choose `/摘要初筛` to send only the current main question, titles and library abstracts, excluding history, images, selections and annotations. Added records without PDFs can take part. Choose `/论文精读` for full text and edit the draft before sending. Expand **来源** to check page coverage, partial excerpts, missing attachments and quote warnings for each paper. Abstracts have no PDF page references. The note button below a multi-paper answer creates a standalone note in the same library with the comparison, source coverage, matched quotations and missing-source warnings.
 
 Search, pin or delete conversations from history. Edits and retries create branches. Detach the window to keep it on top. Reopen the same PDF to restore drafts and history. Long conversations use model calls to summarize older turns.
 

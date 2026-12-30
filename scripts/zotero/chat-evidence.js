@@ -60,7 +60,8 @@ async function check(data) {
 		async show() { return this.returnOK; }
 	}
 	const scope = { Zotero, IOUtils, PathUtils, ChromeUtils: { importESModule: () => ({ FilePicker: FixturePicker }) } };
-	Services.scriptloader.loadSubScript(plugin.rootURI + "src/chat-notes.js", scope);
+	for (const file of ["content/lib/chat/markdown-it.min.js", "content/paper-markdown.js", "src/chat-notes.js"])
+		Services.scriptloader.loadSubScript(plugin.rootURI + file, scope);
 	const saved = await IOUtils.readJSON(PathUtils.join(folder, second.pdf.libraryID + "-" + second.pdf.key + ".json"));
 	await scope.ChatNotes.exportSession(win, second.pdf, saved.sessions[0]);
 	const output = await IOUtils.readUTF8(path);

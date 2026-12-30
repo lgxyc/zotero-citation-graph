@@ -93,5 +93,9 @@ def run(binary, xpi, root, probe=None, *, timeout=90, gecko_menus=False, api_por
 
 
 if __name__ == "__main__":
+    from chat import sample_pdf
+
     with tempfile.TemporaryDirectory() as directory:
-        run(sys.argv[1], Path(sys.argv[2]), Path(directory).resolve())
+        root = Path(directory).resolve()
+        (root / "sample.pdf").write_text(sample_pdf())
+        run(sys.argv[1], Path(sys.argv[2]), root)
