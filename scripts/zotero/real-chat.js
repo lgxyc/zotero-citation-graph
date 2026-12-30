@@ -44,6 +44,8 @@ async function checkRealChat(context) {
 	doc = await open();
 	const model = find("#model").value;
 	await click(find("#settings"));
+	const settings = [...doc.querySelectorAll("#settingsPanel label > :is(select, input)")];
+	if (settings.map(control => control.id).join(",") !== "model,effort") throw Error("Unexpected chat settings");
 	const alternate = [...find("#model").options].find(option => option.value !== model)?.value;
 	if (!alternate) throw Error("Model switching requires a second model");
 	await select("#model", alternate);

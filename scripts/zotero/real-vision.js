@@ -86,6 +86,12 @@ async function checkRealVision(context) {
 	await shot("jump");
 	await wait(() => !mark.isConnected, "temporary screenshot highlight cleared");
 	if (pdf.getAnnotations().length !== annotations) throw Error("Screenshot created a permanent annotation");
+	await click(find("#messages .quote-image"));
+	await wait(() => find("#attachments img")?.src === url && find("#attachments span")?.textContent === "p. 4"
+		&& !find("#question").value && find("#question:focus"), "quote only the screenshot");
+	await shot("quoted");
+	await click(find(".remove-image"));
+	await wait(() => !find("#attachments img") && find("#messages .images img")?.src === url, "remove draft copy");
 	await click(find(".user-row .reuse"));
 	await wait(() => find("#attachments img")?.src === url && find("#question").value === question, "reuse screenshot and prompt");
 	await click(find(".remove-image"));

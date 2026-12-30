@@ -239,7 +239,7 @@ class PaperPanel {
 			for (const session of sessions) {
 				if (session.options?.range === "abstract" && session.draft?.text?.trim() && session.draft.task == null)
 					session.draft.task = "abstract";
-				session.options = { reuseImages: session.options?.reuseImages === true };
+				delete session.options;
 			}
 			// Earlier sessions matched citations against text mixed with annotations or parser output.
 			for (const session of sessions) for (const thread of [session, ...(session.sideThreads || [])]) {
@@ -383,7 +383,7 @@ class PaperPanel {
 		this.post({
 			type: "state", title, selection, sessions, models, error, ...this.sideState(), busy: !!this.turn,
 			floating, alwaysOnTop, collections, commands, draft: current?.draft, memory: current?.memory?.summary,
-			sources: current?.sources || [], options: current?.options || { reuseImages: false },
+			sources: current?.sources || [],
 			canCapture: tabs?.selectedType === "reader" && Zotero.Reader.getByTabID(tabs.selectedID)?.itemID === this.attachment.id,
 			preferredModel: current?.model, preferredEffort: current?.effort
 		});
@@ -429,7 +429,7 @@ class PaperPanel {
 		this.createSession();
 		Object.assign(this.current, {
 			title: source.title.slice(0, 74) + " · 分支", messages: source.messages.slice(0, index),
-			sources: [...(source.sources || [])], options: source.options, model: source.model, effort: source.effort
+			sources: [...(source.sources || [])], model: source.model, effort: source.effort
 		});
 	}
 
@@ -634,10 +634,6 @@ class PaperPanel {
 				Zotero.Prefs.set("citationgraph.commands", JSON.stringify(m.commands));
 				this.commands = m.commands;
 				return;
-			case "options":
-				if (typeof m.options?.reuseImages !== "boolean") return;
-				session.options = { reuseImages: m.options.reuseImages };
-				return this.save();
 			case "add": return this.add(m);
 			case "remove":
 				session.sources = (session.sources || []).filter(s => m.key !== "*" && s.key !== m.key);
@@ -665,11 +661,9 @@ class PaperPanel {
 		const options = previous?.options || taskOptions(previous ? "" : activeTask);
 		const editing = Number.isInteger(editIndex);
 		if (editing && original.messages[editIndex]?.role !== "user") throw Error("未找到原问题");
-		const earlier = editing ? original.messages.slice(0, editIndex) : original.messages;
-		let images = validatedImages(input);
+		const images = validatedImages(input);
 		const abstracts = options.range === "abstract";
 		if (abstracts && images.length) throw Error("摘要初筛不发送图片，请移除图片或取消本次初筛");
-		if (!previous && !abstracts && !images.length && original.options?.reuseImages) images = earlier.findLast(m => m.images?.length)?.images || [];
 		if (images.length && option.supportsImages === false) throw Error("当前模型不支持图片，请切换到支持图片的模型");
 		if (editing) {
 			if (!previous) delete original.draft;

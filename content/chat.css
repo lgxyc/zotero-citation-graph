@@ -52,7 +52,6 @@ option { color: CanvasText; background: Canvas; }
 #session option { padding: 6px 8px; border-radius: 7px; overflow: hidden; text-overflow: ellipsis; }
 #session option:checked { color: var(--accent); background: var(--tint); }
 #edit, #renameTitle { flex: 1; min-width: 0; }
-#reuseImages { width: 18px; height: 18px; accent-color: var(--accent); }
 #messages { overflow: auto; padding: 18px var(--gutter) 10px; }
 :is(#messages, #sideMessages, #sideQuote, .popover, textarea, pre, table, .katex, #sourceChips, #error) {
 	scrollbar-width: thin;
@@ -185,8 +184,11 @@ button[aria-pressed=true] { color: var(--accent); background: var(--tint); }
 	header h1 svg { display: none; }
 	header > .row button { min-width: 29px; }
 }
+.user .thumbnail { display: grid; grid-template-columns: minmax(0, 1fr); }
+.user .thumbnail > button:first-child { grid-area: 1 / 1; }
+.quote-image { width: 100%; min-height: 26px; padding: 0; font-size: 13px; color: var(--accent); }
 .image-page, .image-page:enabled:hover {
-	position: absolute; bottom: 4px; left: 4px; color: white; background: #17181acf;
+	grid-area: 1 / 1; place-self: end start; margin: 4px; color: white; background: #17181acf;
 	padding: 0 6px; border-radius: 6px; font: 12px/19px system-ui; min-height: 19px;
 }
 #memory summary { cursor: pointer; color: var(--accent); }

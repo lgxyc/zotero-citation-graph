@@ -98,10 +98,8 @@ async function checkComposer(browser) {
 
 	await notify({ ...state, options: { range: "pages", pages: "1-3", annotations: true, mineru: true, reuseImages: true } });
 	await page.locator("#settings").click();
-	assert.ok(await page.locator("#reuseImages").isChecked());
+	assert.equal(await page.locator("#reuseImages").count(), 0);
 	assert.equal(await page.locator("#sourceChips").innerText(), "");
-	await page.locator("#reuseImages").uncheck();
-	assert.deepEqual((await last("options")).options, { reuseImages: false });
 	await page.keyboard.press("Escape");
 
 	for (const text of ["person@example.org", "https://example.org/研究", "/tmp/papers", "methods/results"]) {
@@ -136,9 +134,7 @@ async function checkComposer(browser) {
 	await input.press("Enter");
 	assert.match(await input.inputValue(), /仅依据各篇摘要/);
 	const cancel = page.getByRole("button", { name: "取消本次任务" });
-	assert.ok(await page.locator("#reuseImages").isDisabled());
 	await cancel.click();
-	assert.ok(await page.locator("#reuseImages").isEnabled());
 	assert.equal((await last("draft")).task, "");
 	assert.match(await input.inputValue(), /仅依据各篇摘要/);
 

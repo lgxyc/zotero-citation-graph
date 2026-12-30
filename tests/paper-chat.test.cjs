@@ -110,7 +110,6 @@ test("imported full-text sessions preserve drafts and abstract turns omit histor
 	assert.equal(panel.current.draft.text, "Read the papers");
 	await panel.handle(request);
 	assert.equal(panel.current.messages[0].context.options.range, "full");
-	await panel.handle({ action: "options", options: { reuseImages: true } });
 	await panel.handle({ ...request, task: "abstract", question: "Screen" });
 	assert.equal(calls[1].input.selection, "");
 	assert.deepEqual(calls[1].input.history, []);
@@ -153,7 +152,7 @@ test("legacy scopes stay with the original answer, its side chat and explicit re
 		await panel.save();
 		panel.close();
 		panel = await open("FIRST");
-		assert.deepEqual({ ...state().options }, { reuseImages: true });
+		assert.equal(panel.current.options, undefined);
 		await panel.handle({ action: "options", options: old });
 		await panel.handle({ action: "clearSelection" });
 		await panel.handle({ action: "sideOpen", session: panel.active, index: 1 });
@@ -172,7 +171,7 @@ test("legacy scopes stay with the original answer, its side chat and explicit re
 		if (range === "abstract") assert.equal(retried.selection, "");
 		await panel.handle(request);
 		assert.deepEqual({ ...panel.current.messages[2].context.options }, { range: "auto" });
-		assert.equal(state().options.reuseImages, true);
+		assert.equal(state().options, undefined);
 		panel.close();
 	}
 });
@@ -216,9 +215,9 @@ test("draft tasks survive reopen, can be cancelled and never become session defa
 		assert.equal(contexts.at(-1).annotations, context.annotations);
 		assert.equal(contexts.at(-1).mineru, context.mineru);
 		await panel.handle(request);
-		assert.equal(contexts.at(-1).range, "auto");
+		assert.equal(contexts.at(-1).range, "selection");
 		assert.ok(!contexts.at(-1).annotations && !contexts.at(-1).mineru);
-		assert.equal(calls.at(-1).images[0].url, png);
+		assert.equal(calls.at(-1).images.length, 0);
 	}
 	panel.close();
 });
@@ -355,6 +354,28 @@ test("screenshots retain page order and persist locally without leaking bytes in
 	assert.deepEqual(state().sessions[0].messages[0].images, images);
 });
 
+test("reopened sessions and edits send only explicit images while retry keeps the original evidence", async () => {
+	const { open } = fixture();
+	let panel = await open("FIRST");
+	const images = [{ url: png, page: 3, rect: [1, 2, 3, 4] }, { url: png }];
+	await panel.handle({ ...request, images });
+	panel.current.options = { reuseImages: true };
+	await panel.save();
+	panel.close();
+	panel = await open("FIRST");
+	const sent = [];
+	panel.client.ask = input => { sent.push(structuredClone(input.images)); return "Answer"; };
+	await panel.handle({ action: "options", options: { reuseImages: true } });
+	await panel.handle({ ...request, reuseImages: true });
+	await panel.handle({ ...request, images: [images[1]] });
+	await panel.handle({ ...request, editIndex: 4, images: [] });
+	assert.equal(panel.current.options, undefined);
+	await panel.handle(request);
+	await panel.handle({ action: "retry", index: 1, model: "example" });
+	assert.deepEqual(sent, [[], [images[1]], [], [], images]);
+	panel.close();
+});
+
 test("bad or unsupported image input never reaches storage or Codex", async () => {
 	const { open, state } = fixture();
 	const panel = await open("FIRST");
@@ -389,12 +410,11 @@ test("capture belongs to the current session and stops on switch or close", asyn
 	assert.equal(cancelled, 2);
 });
 
-test("draft images, pins, sources and options persist across an immediate close and branch independently", async () => {
+test("draft images, pins and sources persist across an immediate close and branch independently", async () => {
 	const { open, state } = fixture();
 	let panel = await open("FIRST");
 	const id = state().active;
 	await panel.handle({ action: "add", ids: [11] });
-	await panel.handle({ action: "options", options: { reuseImages: true } });
 	await panel.handle({ action: "pin", id });
 	await panel.handle({ action: "draft", id, text: "Q", images: [{ url: png }] });
 	await panel.handle({ action: "draft", id, text: "Question" });
@@ -410,7 +430,7 @@ test("draft images, pins, sources and options persist across an immediate close 
 	await panel.handle({ action: "retry", index: 1, model: "example" });
 	assert.notEqual(state().active, id);
 	assert.equal(state().sources[0].key, "B");
-	assert.equal(state().options.reuseImages, true);
+	assert.equal(state().options, undefined);
 	await panel.handle({ ...request, question: "New text", editIndex: 0 });
 	assert.equal(panel.current.messages.length, 2);
 	await panel.handle({ action: "searchHistory", query: "new TEXT" });
