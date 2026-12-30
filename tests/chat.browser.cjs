@@ -77,6 +77,10 @@ async function checkChat(browser) {
 	await page.locator("#session").selectOption("b");
 	assert.equal((await action("switch")).id, "b");
 	await page.locator("#settings").click();
+	const settingsPanel = page.locator("#settingsPanel");
+	assert.doesNotMatch(await settingsPanel.innerText(), /本机 Codex|云端/);
+	assert.deepEqual(await settingsPanel.locator("label > select, label > input").evaluateAll(
+		controls => controls.map(control => control.id)), ["model", "effort", "full", "reuseImages"]);
 	await page.locator("#effort").selectOption("high");
 	await page.locator("#full").check();
 	await page.keyboard.press("Escape");
