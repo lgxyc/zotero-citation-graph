@@ -792,3 +792,17 @@ test("capture insertion uses the editor's embedded image attachment and refuses 
 	assert.match(commands[0].html, /SNOW\?page=2.*<img data-attachment-key="PICTURE1">/);
 	assert.doesNotMatch(commands[0].html, /base64/);
 });
+
+test("list and quoted paragraph selections render only the selected Markdown and verified source", async () => {
+	const { notes, pdf, win, commands } = nativeFixture();
+	const list = "- **First** result.\n- Second result.";
+	const paragraph = "First sentence [p. 1]⟦The first was active.⟧ and next.";
+	const message = { role: "assistant", text: ["Omitted", list, paragraph, "After."].join("\n\n"),
+		sources: [{ title: "Snow", key: pdf.key, pages: [1], quotes: [{ page: 1, text: "The first was active." }] }] };
+	await notes.save(pdf, message, list, win);
+	await notes.save(pdf, message, paragraph, win);
+	assert.match(commands[0].html, /<ul>\s*<li><strong>First<\/strong> result.<\/li>\s*<li>Second result.<\/li>/);
+	assert.doesNotMatch(commands[0].html, /Omitted|After\.|First sentence|was active/);
+	assert.match(commands[1].html, /First sentence .*SNOW\?page=1.*资料摘录.*The first was active.*and next/);
+	assert.doesNotMatch(commands[1].html, /Omitted|After\.|Second result/);
+});

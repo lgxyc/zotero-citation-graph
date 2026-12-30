@@ -49,12 +49,17 @@
 	});
 
 	const markdown = paperMarkdown();
+	markdown.renderer.rules.list_item_open = (tokens, i, options, env, renderer) => {
+		const [start, end] = tokens[i].map;
+		tokens[i].attrSet("data-lines", start + ":" + end);
+		return renderer.renderToken(tokens, i, options);
+	};
 	markdown.renderer.rules.page = (tokens, i) => {
 		const page = Number(tokens[i].content);
 		const { quote, source, explicit } = tokens[i].meta;
 		const anchor = quote ? ' data-quote="' + markdown.utils.escapeHtml(quote) + '"' : "";
 		const label = (explicit ? "S" + source + " " : "") + "p. " + page;
-		return '<button' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
+		return '<button data-citation="' + markdown.utils.escapeHtml(tokens[i].markup) + '"' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
 	};
 	markdown.renderer.rules.formula = (tokens, i) => {
 		const token = tokens[i];
@@ -283,13 +288,29 @@
 		}
 	});
 
-	// Rendered selections can span bold text, links to pages or line breaks.
-	// Recover a contiguous Markdown slice, never a guessed full answer.
-	function selectedMarkdown(selection, text) {
-		const selected = selection.toString().trim();
-		const fragment = selection.getRangeAt(0).cloneContents();
-		if (!fragment.querySelector("[data-formula], math, .katex") && selected && text.includes(selected)) return selected;
-		for (const formula of fragment.querySelectorAll("[data-formula]")) formula.replaceWith(formula.dataset.formula);
+	// Markdown-it tracks list markers and indentation by source line. Only
+	// restore whole lines when both boundary items are selected in full.
+	function selectedItems(range, answer, text) {
+		const items = [...answer.querySelectorAll("li[data-lines]")].filter(item => range.intersectsNode(item));
+		if (!items.length) return;
+		const first = items[0], last = items.at(-1);
+		if (first.parentElement !== last.parentElement) return;
+		const whole = document.createRange();
+		whole.setStartBefore(first);
+		whole.setEndAfter(last);
+		if (range.toString().trim() !== whole.toString().trim()) return;
+		const start = Number(first.dataset.lines.split(":")[0]);
+		const end = Number(last.dataset.lines.split(":")[1]);
+		return text.split("\n").slice(start, end).join("\n").trimEnd();
+	}
+
+	function selectedMarkdown(selection, text, answer) {
+		const range = selection.getRangeAt(0);
+		const list = selectedItems(range, answer, text);
+		if (list) return list;
+		const fragment = range.cloneContents();
+		for (const node of fragment.querySelectorAll("[data-formula], [data-citation]"))
+			node.replaceWith(node.dataset.formula || node.dataset.citation);
 		if (fragment.querySelector("math, .katex")) return;
 		const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
 		let start = -1;
@@ -314,7 +335,7 @@
 			const answer = bar.previousElementSibling;
 			if (selection.isCollapsed) return save({ index });
 			const inside = answer.contains(selection.anchorNode) && answer.contains(selection.focusNode);
-			const snippet = inside && selectedMarkdown(selection, text);
+			const snippet = inside && selectedMarkdown(selection, text, answer);
 			if (snippet) save({ index, selection: snippet });
 			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
 		};

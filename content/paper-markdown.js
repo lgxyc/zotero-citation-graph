@@ -42,6 +42,7 @@ function paperMarkdown() {
 			if (!silent) {
 				const token = parser.push("page", "", 0);
 				token.content = page;
+				token.markup = source.slice(start, end);
 				token.meta = { quote: match?.[1], source: Number(sourceID || 1), explicit: !!sourceID };
 			}
 		}
