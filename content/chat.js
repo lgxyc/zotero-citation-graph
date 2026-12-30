@@ -1,4 +1,4 @@
-/* global markdownit, katex */
+/* global paperMarkdown, katex */
 (() => {
 	"use strict";
 	const element = id => document.getElementById(id);
@@ -48,72 +48,26 @@
 		if (stream && !frame) frame = requestAnimationFrame(flush);
 	});
 
-	// Only the renderer creates interactive markup. Paper text cannot load remote resources.
-	const markdown = markdownit({ breaks: true }).disable(["link", "image", "autolink"]);
-	// Keep display math together before Markdown interprets a line of "=" as a heading.
-	markdown.block.ruler.before("lheading", "displayMath", (state, start, end, silent) => {
-		if (state.sCount[start] - state.blkIndent >= 4) return false;
-		const pos = state.bMarks[start] + state.tShift[start];
-		const open = state.src.slice(pos, pos + 2);
-		if (open !== "\\[" && open !== "$$") return false;
-		const close = open === "\\[" ? "\\]" : "$$";
-		for (let line = start; line < end; line++) {
-			if (state.sCount[line] < state.blkIndent && !state.isEmpty(line)) break;
-			const from = line === start ? pos + 2 : state.bMarks[line] + state.tShift[line];
-			const text = state.src.slice(from, state.eMarks[line]);
-			if (line > start && /^\s*(?:\x60{3}|~{3})/.test(text)) break;
-			if (!text.includes(close)) continue;
-			if (silent) return true;
-			const token = state.push("inline", "", 0);
-			token.content = state.getLines(start, line + 1, state.blkIndent, false).trim();
-			token.children = [];
-			token.map = [start, line + 1];
-			state.line = line + 1;
-			return true;
-		}
-		return false;
-	}, { alt: ["paragraph"] });
-
-	markdown.inline.ruler.before("escape", "paper", (parser, silent) => {
-		const start = parser.pos;
-		const source = parser.src;
-		const marker = /^(?:\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\]|\$\$?|\\[([])/i.exec(source.slice(start));
-		if (!marker) return false;
-		const [open, sourceID, page] = marker;
-		let end = start + open.length;
-		if (page) {
-			const match = /^⟦([^⟧\n]{1,500})⟧/u.exec(source.slice(end, parser.posMax));
-			if (match) end += match[0].length;
-			if (!silent) {
-				const token = parser.push("page", "", 0);
-				token.content = page;
-				token.meta = { quote: match?.[1], source: Number(sourceID || 1), explicit: !!sourceID };
-			}
-		}
-		else {
-			const close = open === "\\(" ? "\\)" : open === "\\[" ? "\\]" : open;
-			const last = source.indexOf(close, end);
-			if (last <= end || last >= parser.posMax) return false;
-			if (!silent) {
-				const token = parser.push("formula", "", 0);
-				token.content = source.slice(end, last);
-				token.block = open === "$$" || open === "\\[";
-			}
-			end = last + close.length;
-		}
-		parser.pos = end;
-		return true;
-	});
+	const markdown = paperMarkdown();
+	markdown.renderer.rules.list_item_open = (tokens, i, options, env, renderer) => {
+		const [start, end] = tokens[i].map;
+		tokens[i].attrSet("data-lines", start + ":" + end);
+		return renderer.renderToken(tokens, i, options);
+	};
 	markdown.renderer.rules.page = (tokens, i) => {
 		const page = Number(tokens[i].content);
 		const { quote, source, explicit } = tokens[i].meta;
 		const anchor = quote ? ' data-quote="' + markdown.utils.escapeHtml(quote) + '"' : "";
 		const label = (explicit ? "S" + source + " " : "") + "p. " + page;
-		return '<button' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
+		return '<button data-citation="' + markdown.utils.escapeHtml(tokens[i].markup) + '"' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
 	};
-	markdown.renderer.rules.formula = (tokens, i) => katex.renderToString(tokens[i].content, {
-		output: "mathml", displayMode: tokens[i].block, throwOnError: false, trust: false, maxSize: 20
-	});
+	markdown.renderer.rules.formula = (tokens, i) => {
+		const token = tokens[i];
+		const html = katex.renderToString(token.content, {
+			output: "mathml", displayMode: token.block, throwOnError: false, trust: false, maxSize: 20
+		});
+		return '<span data-formula="' + markdown.utils.escapeHtml(token.markup) + '">' + html + '</span>';
+	};
 
 	function renderAnswer(node, text, sources) {
 		try {
@@ -334,12 +288,29 @@
 		}
 	});
 
-	// Rendered selections can span bold text, links to pages or line breaks.
-	// Recover a contiguous Markdown slice, never a guessed full answer.
-	function selectedMarkdown(selection, text) {
-		const selected = selection.toString().trim();
-		if (selected && text.includes(selected)) return selected;
-		const fragment = selection.getRangeAt(0).cloneContents();
+	// Markdown-it tracks list markers and indentation by source line. Only
+	// restore whole lines when both boundary items are selected in full.
+	function selectedItems(range, answer, text) {
+		const items = [...answer.querySelectorAll("li[data-lines]")].filter(item => range.intersectsNode(item));
+		if (!items.length) return;
+		const first = items[0], last = items.at(-1);
+		if (first.parentElement !== last.parentElement) return;
+		const whole = document.createRange();
+		whole.setStartBefore(first);
+		whole.setEndAfter(last);
+		if (range.toString().trim() !== whole.toString().trim()) return;
+		const start = Number(first.dataset.lines.split(":")[0]);
+		const end = Number(last.dataset.lines.split(":")[1]);
+		return text.split("\n").slice(start, end).join("\n").trimEnd();
+	}
+
+	function selectedMarkdown(selection, text, answer) {
+		const range = selection.getRangeAt(0);
+		const list = selectedItems(range, answer, text);
+		if (list) return list;
+		const fragment = range.cloneContents();
+		for (const node of fragment.querySelectorAll("[data-formula], [data-citation]"))
+			node.replaceWith(node.dataset.formula || node.dataset.citation);
 		if (fragment.querySelector("math, .katex")) return;
 		const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
 		let start = -1;
@@ -357,14 +328,14 @@
 	}
 
 	function noteButton(bar, index, text, save) {
-		const note = actionButton("note", "将回答或选中内容保存为 Zotero 笔记");
+		const note = actionButton("note", "将回答或选中内容加入笔记，多篇对比保存为独立笔记");
 		note.onmousedown = event => event.preventDefault();
 		note.onclick = () => {
 			const selection = window.getSelection();
 			const answer = bar.previousElementSibling;
 			if (selection.isCollapsed) return save({ index });
 			const inside = answer.contains(selection.anchorNode) && answer.contains(selection.focusNode);
-			const snippet = inside && selectedMarkdown(selection, text);
+			const snippet = inside && selectedMarkdown(selection, text, answer);
 			if (snippet) save({ index, selection: snippet });
 			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
 		};
@@ -380,19 +351,11 @@
 		const branch = actionButton("branch", "从这里新建分支");
 		branch.onclick = () => post("branch", { index });
 		branch.disabled = state.busy;
-		const note = noteButton(bar, index, text, fields => post("note", fields));
+		const note = noteButton(bar, index, text, fields => post("note", { ...fields, session: state.active }));
 		const discuss = actionButton("sideOpen", "侧边聊天");
 		discuss.dataset.index = index;
 		discuss.onclick = () => side.resume(index);
 		bar.append(copyButton(text), retry, branch, note, discuss);
-		const message = history()[index];
-		if (!message?.interrupted && message?.sources?.length > 1) {
-			const compare = document.createElement("button");
-			compare.textContent = "跨篇笔记";
-			compare.title = "编辑回答和已匹配的原文摘录";
-			compare.onclick = () => post("comparisonNote", { index, session: state.active });
-			bar.append(compare);
-		}
 		return bar;
 	}
 

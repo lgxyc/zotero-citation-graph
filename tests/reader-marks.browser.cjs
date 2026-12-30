@@ -59,7 +59,7 @@ async function checkReaderMarks(browser) {
 				getField: field => field === "title" ? "Cloud Atlas" : "Atmospheric ice measurements."
 			}]]) }),
 			open: (win, text) => { window.imported = text; } };
-		window.ResearchNotes = { open: (win, item, excerpts) => { window.excerpts = excerpts; } };
+		window.ChatNotes = { excerpts: (win, item, excerpts) => { window.excerpts = excerpts; } };
 		window.Passage = { open: (item, page) => { viewer.currentPageNumber = page; container.scrollTop = pages[page - 1].div.offsetTop; } };
 		window.notes = notes;
 		window.reopen = () => {
@@ -82,6 +82,13 @@ async function checkReaderMarks(browser) {
 	const search = panel.getByRole("searchbox");
 	await button("翻译选区").click();
 	await page.getByText("本地科研词典").waitFor();
+	assert.ok(await button("加入笔记").isEnabled());
+	await shot("translation");
+	await button("加入笔记").click();
+	const [added] = await page.evaluate(() => window.excerpts);
+	assert.equal(added.text, "baseline");
+	assert.equal(added.page, 1);
+	assert.match(added.translation, /基线/);
 	await button("固定译文").click();
 	await button("已固定").waitFor();
 	assert.equal(await page.locator(".cg-pinned-text").count(), 1);

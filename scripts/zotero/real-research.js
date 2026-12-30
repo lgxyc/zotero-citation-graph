@@ -1,6 +1,6 @@
 /* global Zotero */
 /* exported checkRealResearch */
-async function checkRealResearch({ win, graph, item, other, otherPDF, click, key, type, wait, record, shot }) {
+async function checkRealResearch({ win, graph, item, pdf, other, otherPDF, click, key, type, wait, record, shot }) {
 	const find = selector => graph.querySelector(selector);
 	await click(find("#compare-select"));
 	for (const paper of [item, other]) {
@@ -36,6 +36,15 @@ async function checkRealResearch({ win, graph, item, other, otherPDF, click, key
 		if (!control('.assistant [data-source="' + source + '"][data-page="1"]')) throw Error("Missing source " + source + " in " + answer);
 	}
 	await shot("answer");
+	const standalone = async () => (await Zotero.Items.getAll(item.libraryID, true)).filter(entry => entry.isNote());
+	const before = new Set((await standalone()).map(entry => entry.id));
+	await click(control("#messages .note"));
+	const note = await wait(async () => (await standalone()).find(entry => !before.has(entry.id)), "standalone comparison note");
+	const html = note.getNote();
+	if (note.parentID || ![pdf, otherPDF].every(file => html.includes("/items/" + file.key + "?page=1"))
+		|| !/BERT/i.test(html) || !/transformer/i.test(html)) throw Error("Missing comparison or PDF links");
+	await record("standalone-note", { sources: 2, page: 1 });
+	await shot("note");
 	await click(control('.assistant [data-source="2"][data-page="1"]'));
 	const reader = await wait(() => Zotero.Reader.getByTabID(win.Zotero_Tabs.selectedID), "second reader");
 	await wait(() => reader.itemID === otherPDF.id && reader._internalReader?._primaryView?._iframeWindow?.PDFViewerApplication?.pdfViewer.currentPageNumber === 1, "BERT first page");

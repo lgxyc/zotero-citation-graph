@@ -6,8 +6,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-from run import run
-
 
 def sample_pdf(lines=None):
     stream = "\n".join(lines or [
@@ -38,6 +36,8 @@ def sample_pdf(lines=None):
 
 
 if __name__ == "__main__":
+    from run import run
+
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         (root / "sample.pdf").write_text(sample_pdf())

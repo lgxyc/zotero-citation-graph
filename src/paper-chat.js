@@ -1,5 +1,5 @@
 /* exported PaperChat */
-/* global Notices, Zotero, PathUtils, IOUtils, PaperIndex, Passage, CodexClient, ChatDock, Capture, ChatMemory, ChatNotes, ChatWindow, Sources, ResearchNotes */
+/* global Notices, Zotero, PathUtils, IOUtils, PaperIndex, Passage, CodexClient, ChatDock, Capture, ChatMemory, ChatNotes, ChatWindow, Sources */
 "use strict";
 
 var PaperChat = {
@@ -446,8 +446,7 @@ class PaperPanel {
 				thread.draft = m.text;
 				return this.saveDraft();
 			case "sideNote":
-				await ChatNotes.save(this.attachment, thread.messages[m.index], m.selection);
-				return this.post({ type: "notice", text: "已保存到论文子笔记" });
+				return this.saveAnswer(thread.messages[m.index], m.selection);
 			case "sidePage":
 				if (!Number.isSafeInteger(m.index) || thread.messages[m.index]?.role !== "assistant") return;
 				try { await this.navigate(m, thread); }
@@ -519,6 +518,14 @@ class PaperPanel {
 		}
 	}
 
+	async saveAnswer(message, selection) {
+		try {
+			const text = await ChatNotes.save(this.attachment, message, selection, this.win);
+			this.post({ type: "notice", text });
+		}
+		catch (error) { this.post({ type: "notice", text: error.message }); }
+	}
+
 	async handle(m) {
 		if (this.closed) return;
 		if (m.action === "close") return this.close();
@@ -554,22 +561,8 @@ class PaperPanel {
 				this.post({ type: "notice", text: "已导出会话" });
 			return;
 		}
-		if (m.action === "note") {
-			await ChatNotes.save(this.attachment, session.messages[m.index], m.selection);
-			return this.post({ type: "notice", text: "已保存到论文子笔记" });
-		}
-		if (m.action === "comparisonNote" && m.session === session.id) {
-			const answer = session.messages[m.index];
-			if (answer?.role !== "assistant" || answer.interrupted || !answer.sources?.length) return;
-			const entries = [{ text: [answer.text.replace(/⟦[^⟧\n]{1,500}⟧/g, ""), ...(answer.warnings || [])].join("\n") }];
-			for (const [i, source] of answer.sources.entries()) {
-				const label = "S" + (i + 1) + " · " + source.title;
-				if (!source.quotes?.length) entries.push({ key: source.key, text: label + "\n" +
-					(source.kind === "摘要" ? source.abstract || "缺少摘要" : "未匹配到逐字引文") });
-				for (const { page, text } of source.quotes || [])
-					entries.push({ key: source.key, page, text: label + "\n" + text });
-			}
-			return ResearchNotes.open(this.win, this.attachment, entries);
+		if (m.action === "note" && m.session === session.id) {
+			return this.saveAnswer(session.messages[m.index], m.selection);
 		}
 		if (m.action === "openSource" && m.session === session.id) {
 			const source = session.sources?.find(s => s.key === m.key);
@@ -708,6 +701,7 @@ class PaperPanel {
 				...context.options, keys: sources.map(s => s.key), sources, selection, imagePages: context.imagePages || imagePages, win: this.win, turn
 			});
 			reply.sources = result.sources;
+			if (sources.length) reply.comparison = true;
 			reply.warnings = result.warnings || [];
 			if (warning) reply.warnings.push(warning);
 			const multi = result.sources.length > 1;

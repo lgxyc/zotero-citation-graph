@@ -1,5 +1,5 @@
 /* exported ReaderElements */
-/* global Notices, Zotero, BilingualText, Capture, Passage, PaperChat, validatedImages, ReaderMarks, PaperImport, ResearchNotes */
+/* global Notices, Zotero, BilingualText, Capture, Passage, PaperChat, validatedImages, ReaderMarks, PaperImport, ChatNotes */
 
 var ReaderElements = (() => {
 	const panels = new Map();
@@ -479,8 +479,10 @@ var ReaderElements = (() => {
 		});
 		note.addEventListener("click", async () => {
 			const excerpts = [...selected].map(item => ({ page: item.page, text: describe(item), rect: item.rect || item.rects?.[0] }));
-			try { await ResearchNotes.open(main, pdf, [...excerpts, ...images]); }
-			catch { status.textContent = "无法打开摘记，请检查权限后重试。"; }
+			note.disabled = true;
+			try { status.textContent = await ChatNotes.excerpts(main, pdf, excerpts, images); }
+			catch (error) { status.textContent = error.message; }
+			finally { note.disabled = false; }
 		});
 		ReaderMarks.watch(doc, pdf, records => {
 			if (closed) return;

@@ -1,70 +1,88 @@
 /* exported ChatNotes */
-/* global Zotero, ChromeUtils, IOUtils, PathUtils */
+/* global Zotero, ChromeUtils, IOUtils, PathUtils, paperMarkdown, NativeNotes */
 "use strict";
 
 var ChatNotes = (() => {
 	const escape = s => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-	const citation = /\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\](?:⟦([^⟧\n]{1,500})⟧)?|\$\$[\s\S]+?\$\$|\$[^$\n]+\$/gi;
+	const markdown = paperMarkdown();
+	markdown.disable("reference");
+	markdown.renderer.rules.formula = (tokens, i) => {
+		const { block, content } = tokens[i];
+		const math = escape(content);
+		return block ? '<pre class="math">$$' + math + '$$</pre>' : '<span class="math">$' + math + '$</span>';
+	};
 
 	function link(attachment, key, page, label) {
 		const library = attachment.libraryID === Zotero.Libraries.userLibraryID
 			? "library" : "groups/" + Zotero.Groups.getGroupIDFromLibraryID(attachment.libraryID);
-		if (!/^[A-Z0-9]+$/.test(key || "") || !Number.isSafeInteger(page) || page < 1) return escape(label);
+		if (!/^[A-Z0-9]+$/.test(key || "")) return escape(label);
+		if (page === undefined) return '<a href="zotero://select/' + library + '/items/' + key + '">' + escape(label) + "</a>";
+		if (!Number.isSafeInteger(page) || page < 1) return escape(label);
 		return '<a href="zotero://open-pdf/' + library + '/items/' + key + '?page=' + page + '">' + escape(label) + "</a>";
 	}
 
-	function answer(attachment, message, text = message.text, saving = false) {
-		let start = 0, html = "";
-		for (const match of text.matchAll(citation)) {
-			const [raw, ordinal, number, quote] = match;
-			html += escape(text.slice(start, match.index));
-			start = match.index + raw.length;
-			if (!number) {
-				html += '<span class="math">' + escape(raw) + "</span>";
-				continue;
-			}
-			const source = message.sources?.[Number(ordinal || 1) - 1];
-			const page = Number(number);
-			if (!page || (!ordinal && message.sources?.length > 1) || (source ? !source.pages.includes(page) : ordinal || message.sources?.length)) {
-				html += escape(saving ? raw.split("⟦")[0] : raw) + "（未匹配来源）";
-				continue;
-			}
-			const title = source?.title || (attachment.parentItem || attachment).getField("title");
-			html += link(attachment, source?.key || attachment.key, page, title + " · p. " + page);
-			if (quote) {
-				const verified = source?.quotes?.some(q => q.page === page && q.text === quote);
-				html += verified ? "（资料摘录）" : "（引文待核对）";
-				if (verified || !saving) html += "「" + escape(quote) + "」";
-			}
+	markdown.renderer.rules.page = (tokens, i, options, { attachment, message, transcript }) => {
+		const { source: ordinal, explicit, quote } = tokens[i].meta;
+		const page = Number(tokens[i].content);
+		const raw = "[" + (explicit ? "S" + ordinal + " " : "") + "p. " + page + "]";
+		if (!message) return raw + (quote ? "⟦" + escape(quote) + "⟧" : "");
+		const source = message.sources?.[ordinal - 1];
+		if (source?.kind === "摘要" || !source?.pages?.includes(page) || (!explicit && message.sources.length > 1))
+			return raw + (transcript && quote ? "⟦" + escape(quote) + "⟧" : "") + "（未匹配来源）";
+		const title = source.title || (attachment.parentItem || attachment).getField("title");
+		let html = link(attachment, source.key, page, title + " · p. " + page);
+		if (quote) {
+			const verified = source.quotes?.some(q => q.page === page && q.text === quote);
+			html += verified ? "（资料摘录）" : "（引文待核对）";
+			if (transcript || (verified && !message.comparison && message.sources.length === 1)) html += "「" + escape(quote) + "」";
 		}
-		return (html + escape(text.slice(start))).replaceAll("\n", "<br>");
+		return html;
+	};
+
+	async function save(attachment, message, selection, win) {
+		if (message?.role !== "assistant" || message.interrupted || !message.text) throw Error("请选择已完成的回答");
+		const text = selection ?? message.text;
+		if (typeof text !== "string" || !text.trim() || !message.text.includes(text)) throw Error("请选择同一回答中的原文");
+		const standalone = message.comparison === true || message.sources?.length > 1;
+		const html = markdown.render(text, { attachment, message }) + coverage(attachment, message, standalone);
+		return NativeNotes.add(win, attachment, html, standalone);
 	}
 
-	async function save(attachment, message, selection) {
-		if (message?.role !== "assistant" || !message.text) throw Error("请先选择回答");
-		const text = selection || message.text;
-		if (typeof text !== "string" || !message.text.includes(text)) throw Error("请选择同一回答中的原文");
-		const parent = attachment.isRegularItem?.() ? attachment : attachment.parentItem;
-		if (!parent) throw Error("请先为独立 PDF 创建父条目");
-		if (parent.deleted || attachment.deleted || Zotero.Libraries.get?.(attachment.libraryID)?.editable === false) throw Error("当前文库或条目不可写");
-		const note = new Zotero.Item("note");
-		note.libraryID = attachment.libraryID;
-		note.parentID = parent.id;
-		note.setNote('<div data-schema-version="9"><p>' + answer(attachment, message, text, true) + "</p>" + coverage(attachment, message) + "</div>");
-		await note.saveTx();
+	async function excerpts(win, pdf, entries, images = []) {
+		if (!entries.length && !images.length) throw Error("请先选择内容");
+		const title = (pdf.parentItem || pdf).getField("title");
+		let html = "";
+		for (const { text, translation, page } of [...entries, ...images]) {
+			if (!Number.isSafeInteger(page) || page < 1) throw Error("原文页码无效");
+			if (text) html += "<blockquote>" + markdown.render(text) + "</blockquote>";
+			if (translation) html += markdown.render(translation);
+			html += "<p>" + link(pdf, pdf.key, page, title + " · p. " + page) + "</p>";
+		}
+		return NativeNotes.add(win, pdf, html, false, images);
 	}
 
-	function coverage(attachment, message) {
+	function coverage(attachment, message, comparison = false) {
 		const html = [];
 		for (const [i, source] of (message.sources || []).entries()) {
 			if (!source.title) continue;
 			const title = "S" + (i + 1) + " · " + source.title;
-			const page = source.quotes?.[0]?.page || source.pages?.[0];
-			const label = page ? link(attachment, source.key, page, title) : escape(title);
+			const page = source.kind === "摘要" ? undefined : source.pages?.[0];
+			const label = link(attachment, source.key, page, title);
 			const status = source.kind === "摘要" ? (source.abstract ? "仅摘要" : "缺少摘要") :
 				[source.kind, source.totalPages && (source.pages.length + " / " + source.totalPages + " 页"),
-					source.partial && "仅相关片段", (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
+					source.partial && "仅相关片段", comparison && source.pages?.length > 0 && ("PDF 页码 " + source.pages.join("、")), (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
 			html.push("<p>" + label + " · " + escape(status) + "</p>");
+			if (!comparison) continue;
+			if (source.kind === "摘要") {
+				if (source.abstract) html.push("<blockquote><p>" + escape(source.abstract) + "</p></blockquote>");
+				continue;
+			}
+			if (!source.quotes?.length) html.push("<p>未匹配到逐字引文</p>");
+			for (const quote of source.quotes || []) {
+				if (!source.pages.includes(quote.page)) continue;
+				html.push("<blockquote><p>" + link(attachment, source.key, quote.page, "p. " + quote.page)
+					+ " " + escape(quote.text) + "</p></blockquote>");
+			}
 		}
 		for (const warning of message.warnings || []) html.push("<p>" + escape(warning) + "</p>");
 		return html.join("");
@@ -80,7 +98,7 @@ var ChatNotes = (() => {
 		function turn(message) {
 			const user = message.role === "user";
 			html.push("<h3>" + (user ? "提问" : "回答") + (message.interrupted ? "（已中断）" : "") + "</h3>",
-				"<p>" + (user ? escape(message.text) : answer(attachment, message)) + "</p>");
+				user ? "<p>" + escape(message.text) + "</p>" : markdown.render(message.text, { attachment, message, transcript: true }));
 			if (message.context?.selection) html.push("<blockquote>" + escape(message.context.selection) + "</blockquote>");
 			if (message.reuseImages) html.push("<small>包含主问题图片</small>");
 			for (const { url, page } of message.images || []) {
@@ -125,5 +143,5 @@ var ChatNotes = (() => {
 		return true;
 	}
 
-	return { save, transcript, exportSession };
+	return { save, excerpts, transcript, exportSession };
 })();

@@ -4,6 +4,18 @@ const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
+function noteHost(Zotero) {
+	const files = ["content/lib/chat/markdown-it.min", "content/paper-markdown", "src/paper-chat", "src/native-notes", "src/chat-notes"];
+	return vm.runInNewContext(files.map(file => readFileSync(file + ".js", "utf8")).join("\n") + "\nChatNotes", { Zotero });
+}
+
+function comparisonHost(notes) {
+	return noteHost({ Libraries: { userLibraryID: 1, get: () => ({ editable: true }) }, Item: class {
+		setNote(html) { this.html = html; }
+		async saveTx() { notes.push(this); }
+	} });
+}
+
 function fixture(Capture, overrides = {}) {
 	const files = new Map();
 	const states = [];
@@ -109,27 +121,25 @@ test("imported full-text sessions preserve drafts and abstract turns omit histor
 
 test("cross-paper notes send only matched quotations as evidence and reject unrelated page jumps", async () => {
 	const notes = [];
-	const { open } = fixture(null, { ResearchNotes: { open: (_, pdf, entries) => notes.push({ pdf, entries }) } });
+	const { open } = fixture(null, { ChatNotes: comparisonHost(notes) });
 	const panel = await open("FIRST");
 	const sources = [{ title: "Rain", key: "FIRST", pages: [1], quotes: [{ page: 1, text: "rainfall" }] },
 		{ title: "Fog", key: "SECOND", pages: [2] }];
 	panel.current.messages.push({ role: "assistant", text: "Summary", sources, warnings: ["Check source two"] });
-	await panel.handle({ action: "comparisonNote", session: "stale", index: 0 });
-	await panel.handle({ action: "comparisonNote", session: panel.active, index: 0 });
+	await panel.handle({ action: "note", session: "stale", index: 0 });
+	await panel.handle({ action: "note", session: panel.active, index: 0 });
 	assert.equal(notes.length, 1);
-	const [{ entries }] = notes;
-	assert.match(entries[0].text, /Summary\nCheck source/);
-	assert.equal(entries[1].page, 1);
-	assert.match(entries[1].text, /rainfall/);
-	assert.equal(entries[2].page, undefined);
-	assert.equal(entries[2].key, "SECOND");
+	assert.equal(notes[0].parentID, undefined);
+	assert.match(notes[0].html, /Summary[\s\S]*Check source/);
+	assert.match(notes[0].html, /FIRST\?page=1.*rainfall/);
+	assert.match(notes[0].html, /SECOND\?page=2.*未匹配到逐字引文/);
 	await assert.rejects(panel.handle({ action: "page", index: 0, source: 2, page: 3 }), /不包含/);
 	panel.close();
 });
 
 test("legacy blended evidence is retired on reopen without changing the answer or new verified quotations", async () => {
 	const notes = [];
-	const { open } = fixture(null, { ResearchNotes: { open: (_, pdf, entries) => notes.push(entries) } });
+	const { open } = fixture(null, { ChatNotes: comparisonHost(notes) });
 	const panel = await open("FIRST");
 	const old = { title: "Rain", key: "FIRST", kind: "PDF + 批注", pages: [1],
 		excerpts: [{ page: 1, text: "Private comment" }], quotes: [{ page: 1, text: "Private comment" }] };
@@ -150,7 +160,7 @@ test("legacy blended evidence is retired on reopen without changing the answer o
 		assert.equal(answer.sources[1].quotes[0].text, "Actual passage");
 		assert.match(answer.warnings[0], /历史引文/);
 	}
-	await reopened.handle({ action: "comparisonNote", session: reopened.active, index: 0 });
+	await reopened.handle({ action: "note", session: reopened.active, index: 0 });
 	assert.doesNotMatch(JSON.stringify(notes), /Private comment/);
 	assert.match(JSON.stringify(notes), /Actual passage/);
 	reopened.close();
@@ -320,29 +330,24 @@ test("summary is persisted but never copied to an earlier fork", async () => {
 });
 
 test("note export escapes untrusted text and links the cited PDF in its library", async () => {
-	let saved;
-	const notes = vm.runInNewContext(readFileSync("src/chat-notes.js", "utf8") + "\nChatNotes", {
-		Zotero: { Libraries: { userLibraryID: 1 }, Item: class {
-			setNote(html) { this.html = html; }
-			async saveTx() { saved = this; }
-		} }
-	});
+	const items = [];
+	const notes = comparisonHost(items);
 	const message = { role: "assistant", text: "<img> $x$ [S2 p. 3]⟦quote⟧", sources: [{}, { title: "A & B", key: "OTHER", pages: [3] }] };
-	const pdf = { libraryID: 1, parentItem: { id: 5 } };
+	const pdf = { libraryID: 1, isRegularItem: () => false, parentItem: { libraryID: 1, id: 5, isRegularItem: () => true, isEditable: () => true } };
 	await notes.save(pdf, message);
-	assert.equal(saved.parentID, 5);
-	assert.match(saved.html, /&lt;img&gt;.*class="math".*OTHER\?page=3.*A &amp; B/);
-	assert.doesNotMatch(saved.html, /⟦quote⟧|「quote」/);
+	assert.equal(items[0].parentID, undefined);
+	assert.match(items.at(-1).html, /&lt;img&gt;.*class="math".*OTHER\?page=3.*A &amp; B/);
+	assert.doesNotMatch(items.at(-1).html, /⟦quote⟧|「quote」/);
 	await notes.save(pdf, { role: "assistant", text: "[p. 1]⟦Private comment⟧ [p. 2]⟦Another comment⟧ [p. 1]⟦Actual text⟧",
 		sources: [{ title: "Rain", key: "FIRST", pages: [1], kind: "PDF + 批注", quotes: [{ page: 1, text: "Actual text" }] }] });
-	assert.doesNotMatch(saved.html, /Private comment|Another comment|page=2/);
-	assert.match(saved.html, /引文待核对.*未匹配来源.*资料摘录.*Actual text/);
-	await notes.save({ id: 6, libraryID: 1, isRegularItem: () => true }, {
+	assert.doesNotMatch(items.at(-1).html, /Private comment|Another comment|page=2/);
+	assert.match(items.at(-1).html, /引文待核对.*未匹配来源.*资料摘录.*Actual text/);
+	await notes.save({ id: 6, libraryID: 1, isEditable: () => true, isRegularItem: () => true }, {
 		role: "assistant", text: "Abstract comparison", sources: [{ title: "Fog", key: "FOG", kind: "摘要", abstract: "Fog", pages: [] }]
 	});
-	assert.equal(saved.parentID, 6);
-	assert.match(saved.html, /Abstract comparison.*仅摘要/);
-	assert.doesNotMatch(saved.html, /open-pdf/);
+	assert.equal(items.at(-1).parentID, 6);
+	assert.match(items.at(-1).html, /Abstract comparison[\s\S]*仅摘要/);
+	assert.doesNotMatch(items.at(-1).html, /open-pdf/);
 	await assert.rejects(notes.save(pdf, message, "unrelated"));
 });
 
@@ -579,9 +584,7 @@ test("side image consent lasts one request and history searches side answers", a
 });
 
 test("offline transcript keeps evidence, side threads and captures without active content or drafts", async () => {
-	const notes = vm.runInNewContext(readFileSync("src/chat-notes.js", "utf8") + "\nChatNotes", {
-		Zotero: { Libraries: { userLibraryID: 1 } }
-	});
+	const notes = noteHost({ Libraries: { userLibraryID: 1 } });
 	const answer = { role: "assistant", text: "[p. 1]⟦<quote>⟧ [p. 1]⟦unknown⟧ [p. 9]",
 		sources: [{ title: "Example", key: "FIRST", pages: [1], quotes: [{ page: 1, text: "<quote>" }] }] };
 	const html = notes.transcript({ libraryID: 1, key: "FIRST", getField: () => "Paper" }, {
@@ -688,5 +691,165 @@ test("an existing chat ignores a late source failure only after closing", async 
 		if (close) assert.equal(await opening, null);
 		else await assert.rejects(opening, /资料查询失败/);
 		assert.equal(panel.resolving, 0);
+	}
+});
+
+function nativeFixture() {
+	const commands = [], created = [];
+	const pdf = { id: 7, key: "SNOW", libraryID: 2, isRegularItem: () => false,
+		parentItem: { id: 3, libraryID: 2, isRegularItem: () => true, isEditable: () => true, getField: () => "Ice & Snow" } };
+	const note = { id: 22, libraryID: 2, getAttachments: () => [50], getNote: () => "Old content", isNote: () => true, isEditable: () => true,
+		setNote: () => assert.fail("must not replace existing note HTML") };
+	const instance = { _item: note, _initPromise: Promise.resolve(), _iframeWindow: { wrappedJSObject: { getDataSync: () => ({ html: "Draft" }) } },
+		_postMessage: command => commands.push(command) };
+	const editor = { item: note, isConnected: true, getCurrentInstance: () => instance };
+	const context = { libraryID: 2, mode: "childNote", tabNotesDeck: { selectedPanel: { getAttribute: name => name === "data-tab-id" ? "A" : null } } };
+	const pane = { context: { mode: "notes", hidden: true, _getCurrentNotesContext: () => context }, activeEditor: editor };
+	const win = { ZoteroContextPane: pane, Zotero_Tabs: { selectedType: "reader", selectedID: "A" } };
+	const library = { editable: true };
+	const files = new Map(), erased = [];
+	const notes = noteHost({
+		Notes: { _editorInstances: [instance] },
+		Items: { getByLibraryAndKey: (_, key) => files.get(key) },
+		logError: error => assert.fail(error),
+		Reader: { getByTabID: () => ({ itemID: pdf.id }) }, Libraries: { get: () => library, userLibraryID: 1 },
+		Groups: { getGroupIDFromLibraryID: () => 41 },
+		Item: class {
+			setNote(html) { this.html = html; }
+			async saveTx() { created.push(this); }
+		}
+	});
+	function image(key, id) {
+		files.set(key, { id, key, parentID: note.id, libraryID: note.libraryID,
+			isEmbeddedImageAttachment: () => true, eraseTx: async () => erased.push(id) });
+	}
+	return { commands, created, pdf, note, instance, editor, pane, win, notes, context, library, erased, image };
+}
+
+test("hidden reader deck inserts Markdown, native math and escaped PDF excerpts without replacing editor state", async () => {
+	const { notes, win, pdf, commands, created } = nativeFixture();
+	const entry = { text: "A < B \\(x_i\\)", translation: "基线 $z$\n\\[\ny = 2\n\\]", page: 4 };
+	await notes.excerpts(win, pdf, [entry]);
+	const [command] = commands;
+	assert.equal(command.action, "insertHTML");
+	assert.equal(command.pos, null);
+	assert.match(command.html, /A &lt; B <span class="math">\$x_i\$<\/span>/);
+	assert.match(command.html, /<pre class="math">\$\$\s*y = 2\s*\$\$<\/pre>/);
+	assert.match(command.html, /open-pdf\/groups\/41\/items\/SNOW\?page=4.*Ice &amp; Snow/);
+	const text = "## Results\n\n- **Spring**\n- <img onerror=x> [link](javascript:abc)\n\nIgnored";
+	await notes.save(pdf, { role: "assistant", text }, text.split("\n\nIgnored")[0], win);
+	assert.match(commands[1].html, /<h2>Results<\/h2>\s*<ul>\s*<li><strong>Spring/);
+	assert.doesNotMatch(commands[1].html, /Ignored|<img|<a /);
+	assert.equal(created.length, 0);
+});
+
+test("native editor changes, foreign libraries and read-only or stale tabs never fall through to a new note", async () => {
+	for (const change of [
+		f => f.note.libraryID++, f => f.context.libraryID++, f => f.note.deleted = true,
+		f => f.instance._disableSaving = true, f => f.instance._readOnly = true,
+		f => f.win.Zotero_Tabs.selectedID = "B", f => f.editor.isConnected = false,
+		f => f.pane.activeEditor = null, f => f.library.editable = false,
+		f => f.editor.getCurrentInstance = () => ({ ...f.instance })
+	]) {
+		const f = nativeFixture();
+		const pending = f.notes.save(f.pdf, { role: "assistant", text: "Test" }, null, f.win);
+		change(f);
+		await assert.rejects(pending);
+		assert.equal(f.created.length + f.commands.length, 0);
+	}
+});
+
+test("fallback pins a new child for later inserts, double clicks are suppressed and comparisons stay separate", async () => {
+	const { pane, notes, pdf, win, context, commands, created, editor } = nativeFixture();
+	pane.activeEditor = null;
+	context.mode = "notesList";
+	let pinned;
+	context._setPinnedNote = item => { pinned = item; };
+	const message = { role: "assistant", text: "First" };
+	const save = () => notes.save(pdf, message, undefined, win);
+	const pending = save();
+	await assert.rejects(save(), /重复/);
+	await pending;
+	await assert.rejects(save(), /重复/);
+	assert.equal(pinned, created[0]);
+	assert.equal(pinned.parentID, 3);
+	pane.activeEditor = editor;
+	context.mode = "standaloneNote";
+	await notes.save(pdf, { ...message, text: "Next" }, undefined, win);
+	assert.equal(commands.length, 1);
+	await notes.save(pdf, { ...message, comparison: true, sources: [{ key: "PAPER", pages: [], title: "Ice", kind: "摘要" }],
+		warnings: ["Snow 已跳过"] }, undefined, win);
+	assert.equal(created.length, 2);
+	assert.equal(created[1].parentID, undefined);
+	assert.match(created[1].html, /select\/groups\/41\/items\/PAPER.*缺少摘要.*Snow 已跳过/);
+	assert.doesNotMatch(created[1].html, /open-pdf/);
+});
+
+test("capture insertion uses the editor's embedded image attachment and refuses external URLs", async () => {
+	const { notes, win, pdf, instance, commands } = nativeFixture();
+	let ensured = false;
+	instance._ensureNoteCreated = async () => { ensured = true; };
+	instance.importImages = async ([image]) => {
+		assert.ok(ensured);
+		assert.equal(image.image, png);
+		image.imageAttachmentKey = "PICTURE1";
+	};
+	await assert.rejects(notes.excerpts(win, pdf, [], [{ page: 2, url: "https://example.invalid" }]), /图片格式/);
+	await notes.excerpts(win, pdf, [], [{ page: 2, url: png }]);
+	assert.equal(commands.length, 1);
+	assert.match(commands[0].html, /SNOW\?page=2.*<img data-attachment-key="PICTURE1">/);
+	assert.doesNotMatch(commands[0].html, /base64/);
+});
+
+test("list and quoted paragraph selections render only the selected Markdown and verified source", async () => {
+	const { notes, pdf, win, commands } = nativeFixture();
+	const list = "- **First** result.\n- Second result.";
+	const paragraph = "First sentence [p. 1]⟦The first was active.⟧ and next.";
+	const message = { role: "assistant", text: ["Omitted", list, paragraph, "After."].join("\n\n"),
+		sources: [{ title: "Snow", key: pdf.key, pages: [1], quotes: [{ page: 1, text: "The first was active." }] }] };
+	await notes.save(pdf, message, list, win);
+	await notes.save(pdf, message, paragraph, win);
+	assert.match(commands[0].html, /<ul>\s*<li><strong>First<\/strong> result.<\/li>\s*<li>Second result.<\/li>/);
+	assert.doesNotMatch(commands[0].html, /Omitted|After\.|First sentence|was active/);
+	assert.match(commands[1].html, /First sentence .*SNOW\?page=1.*资料摘录.*The first was active.*and next/);
+	assert.doesNotMatch(commands[1].html, /Omitted|After\.|Second result/);
+});
+
+test("standalone pane accepts only an independent note or a child of this paper", async () => {
+	const { context, note, notes, pdf, win, created, commands } = nativeFixture();
+	context.mode = "standaloneNote";
+	note.parentID = 999;
+	const save = text => notes.save(pdf, { role: "assistant", text }, null, win);
+	await assert.rejects(save("Wrong parent"), /其他论文/);
+	note.parentID = pdf.parentItem.id;
+	await save("Same parent");
+	note.parentID = false;
+	await save("Standalone");
+	assert.equal(created.length, 0);
+	assert.equal(commands.length, 2);
+});
+
+test("capture failures stop between imports and clean only unused attachments created by this insertion", async () => {
+	for (const failure of ["switch", "import", "post", "old", "saved", "draft"]) {
+		const { instance, note, pane, notes, pdf, win, commands, erased, image } = nativeFixture();
+		let imported = 0;
+		instance._ensureNoteCreated = async () => {};
+		instance.importImages = async annotations => {
+			for (const entry of annotations) {
+				imported++;
+				if (failure === "import" && imported === 2) throw Error("import failed");
+				entry.imageAttachmentKey = "IMAGE" + imported;
+				image(entry.imageAttachmentKey, failure === "old" ? 50 : 50 + imported);
+				if (failure === "saved") note.getNote = () => '<img data-attachment-key="IMAGE1">';
+				if (failure === "draft") instance._iframeWindow.wrappedJSObject.getDataSync = () => ({ html: '<img data-attachment-key="IMAGE1">' });
+				if (!["import", "post"].includes(failure)) pane.activeEditor = null;
+			}
+		};
+		if (failure === "post") instance._postMessage = () => { throw Error("post failed"); };
+		const captures = [1, 2].map(page => ({ page, url: png }));
+		await assert.rejects(notes.excerpts(win, pdf, [], captures));
+		assert.equal(imported, ["import", "post"].includes(failure) ? 2 : 1, failure);
+		assert.equal(commands.length, 0);
+		assert.deepEqual(erased, { switch: [51], import: [51], post: [51, 52], old: [], saved: [], draft: [] }[failure], failure);
 	}
 });
