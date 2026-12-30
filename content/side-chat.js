@@ -9,30 +9,7 @@
 		const narrow = matchMedia("(max-width: 619px)");
 		let expanded = false;
 		let ratio = .49;
-		let position, resizeFrame;
-
-		// Zotero changes the outer pane width before the content receives the new state.
-		// Anchor a visible paragraph across both reflows, including a floating window resize.
-		function remember() {
-			const top = messages.getBoundingClientRect().top;
-			const block = Array.from(messages.querySelectorAll(".assistant > *, .user-row"))
-				.find(node => node.getBoundingClientRect().top >= top);
-			position = { block, offset: block?.getBoundingClientRect().top - top, scroll: messages.scrollTop };
-		}
-		function restore() {
-			if (!position) return;
-			const { block, offset, scroll } = position;
-			if (block?.isConnected) messages.scrollTop += block.getBoundingClientRect().top - messages.getBoundingClientRect().top - offset;
-			else messages.scrollTop = scroll;
-			cancelAnimationFrame(resizeFrame);
-			const saved = position;
-			resizeFrame = requestAnimationFrame(() => {
-				resizeFrame = requestAnimationFrame(() => {
-					if (position === saved) position = null;
-				});
-			});
-		}
-		new ResizeObserver(restore).observe(messages);
+		const { remember, restore } = window.ChatScroll.mount(messages, el("latest"));
 
 		function adjust(width) {
 			const limit = Math.max(300, innerWidth - 301);
@@ -72,7 +49,6 @@
 			expanded = !expanded;
 			update();
 			restore();
-			position = null;
 		};
 		narrow.addEventListener("change", update);
 		function display(open) {
@@ -86,7 +62,7 @@
 		return { display, remember };
 	}
 
-	function mount({ messages, post, renderAnswer, copyButton, noteButton, imageCount, citationAt, sourceList, resizeQuestion, answerAt, options }) {
+	function mount({ messages, post, copyButton, noteButton, imagesAt, citationAt, resizeQuestion, answerAt, options, imageButton }) {
 		const panel = el("sideChat");
 		const { display, remember } = layout(panel, messages);
 		const log = el("sideMessages");
@@ -98,11 +74,11 @@
 		const list = el("sideList");
 		const origin = el("sideOrigin");
 		const quote = el("sideQuote");
-		for (const [name, id] of [["History", "history"], ["Close", "close"], ["Send", "send"], ["Stop", "stop"]])
+		for (const [name, id] of [["History", "history"], ["Close", "close"], ["Send", "send"], ["Stop", "stop"], ["Latest", "latest"]])
 			el("side" + name).append(el(id).firstElementChild.cloneNode(true));
 		panel.querySelector("h2").prepend(el("sideOpenIcon").content.cloneNode(true));
 
-		let session, side, frame;
+		let session, side;
 		let threads = [];
 		function action(name, fields) {
 			if (name === "sideClose" || (name === "sideDelete" && side.id === fields.id)) remember();
@@ -122,6 +98,7 @@
 			for (const thread of threads) counts.set(thread.index, (counts.get(thread.index) || 0) + 1);
 			for (const button of messages.querySelectorAll(".sideOpen")) {
 				const count = counts.get(Number(button.dataset.index)) || 0;
+				if (Number(button.querySelector("span")?.textContent || 0) === count) continue;
 				button.querySelector("span")?.remove();
 				if (count) {
 					const badge = document.createElement("span");
@@ -134,7 +111,7 @@
 		}
 
 		function preview(node, text) {
-			renderAnswer(node, text);
+			window.ChatRenderer.renderAnswer(node, text);
 			for (const link of node.querySelectorAll("[data-page]")) link.replaceWith(link.textContent);
 		}
 
@@ -184,11 +161,24 @@
 			list.querySelector("[aria-current=true]")?.focus();
 		}
 		history.onclick = () => menu(list.hidden);
+		list.onkeydown = event => {
+			if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+			event.preventDefault();
+			const items = [...list.querySelectorAll(".row > button:first-child")];
+			const index = items.indexOf(event.target.closest(".row").firstElementChild);
+			const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+				(index + items.length + (event.key === "ArrowDown" ? 1 : -1)) % items.length;
+			items[next]?.focus();
+		};
+		list.addEventListener("focusout", event => {
+			if (event.relatedTarget && !list.contains(event.relatedTarget) && event.relatedTarget !== history) menu(false);
+		});
 		document.addEventListener("pointerdown", event => {
 			if (!list.hidden && !list.contains(event.target) && !history.contains(event.target)) menu(false);
 		});
 		panel.onkeydown = event => {
 			if (event.key !== "Escape" || event.isComposing) return;
+			if (!el("citationPreview").hidden) return;
 			event.stopPropagation();
 			if (!list.hidden) {
 				menu(false);
@@ -205,6 +195,7 @@
 		};
 
 		function updateInput() {
+			if (!side) return;
 			resizeQuestion(input);
 			send.disabled = !input.value.trim() || side.busy || !options().model;
 		}
@@ -212,18 +203,43 @@
 			updateInput();
 			action("sideDraft", { text: input.value });
 		};
-		new ResizeObserver(() => {
-			if (side) resizeQuestion(input);
-		}).observe(panel);
 		input.onkeydown = event => {
 			if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
 			event.preventDefault();
 			if (!send.disabled) input.form.requestSubmit();
 		};
 		const images = el("sideImages");
+		const choice = el("sideImageChoice");
+		function showImages(originals) {
+			choice.hidden = !originals.length;
+			choice.open = false;
+			images.replaceChildren();
+			el("sideImageCount").textContent = "";
+			for (const [i, image] of originals.entries()) {
+				const tile = document.createElement("div");
+				tile.className = "thumbnail";
+				const preview = imageButton(image);
+				const toggle = document.createElement("button");
+				toggle.className = "quote-image";
+				toggle.textContent = "引用";
+				toggle.setAttribute("aria-label", "本次引用第 " + (i + 1) + " 张图片");
+				toggle.setAttribute("aria-pressed", "false");
+				toggle.onclick = () => {
+					const selected = toggle.getAttribute("aria-pressed") !== "true";
+					toggle.setAttribute("aria-pressed", selected);
+					toggle.textContent = selected ? "移除" : "引用";
+					const count = images.querySelectorAll("[aria-pressed=true]").length;
+					el("sideImageCount").textContent = count ? " · 已选 " + count : "";
+				};
+				tile.append(preview, toggle);
+				images.append(tile);
+			}
+		}
 		function submit(name, fields) {
-			action(name, { ...fields, ...options(), reuseImages: images.checked });
-			images.checked = false;
+			const imageIndices = Array.from(images.querySelectorAll(".quote-image"))
+				.flatMap((button, i) => button.getAttribute("aria-pressed") === "true" ? [i] : []);
+			action(name, { ...fields, ...options(), imageIndices });
+			showImages(imagesAt(side.index));
 		}
 		input.form.onsubmit = event => {
 			event.preventDefault();
@@ -238,15 +254,16 @@
 
 		function suggestions() {
 			const row = document.createElement("div");
-			row.className = "side-prompts";
+			row.className = "empty side-prompts";
 			const labels = quote.querySelector("math") ? ["逐项解释符号", "说明推导过程"] :
 				side.quote ? ["通俗解释", "结合论文举例"] : ["解释关键概念", "举个例子"];
+			let previous;
 			for (const label of labels) {
 				const button = document.createElement("button");
 				button.textContent = label;
 				button.onclick = () => {
-					if (input.value) input.value += "\n";
-					input.value += label;
+					input.value = window.ChatControls.applyStarterPrompt(input.value, label, previous);
+					previous = label;
 					input.oninput();
 					input.focus();
 				};
@@ -255,39 +272,39 @@
 			return row;
 		}
 
-		const pinned = () => log.scrollHeight - log.scrollTop - log.clientHeight < 45;
-		function transcript(changed) {
-			const follow = changed || pinned();
-			log.replaceChildren();
-			if (!side.messages.length) log.append(suggestions());
-			for (const [index, message] of side.messages.entries()) {
-				const node = document.createElement("div");
-				node.className = message.role;
-				node.dataset.index = index;
-				if (message.role === "user") {
-					const row = document.createElement("div");
-					row.className = "row user-row";
-					node.textContent = message.text + (message.reuseImages ? "\n已附主问题图片" : "");
-					row.append(node);
-					log.append(row);
-					continue;
+		const transcript = window.ChatTranscript.mount({
+			log, input, latest: el("sideLatest"), empty: suggestions,
+			question(row, node, message) {
+				if (message.imageIndices?.length) {
+					const gallery = document.createElement("div");
+					gallery.className = "images";
+					const originals = imagesAt(side.index);
+					for (const index of message.imageIndices) {
+						if (!originals[index]) continue;
+						const tile = document.createElement("div");
+						tile.className = "thumbnail";
+						tile.append(imageButton(originals[index]));
+						gallery.append(tile);
+					}
+					node.prepend(gallery);
 				}
-				renderAnswer(node, message.text, message.sources);
-				log.append(node);
-				if (side.busy && message === side.messages.at(-1)) continue;
+				else if (message.reuseImages) node.append("\n已附主问题图片");
+			},
+			actions(index, text) {
 				const tools = document.createElement("div");
 				tools.className = "row answer-actions";
-				tools.append(copyButton(message.text), noteButton(tools, index, message.text, fields => action("sideNote", fields)));
-				if (message.interrupted) tools.append("已停止生成");
-				log.append(tools);
-				sourceList(message, index, log);
+				tools.append(copyButton(text), noteButton(tools, index, text, fields => action("sideNote", fields)));
+				return tools;
+			},
+			holds(node, keep) {
+				const selection = window.getSelection();
+				return !selection.isCollapsed && node.contains(selection.anchorNode)
+					&& selection.getRangeAt(0).comparePoint(node, keep) <= 0;
 			}
-			if (follow) log.scrollTop = log.scrollHeight;
-		}
+		});
+		document.addEventListener("selectionchange", () => transcript.release());
 
 		function render(next) {
-			cancelAnimationFrame(frame);
-			frame = null;
 			const changed = session !== next.active || side?.id !== next.side?.id;
 			session = next.active;
 			threads = next.sideThreads || [];
@@ -296,44 +313,38 @@
 			display(!!side);
 			if (changed) menu(false);
 			if (!side) {
-				log.replaceChildren();
+				if (changed) {
+					transcript.render(null, false, true);
+					showImages([]);
+				}
 				quote.replaceChildren();
 				input.value = "";
 				return;
 			}
 			if (changed) {
-				images.checked = false;
-				const count = imageCount(side.index);
-				el("sideImageChoice").hidden = !count;
-				el("sideImageCount").textContent = count + " 张";
+				showImages(imagesAt(side.index));
 				input.value = side.draft || "";
 				origin.setAttribute("aria-expanded", "false");
 				origin.textContent = side.quote ? "来自主回答" : "完整主回答";
 				preview(quote, side.quote || answerAt(side.index) || side.title);
 				input.focus({ preventScroll: true });
 			}
+			if (side.error && !input.value && side.draft) input.value = side.draft;
 			const last = side.messages.at(-1);
 			stop.hidden = !side.busy;
 			send.hidden = side.busy;
 			retry.hidden = side.busy || !(last?.interrupted || last?.role === "user");
 			el("sideStatus").textContent = side.error || (side.busy && last?.role !== "assistant" ? "正在思考…" : "");
 			updateInput();
-			transcript(changed);
+			transcript.render(side.messages, side.busy, changed);
 		}
 
 		function delta(data) {
 			if (!side?.busy || data.id !== side.id) return;
-			const last = side.messages.at(-1);
-			if (last?.role !== "assistant") return;
-			last.text += data.text;
-			if (!frame) frame = requestAnimationFrame(() => {
-				frame = null;
-				const follow = pinned();
-				renderAnswer(log.lastElementChild, last.text.replace(/⟦[^⟧\n]{0,500}$/, ""));
-				if (follow) log.scrollTop = log.scrollHeight;
-			});
+			if (el("sideStatus").textContent) el("sideStatus").textContent = "";
+			transcript.delta(data.text);
 		}
-		return { open, resume, render, delta };
+		return { open, resume, render, delta, updateInput, history: () => side?.messages || [] };
 	}
 
 	window.SideChat = { mount };

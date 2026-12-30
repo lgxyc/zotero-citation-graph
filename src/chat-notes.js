@@ -100,7 +100,10 @@ var ChatNotes = (() => {
 			html.push("<h3>" + (user ? "提问" : "回答") + (message.interrupted ? "（已中断）" : "") + "</h3>",
 				user ? "<p>" + escape(message.text) + "</p>" : markdown.render(message.text, { attachment, message, transcript: true }));
 			if (message.context?.selection) html.push("<blockquote>" + escape(message.context.selection) + "</blockquote>");
-			if (message.reuseImages) html.push("<small>包含主问题图片</small>");
+			if (message.imageIndices?.length) {
+				html.push("<small>主问题附图 " + escape(message.imageIndices.map(i => i + 1).join("、")) + "</small>");
+			}
+			else if (message.reuseImages) html.push("<small>包含主问题图片</small>");
 			for (const { url, page } of message.images || []) {
 				if (!/^data:image\/(?:png|jpeg);base64,[a-z0-9+/]+=*$/i.test(url)) continue;
 				html.push('<figure><img alt="问题附图" src="' + url + '">');

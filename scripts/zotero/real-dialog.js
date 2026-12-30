@@ -44,10 +44,12 @@ async function checkRealDialog(context) {
 	}
 	await click(find("#send"));
 	const first = await answer();
+	await click(find("#messages .answer-actions .more"));
 	await click(find("#messages .retry"));
 	await wait(() => find("#session").value !== original && find("#session").options.length === 2, "retry in a separate conversation");
 	const second = await answer();
 	const retry = find("#session").value;
+	await click(find("#messages .answer-actions .more"));
 	await click(find("#messages .branch"));
 	await wait(() => find("#session").value !== retry && find("#session").options.length === 3, "new answer branch");
 	if (await answer() !== second) throw Error("Branch lost regenerated answer");

@@ -693,11 +693,19 @@ test("side image consent lasts one request and history searches side answers", a
 	const { open, state, calls } = sideFixture();
 	const panel = await open("FIRST");
 	const session = state().active;
-	await panel.handle({ ...request, images: [{ url: png, page: 1 }] });
+	await panel.handle({ ...request, images: [{ url: png, page: 1 }, { url: png, page: 7 }] });
 	await panel.handle({ action: "sideOpen", session, index: 1 });
 	const id = state().side.id;
 	const ask = { action: "sideAsk", session, id, question: "Details?" };
-	await panel.handle({ ...ask, reuseImages: true });
+	for (const imageIndices of [[-1], [2], [0, 0], [0.5], ["0"], true]) {
+		await panel.handle({ ...ask, imageIndices });
+		assert.match(state().side.error, /重新选择/);
+		assert.equal(calls.length, 1);
+	}
+	await panel.handle({ ...ask, imageIndices: [1] });
+	assert.equal(calls[1].images.length, 1);
+	assert.equal(calls[1].images[0].page, 7);
+	assert.deepEqual(Array.from(state().side.messages[0].imageIndices), [1]);
 	assert.equal(calls[1].images[0].url, png);
 	assert.doesNotMatch(JSON.stringify(state().side), /iVBOR/);
 	await panel.handle(ask);
@@ -714,11 +722,12 @@ test("offline transcript keeps evidence, side threads and captures without activ
 	const html = notes.transcript({ libraryID: 1, key: "FIRST", getField: () => "Paper" }, {
 		title: "<script>", draft: { text: "secret" },
 		messages: [{ role: "user", text: "Question", images: [{ url: png, page: 1 }] }, answer],
-		sideThreads: [{ index: 1, quote: "<iframe>", messages: [{ role: "user", text: "Follow up" }] }]
+		sideThreads: [{ index: 1, quote: "<iframe>", messages: [{ role: "user", text: "Follow up", imageIndices: [0] }] }]
 	});
 	assert.match(html, /资料摘录.*&lt;quote&gt;.*引文待核对.*未匹配来源/);
 	assert.match(html, /FIRST\?page=1/);
 	assert.match(html, /Follow up/);
+	assert.match(html, /主问题附图 1/);
 	assert.ok(html.includes(png));
 	assert.doesNotMatch(html, /secret|<script>|<iframe>|FIRST\?page=9/);
 });

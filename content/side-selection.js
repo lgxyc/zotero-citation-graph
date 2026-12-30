@@ -33,8 +33,7 @@
 		button.style.top = (above >= area.top ? above : below) + "px";
 	}
 
-	// Finishing a streamed reply rebuilds the message list. Restore the native
-	// selection only if the same range in the new answer has identical content.
+	// After a row replacement, only restore a range that still quotes the same answer.
 	function boundary(answer, node, offset) {
 		const path = [];
 		while (node !== answer) {
@@ -154,8 +153,10 @@
 
 		return {
 			clear,
-			holds(node) {
+			holds(node, keep = 0) {
 				if (dragging !== node && selected?.answer !== node) return false;
+				// Appending after the selection leaves the native range intact.
+				if (!dragging && keep && selected.range.comparePoint(node, keep) > 0) return false;
 				pending = true;
 				return true;
 			}

@@ -1,4 +1,3 @@
-/* global paperMarkdown, katex */
 (() => {
 	"use strict";
 	const element = id => document.getElementById(id);
@@ -29,64 +28,27 @@
 	const maxBytes = 8 * 1024 * 1024;
 	const post = (action, fields) => window.postMessage({ type: "chat", action, ...fields }, "*");
 	let state;
-	let stream;
-	let frame;
-	let editIndex;
+	let editIndex, originalDraft, citationAnchor;
 	let noticeTimeout;
 	const research = window.Research.init({ post, saveDraft, updateQuestion });
 	const search = element("searchHistory");
 	const tooltip = element("citationPreview");
 	const current = () => state.sessions.find(s => s.id === state.active);
 	const history = () => current()?.messages ?? [];
+	const { applyStarterPrompt, more } = window.ChatControls;
+	element("exportSession").dataset.label = "导出 HTML";
+	element("historyTools").append(more([element("exportSession"), element("deleteSession")], "更多会话操作"));
 	const side = window.SideChat.mount({
-		messages, post, renderAnswer, copyButton, noteButton, citationAt, sourceList, resizeQuestion,
+		messages, post, copyButton, noteButton, citationAt, resizeQuestion, imageButton,
 		answerAt: index => history()[index]?.text,
-		imageCount: index => history()[index - 1]?.images?.length || 0,
+		imagesAt: index => history()[index - 1]?.images || [],
 		options: () => ({ model: model.value, effort: effort.value })
 	});
-	const sideSelection = window.SideSelection.mount(messages, side.open, () => {
-		if (stream && !frame) frame = requestAnimationFrame(flush);
+	const sideSelection = window.SideSelection.mount(messages, side.open, () => transcript.release());
+	const transcript = window.ChatTranscript.mount({
+		log: messages, latest, input: question, question: userRow, actions: messageActions,
+		empty: starters, holds: sideSelection.holds
 	});
-
-	const markdown = paperMarkdown();
-	markdown.renderer.rules.list_item_open = (tokens, i, options, env, renderer) => {
-		const [start, end] = tokens[i].map;
-		tokens[i].attrSet("data-lines", start + ":" + end);
-		return renderer.renderToken(tokens, i, options);
-	};
-	markdown.renderer.rules.page = (tokens, i) => {
-		const page = Number(tokens[i].content);
-		const { quote, source, explicit } = tokens[i].meta;
-		const anchor = quote ? ' data-quote="' + markdown.utils.escapeHtml(quote) + '"' : "";
-		const label = (explicit ? "S" + source + " " : "") + "p. " + page;
-		return '<button data-citation="' + markdown.utils.escapeHtml(tokens[i].markup) + '"' + anchor + ' data-page="' + page + '" data-source="' + source + '">[' + label + ']</button>';
-	};
-	markdown.renderer.rules.formula = (tokens, i) => {
-		const token = tokens[i];
-		const html = katex.renderToString(token.content, {
-			output: "mathml", displayMode: token.block, throwOnError: false, trust: false, maxSize: 20
-		});
-		return '<span data-formula="' + markdown.utils.escapeHtml(token.markup) + '">' + html + '</span>';
-	};
-
-	function renderAnswer(node, text, sources) {
-		try {
-			node.innerHTML = markdown.render(text);
-			if (sources?.length) for (const link of node.querySelectorAll("[data-page]")) {
-				const { source, page, quote } = link.dataset;
-				const paper = sources[Number(source) - 1];
-				if (!paper?.pages?.includes(Number(page)) || (sources.length > 1 && !link.textContent.startsWith("[S"))) {
-					link.replaceWith(link.textContent + "（未匹配来源）");
-				}
-				else if (quote && !paper.quotes?.some(q => q.page === Number(page) && q.text === quote)) {
-					link.textContent += " 待核对";
-				}
-			}
-		}
-		catch {
-			node.textContent = text;
-		}
-	}
 
 	function actionButton(action, label) {
 		const button = document.createElement("button");
@@ -136,8 +98,8 @@
 		return button;
 	}
 
-	function insertPrompt(prompt) {
-		question.value = question.value ? question.value + "\n" + prompt : prompt;
+	function insertPrompt(prompt, previous) {
+		question.value = applyStarterPrompt(question.value, prompt, previous);
 		question.focus();
 		question.setSelectionRange(question.value.length, question.value.length);
 		saveDraft();
@@ -160,11 +122,15 @@
 			["list-tree", "讲解核心方法", "沿用论文的记号，逐步讲解核心方法和关键公式。"],
 			["chart-column", "分析实验结果", "作者如何设计实验？请对照基线和指标，分析结果支持的结论。"]
 		];
+		let previous;
 		for (const [icon, label, prompt] of prompts) {
 			const button = document.createElement("button");
 			button.append(element(icon + "Icon").content.cloneNode(true), label);
 			button.title = prompt;
-			button.onclick = () => insertPrompt(prompt);
+			button.onclick = () => {
+				insertPrompt(prompt, previous);
+				previous = prompt;
+			};
 			box.append(button);
 		}
 		return box;
@@ -174,25 +140,17 @@
 	preview.onclose = () => enlarged.removeAttribute("src");
 	enlarged.onclick = () => enlarged.classList.toggle("zoom");
 
-	function thumbnail(image, removable, index, imageIndex) {
-		const tile = document.createElement("div");
-		tile.className = "thumbnail";
+	function imageButton(image, showPage = true) {
 		const button = document.createElement("button");
 		button.type = "button";
 		const img = document.createElement("img");
 		img.alt = image.page ? "第 " + image.page + " 页截图" : "粘贴的图片";
 		img.src = image.url;
 		button.append(img);
-		if (image.page) {
-			const badge = document.createElement(removable ? "span" : "button");
+		if (showPage && image.page) {
+			const badge = document.createElement("span");
 			badge.textContent = "p. " + image.page;
-			if (removable) button.append(badge);
-			else {
-				badge.className = "image-page";
-				badge.title = "定位到截图原文";
-				badge.onclick = () => post("imagePage", { index, imageIndex });
-				tile.append(badge);
-			}
+			button.append(badge);
 		}
 		button.onclick = () => {
 			enlarged.classList.remove("zoom");
@@ -200,6 +158,21 @@
 			enlarged.alt = img.alt;
 			preview.showModal();
 		};
+		return button;
+	}
+
+	function thumbnail(image, removable, index, imageIndex) {
+		const tile = document.createElement("div");
+		tile.className = "thumbnail";
+		const button = imageButton(image, removable);
+		if (image.page && !removable) {
+			const badge = document.createElement("button");
+			badge.textContent = "p. " + image.page;
+			badge.className = "image-page";
+			badge.title = "定位到截图原文";
+			badge.onclick = () => post("imagePage", { index, imageIndex });
+			tile.append(badge);
+		}
 		tile.prepend(button);
 		if (removable) {
 			const remove = document.createElement("button");
@@ -224,7 +197,7 @@
 			quote.className = "quote-image";
 			quote.textContent = "引用";
 			quote.title = "将这张图片添加到当前问题";
-			quote.setAttribute("aria-label", "引用第 " + (imageIndex + 1) + " 张图片，" + img.alt);
+			quote.setAttribute("aria-label", "引用第 " + (imageIndex + 1) + " 张图片，" + button.firstChild.alt);
 			quote.onclick = () => {
 				if (images.some(item => item.url === image.url && item.page === image.page
 					&& String(item.rect) === String(image.rect))) question.focus();
@@ -319,7 +292,12 @@
 	}
 
 	function selectedMarkdown(selection, text, answer) {
-		const range = selection.getRangeAt(0);
+		const range = selection.getRangeAt(0).cloneRange();
+		for (const [node, start] of [[range.startContainer, true], [range.endContainer, false]]) {
+			const formula = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest("[data-formula]");
+			if (formula && start) range.setStartBefore(formula);
+			else if (formula) range.setEndAfter(formula);
+		}
 		const list = selectedItems(range, answer, text);
 		if (list) return list;
 		const fragment = range.cloneContents();
@@ -351,7 +329,7 @@
 			const inside = answer.contains(selection.anchorNode) && answer.contains(selection.focusNode);
 			const snippet = inside && selectedMarkdown(selection, text, answer);
 			if (snippet) save({ index, selection: snippet });
-			else element("error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
+			else element(bar.closest("#sideChat") ? "sideStatus" : "error").textContent = "无法对应到回答原文，请重新选择同一回答中的文字";
 		};
 		return note;
 	}
@@ -369,158 +347,35 @@
 		const discuss = actionButton("sideOpen", "侧边聊天");
 		discuss.dataset.index = index;
 		discuss.onclick = () => side.resume(index);
-		bar.append(copyButton(text), retry, branch, note, discuss);
+		retry.dataset.label = "重新生成";
+		branch.dataset.label = "新建分支";
+		bar.append(copyButton(text), note, discuss, more([retry, branch]));
 		return bar;
 	}
 
-	function sourceList(message, index, container = messages) {
-		const { sources = [], warnings = [] } = message;
-		if (!sources.length && !warnings.length) return;
-		const details = document.createElement("details");
-		details.className = "sources";
-		details.dataset.index = index;
-		const summary = document.createElement("summary");
-		summary.textContent = "来源 " + sources.length + (warnings.length ? " · " + warnings.length + " 条核对提示" : "");
-		details.append(summary);
-		for (const warning of warnings) {
-			const line = document.createElement("blockquote");
-			line.textContent = warning;
-			details.append(line);
+	function userRow(row, node, { text, images: pictures = [], context }, index) {
+		const abstract = context?.options?.range === "abstract";
+		const reuse = actionButton("reuse", "重新使用问题");
+		reuse.onclick = () => {
+			if (abstract) research.setTask("abstract");
+			insertPrompt(text);
+			for (const image of pictures) addImage({ ...image });
+		};
+		if (pictures.length) {
+			const gallery = document.createElement("div");
+			gallery.className = "images";
+			gallery.append(...pictures.map((image, i) => thumbnail(image, false, index, i)));
+			node.prepend(gallery);
 		}
-		sources.forEach((source, i) => {
-			const row = document.createElement("section");
-			row.textContent = "S" + (i + 1) + " · " + source.title;
-			const coverage = document.createElement("div");
-			if (source.kind === "摘要") coverage.textContent = source.abstract ? "仅摘要 · 无页码" : "缺少摘要";
-			else {
-				const pages = source.pages?.length || 0;
-				coverage.textContent = [source.kind, source.totalPages && (pages + " / " + source.totalPages + " 页"),
-					source.partial && "仅相关片段", (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
-			}
-			coverage.className = "coverage";
-			row.append(coverage);
-			if (source.abstract) {
-				const abstract = document.createElement("blockquote");
-				abstract.textContent = source.abstract;
-				row.append(abstract);
-			}
-			for (const page of source.pages || []) {
-				const button = document.createElement("button");
-				button.textContent = "p. " + page;
-				button.dataset.page = page;
-				button.dataset.source = i + 1;
-				row.append(button);
-			}
-			for (const excerpt of source.quotes?.length ? source.quotes : source.excerpts || []) {
-				const quote = document.createElement("blockquote");
-				const jump = document.createElement("button");
-				jump.textContent = "p. " + excerpt.page;
-				jump.title = "定位原文";
-				jump.dataset.passage = excerpt.page;
-				jump.dataset.source = i + 1;
-				jump.dataset.quote = excerpt.text;
-				quote.append(jump, " · " + excerpt.text);
-				row.append(quote);
-			}
-			details.append(row);
-		});
-		container.append(details);
-	}
-
-	function append(role, text, index, complete = false, pictures = []) {
-		const node = document.createElement("div");
-		node.className = role;
-		node.dataset.index = index;
-		if (role === "assistant") {
-			renderAnswer(node, text, history()[index]?.sources);
-			messages.append(node);
-		}
-		else {
-			const row = document.createElement("div");
-			row.className = "row user-row";
-			const abstract = history()[index]?.context?.options?.range === "abstract";
-			const reuse = actionButton("reuse", "重新使用问题");
-			reuse.onclick = () => {
-				if (abstract) research.setTask("abstract");
-				insertPrompt(text);
-				for (const image of pictures) addImage({ ...image });
-			};
-			node.textContent = text;
-			if (pictures.length) {
-				const gallery = document.createElement("div");
-				gallery.className = "images";
-				gallery.append(...pictures.map((image, i) => thumbnail(image, false, index, i)));
-				node.prepend(gallery);
-			}
-			const revise = actionButton("revise", "编辑问题并创建分支");
-			revise.disabled = state.busy;
-			revise.onclick = () => {
-				restoreDraft({ text, images: pictures, editIndex: index, task: abstract ? "abstract" : "" });
-				saveDraft(true);
-				question.focus();
-			};
-			row.append(revise, reuse, node);
-			messages.append(row);
-		}
-		if (role === "assistant" && complete) {
-			messages.append(messageActions(index, text));
-			sourceList(history()[index], index);
-		}
-		return node;
-	}
-
-	function renderMessages(changed) {
-		cancelAnimationFrame(frame);
-		frame = null;
-		stream = null;
-		const pinned = changed || (element("sideChat").hidden && atBottom());
-		messages.replaceChildren();
-		tooltip.hidden = true;
-		const turns = history();
-		for (const [index, message] of turns.entries()) {
-			const complete = !state.busy || message !== turns.at(-1);
-			append(message.role, message.text, index, complete, message.images);
-			if (complete && message.interrupted) {
-				const label = document.createElement("div");
-				label.className = "byline";
-				label.textContent = "生成已中断，以上为已收到的内容";
-				messages.append(label);
-			}
-		}
-		if (state.busy) {
-			const last = turns.at(-1);
-			stream = last?.role === "assistant"
-				? { node: messages.lastChild, text: last.text }
-				: { node: append("assistant", "", turns.length), text: "" };
-		}
-		else if (!turns.length) messages.append(starters());
-		if (pinned) messages.scrollTop = turns.length ? messages.scrollHeight : 0;
-		updateLatest();
-	}
-
-	function atBottom() {
-		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 45;
-	}
-
-	function updateLatest() {
-		latest.hidden = atBottom();
-	}
-
-	messages.addEventListener("scroll", updateLatest);
-	new ResizeObserver(updateLatest).observe(messages);
-	latest.onclick = () => {
-		messages.scrollTop = messages.scrollHeight;
-		question.focus();
-		updateLatest();
-	};
-
-	function flush() {
-		frame = null;
-		if (sideSelection.holds(stream.node)) return;
-		const pinned = element("sideChat").hidden && atBottom();
-		renderAnswer(stream.node, stream.text.replace(/(\[(?:S(\d{1,4})\s+)?p\.\s*\d{1,6}\])⟦[^⟧\n]{0,500}$/i, "$1"));
-		if (pinned) messages.scrollTop = messages.scrollHeight;
-		updateLatest();
+		const revise = actionButton("revise", "编辑问题并创建分支");
+		revise.disabled = state.busy;
+		revise.onclick = () => {
+			if (!Number.isInteger(editIndex)) originalDraft = { text: question.value, images, task: research.task };
+			restoreDraft({ text, images: pictures, editIndex: index, task: abstract ? "abstract" : "" });
+			saveDraft(true);
+			question.focus();
+		};
+		row.append(revise, reuse);
 	}
 
 	function resizeQuestion(input = question) {
@@ -596,8 +451,8 @@
 	document.addEventListener("click", outside);
 	document.addEventListener("focusin", outside);
 	document.addEventListener("keydown", event => {
-		if (event.key === "Escape") {
-			tooltip.hidden = true;
+		if (event.key === "Escape" && !event.isComposing) {
+			hideCitation();
 			dismiss(true);
 		}
 	});
@@ -620,8 +475,10 @@
 	}
 
 	element("cancelRevision").onclick = () => {
-		restoreDraft();
+		restoreDraft(originalDraft);
+		originalDraft = null;
 		saveDraft(true);
+		question.focus();
 	};
 
 	function showHistory(ids) {
@@ -645,6 +502,7 @@
 		const populated = [...groups.values()].filter(group => group.childElementCount);
 		session.replaceChildren(...populated);
 		session.size = Math.min(10, Math.max(2, count + populated.length));
+		session.style.height = (count * 36 + populated.length * 22 + 3) + "px";
 		session.value = state.active;
 		element("noResults").hidden = count > 0;
 		element("activeTitle").textContent = current()?.title || "新会话";
@@ -681,6 +539,7 @@
 		const restore = changed || !state?.models.length;
 		state = next;
 		if (changed) {
+			originalDraft = null;
 			sideSelection.clear();
 			restoreDraft(state.draft);
 		}
@@ -692,7 +551,8 @@
 		element("float").setAttribute("aria-label", element("float").title);
 		element("title").textContent = element("title").title = state.title;
 		element("error").textContent = state.error || "";
-		element("status").textContent = state.busy ? "正在分析论文…"
+		const waiting = state.busy && (history().at(-1)?.role !== "assistant" || !history().at(-1).text);
+		element("status").textContent = waiting ? "正在分析论文…"
 			: !state.models.length && !state.error ? "正在连接…" : "";
 		const passage = element("passage");
 		if (passage.textContent !== state.selection) {
@@ -700,7 +560,7 @@
 			passage.textContent = state.selection;
 		}
 		element("selection").hidden = !state.selection;
-		question.placeholder = state.selection ? "询问选中的内容…" : "询问这篇论文，/ 使用指令";
+		question.placeholder = state.selection ? "询问选中的内容…" : "输入问题，/ 指令，@ 文献";
 		showHistory();
 		if (openButton === element("history") && search.value.trim()) search.oninput();
 		element("memory").hidden = !state.memory;
@@ -716,27 +576,36 @@
 		send.hidden = state.busy;
 		stop.hidden = !state.busy;
 		stop.disabled = false;
-		renderMessages(changed);
+		hideCitation();
+		transcript.render(history(), state.busy, changed, state.selection ? "passage" : "paper");
+		for (const button of messages.querySelectorAll(".retry, .branch, .revise")) {
+			const disabled = !!state.busy || (button.classList.contains("retry") && !model.value);
+			if (button.disabled !== disabled) button.disabled = disabled;
+		}
 		side.render(state);
 	}
 
 	window.addEventListener("message", ({ data }) => {
 		if (data?.type === "state") render(data);
-		else if (data?.type === "sideState" && data.active === state?.active) side.render(data);
+		else if (data?.type === "sideState" && data.active === state?.active) {
+			if (element("sideMessages").contains(citationAnchor)) hideCitation();
+			side.render(data);
+		}
 		else if (data?.type === "sideDelta") side.delta(data);
 		else if (data?.type === "restoreDraft") restoreDraft(data.draft);
 		else if (data?.type === "historyResults" && data.query === search.value.trim()) showHistory(data.ids);
 		else if (data?.type === "notice") {
-			const notice = element("notice");
+			const notice = element("sideChat").hidden ? element("notice") : element("sideNotice");
 			notice.textContent = data.text;
 			notice.hidden = false;
 			clearTimeout(noticeTimeout);
+			(notice.id === "notice" ? element("sideNotice") : element("notice")).hidden = true;
 			noticeTimeout = setTimeout(() => { notice.hidden = true; }, 3200);
 		}
 		else if (data?.type === "capture" && data.image) addImage(data.image);
-		else if (data?.type === "delta" && stream) {
-			stream.text += data.text;
-			if (!frame) frame = requestAnimationFrame(flush);
+		else if (data?.type === "delta" && state?.busy) {
+			if (element("status").textContent) element("status").textContent = "";
+			transcript.delta(data.text);
 		}
 	});
 	function citationAt(target) {
@@ -748,29 +617,43 @@
 	}
 	messages.addEventListener("click", event => {
 		const citation = citationAt(event.target);
-		if (citation) {
-			tooltip.hidden = true;
-			post("page", citation);
-		}
+		if (citation) post("page", citation);
 	});
+	function hideCitation() {
+		tooltip.hidden = true;
+		citationAnchor?.removeAttribute("aria-describedby");
+		citationAnchor = null;
+	}
 	function previewCitation(event) {
 		const citation = citationAt(event.target);
 		if (!citation) return;
+		hideCitation();
+		citationAnchor = event.target;
 		const { index, source, page, quote } = citation;
-		const paper = history()[index]?.sources?.[source - 1];
+		const paper = (event.currentTarget === messages ? history() : side.history())[index]?.sources?.[source - 1];
 		const text = quote || paper?.excerpts?.find(item => item.page === page)?.text;
 		tooltip.textContent = (paper?.title || (source === 1 ? state.title : "S" + source)) + " · p. " + page
 			+ (quote && !paper?.quotes?.some(q => q.page === page && q.text === quote) ? " · 引文待核对" : "")
 			+ (text ? "\n" + text : "");
 		const box = event.target.getBoundingClientRect();
-		tooltip.style.bottom = box.top > window.innerHeight / 2 ? window.innerHeight - box.top + 6 + "px" : "auto";
-		tooltip.style.top = box.top > window.innerHeight / 2 ? "auto" : box.bottom + 6 + "px";
+		const pane = event.currentTarget.getBoundingClientRect();
+		tooltip.style.width = Math.min(380, pane.width - 24) + "px";
 		tooltip.hidden = false;
+		const { width, height } = tooltip.getBoundingClientRect();
+		tooltip.style.left = Math.max(pane.left + 12, Math.min(box.left, pane.right - width - 12)) + "px";
+		tooltip.style.top = (box.bottom + height + 8 <= innerHeight ? box.bottom + 6 : Math.max(4, box.top - height - 6)) + "px";
+		event.target.setAttribute("aria-describedby", tooltip.id);
 	}
-	for (const event of ["mouseover", "focusin"]) messages.addEventListener(event, previewCitation);
-	for (const event of ["mouseout", "focusout", "scroll"]) messages.addEventListener(event, () => { tooltip.hidden = true; });
+	for (const log of [messages, element("sideMessages")]) {
+		for (const event of ["mouseover", "focusin"]) log.addEventListener(event, previewCitation);
+		for (const event of ["mouseout", "focusout", "scroll", "click"]) log.addEventListener(event, hideCitation, true);
+	}
+	window.addEventListener("resize", hideCitation);
 	capture.onclick = () => post("capture");
-	model.onchange = () => updateEffort();
+	model.onchange = () => {
+		updateEffort();
+		side.updateInput();
+	};
 	session.onchange = () => {
 		post("switch", { id: session.value });
 		dismiss(true);
@@ -778,7 +661,11 @@
 	rename.onclick = () => editing(true);
 	element("cancel").onclick = () => editing(false);
 	name.onkeydown = event => {
-		if (event.key === "Escape") editing(false);
+		if (event.key === "Escape" && !event.isComposing) {
+			event.stopPropagation();
+			editing(false);
+			rename.focus();
+		}
 	};
 	edit.onsubmit = event => {
 		event.preventDefault();
@@ -797,7 +684,16 @@
 		updateSend();
 	}
 	question.oninput = updateQuestion;
-	new ResizeObserver(() => resizeQuestion()).observe(messages);
+	// Measuring a one-row textarea temporarily grows the log and clamps its
+	// scrollTop. Only recalculate line wrapping when the available width changes.
+	for (const input of [question, element("sideQuestion")]) {
+		let width;
+		new ResizeObserver(([entry]) => {
+			if (width === entry.contentRect.width) return;
+			width = entry.contentRect.width;
+			if (width) resizeQuestion(input);
+		}).observe(input);
+	}
 	question.onkeydown = event => {
 		if (event.defaultPrevented) return;
 		if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -814,6 +710,7 @@
 			...(images.length ? { images } : {}),
 			model: model.value, effort: effort.value, task: research.task
 		});
+		originalDraft = null;
 		restoreDraft();
 		question.focus();
 	};
