@@ -1,5 +1,5 @@
 /* exported PaperImport */
-/* global Zotero */
+/* global Notices, Zotero */
 "use strict";
 
 var PaperImport = (() => {
@@ -234,7 +234,7 @@ var PaperImport = (() => {
 					else {
 						const opened = await Zotero.CitationGraph.readImported(win, saved);
 						if (opened) child.close();
-						else status.textContent = "尚无可用的本地 PDF，请查找全文或添加附件后重试。";
+						else if (opened === false) status.textContent = "尚无可用的本地 PDF，请查找全文或添加附件后重试。";
 					}
 				}
 				catch (error) { status.textContent = error.message; }
@@ -363,7 +363,7 @@ var PaperImport = (() => {
 		const pane = win.ZoteroPane;
 		const target = { libraryID: pane.getSelectedLibraryID(), collectionID: pane.getSelectedCollection()?.id };
 		try { destination(target); }
-		catch (error) { if (candidates) throw error; win.alert(error.message); return; }
+		catch (error) { if (candidates) throw error; Notices.show(win, error.message); return; }
 		const selection = candidates ? [] : pane.getSelectedItems().filter(item => item.libraryID === target.libraryID && item.isRegularItem())
 			.map(item => Zotero.Utilities.cleanDOI(item.getField("DOI"))).filter(Boolean);
 		const child = win.openDialog("about:blank", "_blank", "chrome,dialog=no,resizable,close,centerscreen,width=740,height=650");

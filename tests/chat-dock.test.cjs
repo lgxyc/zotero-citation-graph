@@ -5,13 +5,13 @@ const vm = require("node:vm");
 
 function fixture() {
 	const opened = [], notices = [];
+	const Notices = { show: (_, text) => notices.push(text) };
 	const Zotero = { Items: { get: id => ({ id }) }, Reader: { getByTabID: () => ({ itemID: 3 }) } };
 	const PaperChat = { open: (_, pdf) => opened.push(pdf.id) };
-	const dock = vm.runInNewContext(readFileSync("src/chat-dock.js", "utf8") + "\nChatDock", { Zotero, PaperChat });
+	const dock = vm.runInNewContext(readFileSync("src/chat-dock.js", "utf8") + "\nChatDock", { Zotero, PaperChat, Notices });
 	const win = {
 		Zotero_Tabs: { selectedID: "graph", selectedType: "citationgraph" },
-		ZoteroPane: { getSelectedItems: () => [{ id: 1 }] },
-		alert: text => notices.push(text)
+		ZoteroPane: { getSelectedItems: () => [{ id: 1 }] }
 	};
 	const host = { chatItemID: "2" };
 	const plugin = { _tabs: new Map([["graph", { host }]]), localPDF: async item => item };
@@ -68,4 +68,17 @@ test("library comparison ignores a stale PDF when the second selected paper chan
 	await dock.open(win, plugin);
 	assert.equal(comparisons, 1);
 	assert.deepEqual(notices, []);
+});
+
+test("only the latest dock request can report an error or open a panel", async () => {
+	const { dock, win, host, plugin, opened, notices } = fixture();
+	plugin.localPDF = async () => { throw Error("读取失败"); };
+	const stale = dock.open(win, plugin);
+	host.chatItemID = "4";
+	await stale;
+	assert.deepEqual(notices, []);
+	await assert.rejects(dock.open(win, plugin), /读取失败/);
+	plugin.localPDF = async item => item;
+	await Promise.all([dock.open(win, plugin), dock.open(win, plugin)]);
+	assert.deepEqual(opened, [4]);
 });

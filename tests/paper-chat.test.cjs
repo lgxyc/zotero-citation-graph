@@ -46,7 +46,7 @@ function fixture(Capture, overrides = {}) {
 			await panel.start(chat.pending);
 			return panel;
 		},
-		state: () => states.at(-1), queries, states, chat
+		state: () => states.at(-1), queries, states, chat, win
 	};
 }
 
@@ -594,4 +594,48 @@ test("offline transcript keeps evidence, side threads and captures without activ
 	assert.match(html, /Follow up/);
 	assert.ok(html.includes(png));
 	assert.doesNotMatch(html, /secret|<script>|<iframe>|FIRST\?page=9/);
+});
+
+test("closing while loading models stays silent, including a seeded comparison", async () => {
+	for (const seed of [undefined, { images: [], prompt: "Compare" }]) {
+		const started = Promise.withResolvers(), models = Promise.withResolvers();
+		const notices = [];
+		const { chat, win } = fixture(null, {
+			Notices: { show: (_, message) => notices.push(message) },
+			CodexClient: class {
+				models() { started.resolve(); return models.promise; }
+				close() { models.reject(Error("Codex closed.")); }
+			}
+		});
+		const opening = chat.open(win, { id: 10, getField: () => "Rivers" }, "", seed);
+		await started.promise;
+		chat.panel.close();
+		assert.equal(await opening, null);
+		assert.deepEqual(notices, []);
+	}
+});
+
+test("a live panel reports model failure inline and a failed mount uses the host notice", async () => {
+	const notices = [];
+	const { chat, win, state } = fixture(null, {
+		Notices: { show: (_, message) => notices.push(message) },
+		ChatDock: {
+			mount(_, frame) { frame.isConnected = true; },
+			unmount() {}
+		},
+		CodexClient: class {
+			models() { throw Error("Codex exited unexpectedly."); }
+			close() {}
+		}
+	});
+	const paper = { id: 10, getField: () => "Rivers" };
+	assert.equal(await chat.open(win, paper), false);
+	assert.equal(state().error, "Codex exited unexpectedly.");
+	assert.deepEqual(notices, []);
+	const failed = fixture(null, {
+		Notices: { show: (_, message) => notices.push(message) },
+		ChatDock: { mount() { throw Error("侧栏不可用"); }, unmount() {} }
+	});
+	assert.equal(await failed.chat.open(failed.win, paper), false);
+	assert.deepEqual(notices, ["侧栏不可用"]);
 });

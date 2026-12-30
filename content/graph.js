@@ -505,7 +505,9 @@
 			bar.inert = true;
 			alert.hidden = true;
 			try {
-				if (!await this.host.openResearch(mode, [...(selection || [])])) {
+				const opened = await this.host.openResearch(mode, [...(selection || [])]);
+				if (opened === null) return;
+				if (!opened) {
 					alert.textContent = "未找到可用的本地 PDF，请重新选择。";
 					alert.hidden = false;
 				}

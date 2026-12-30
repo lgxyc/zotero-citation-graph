@@ -38,7 +38,7 @@ async function startup({ id, version, rootURI }) {
 	Services.scriptloader.loadSubScript(rootURI + "src/resolver.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/reader-marks.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/reader-elements.js");
-	for (let file of ["codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "bilingual-layout", "bilingual-text", "bilingual-translation", "bilingual-view", "bilingual", "research-notes", "plugin"]) {
+	for (let file of ["notices", "codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "bilingual-layout", "bilingual-text", "bilingual-translation", "bilingual-view", "bilingual", "research-notes", "plugin"]) {
 		Services.scriptloader.loadSubScript(rootURI + "src/" + file + ".js");
 	}
 	Services.scriptloader.loadSubScript(rootURI + "src/bilingual-export.js");

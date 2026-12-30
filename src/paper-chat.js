@@ -1,5 +1,5 @@
 /* exported PaperChat */
-/* global Zotero, PathUtils, IOUtils, PaperIndex, Passage, CodexClient, ChatDock, Capture, ChatMemory, ChatNotes, ChatWindow, Sources, ResearchNotes */
+/* global Notices, Zotero, PathUtils, IOUtils, PaperIndex, Passage, CodexClient, ChatDock, Capture, ChatMemory, ChatNotes, ChatWindow, Sources, ResearchNotes */
 "use strict";
 
 var PaperChat = {
@@ -65,7 +65,7 @@ var PaperChat = {
 			if (floating) existing.frame.ownerGlobal.focus();
 			else existing.frame.focus();
 			if (seed) await existing.seed(seed);
-			if (existing.closed) throw Error("问答窗口已关闭，请重试。");
+			if (existing.closed) return null;
 			existing.selection = selection;
 			existing.render();
 			return true;
@@ -76,15 +76,17 @@ var PaperChat = {
 		panel.starting = true;
 		try {
 			await panel.start(this.pending, seed);
-			if (panel.closed && seed) throw Error("问答窗口已关闭，请重试。");
-			return !panel.closed;
+			return panel.closed ? null : true;
 		}
 		catch (error) {
-			if (!panel.closed && panel.frame.isConnected) panel.fail(error);
-			else if (!panel.closed) panel.close();
+			// Closing or replacing a panel cancels model discovery during startup.
+			if (panel.closed || win.closed) return null;
+			if (panel.frame.isConnected) panel.fail(error);
+			else {
+				panel.close();
+				if (!seed) Notices.show(win, error.message || String(error));
+			}
 			if (seed) throw error;
-			if (!panel.closed) return false;
-			if (!win.closed) win.alert(error.message || String(error));
 			return false;
 		}
 		finally { panel.starting = false; }
@@ -220,7 +222,7 @@ class PaperPanel {
 		}
 		if (this.closed) return;
 		await this.seed(seed);
-		await this.loadModels();
+		if (!this.closed) await this.loadModels();
 	}
 
 	async seed(seed) {
@@ -230,8 +232,9 @@ class PaperPanel {
 			if (["abstract", "full"].includes(seed.options?.range)) session.options = { range: seed.options.range };
 			this.current.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []) };
 			const saved = seed.images ? await this.save() : await this.add(seed);
+			if (this.closed) return;
 			if (saved === false) throw Error("无法保存问答草稿，请检查本机存储后重试。");
-			if (this.closed || this.current !== session) throw Error("问答已切换，请重试。");
+			if (this.current !== session) throw Error("问答已切换，请重试。");
 		}
 	}
 

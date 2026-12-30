@@ -18,6 +18,15 @@ export default [
 		languageOptions: { sourceType: "script", globals: globals.browser }
 	},
 	{
+		files: ["bootstrap.js", "src/*.js", "content/*.js"],
+		rules: {
+			"no-restricted-syntax": ["error", {
+				selector: "CallExpression[callee.name='alert'], CallExpression[callee.property.name='alert']",
+				message: "Use Notices.show in the host or an inline status in the view."
+			}]
+		}
+	},
+	{
 		files: ["scripts/zotero/real*.js"],
 		rules: {
 			"no-restricted-syntax": ["error",

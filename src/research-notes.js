@@ -1,5 +1,5 @@
 /* exported ResearchNotes */
-/* global Zotero, ChromeUtils, IOUtils, PathUtils, PaperChat, validatedImages, BilingualExport */
+/* global Notices, Zotero, ChromeUtils, IOUtils, PathUtils, PaperChat, validatedImages, BilingualExport */
 "use strict";
 
 var ResearchNotes = (() => {
@@ -393,7 +393,7 @@ var ResearchNotes = (() => {
 		node.style.cssText = items ? "width:100%" : "width:auto;min-width:36px;height:28px;padding:0 5px;cursor:pointer;font-size:12px;white-space:nowrap";
 		node.addEventListener("click", () => {
 			const win = Zotero.getMainWindow();
-			open(win, pdf, items).catch(error => win.alert(error.message));
+			open(win, pdf, items).catch(error => Notices.show(doc.defaultView || win, error.message || String(error)));
 		});
 		append(node);
 	}

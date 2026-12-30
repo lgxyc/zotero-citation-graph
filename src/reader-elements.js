@@ -1,5 +1,5 @@
 /* exported ReaderElements */
-/* global Zotero, BilingualText, Capture, Passage, PaperChat, validatedImages, ReaderMarks, PaperImport, ResearchNotes */
+/* global Notices, Zotero, BilingualText, Capture, Passage, PaperChat, validatedImages, ReaderMarks, PaperImport, ResearchNotes */
 
 var ReaderElements = (() => {
 	const panels = new Map();
@@ -503,8 +503,7 @@ var ReaderElements = (() => {
 			if (panel?.turn || panel?.sideTurns.size) return void (status.textContent = "请等待当前回答完成。");
 			const text = [...selected].map(item => "[p. " + item.page + "] " + describe(item)).join("\n\n");
 			try {
-				await PaperChat.open(main, pdf, text, { images: images.slice() });
-				close();
+				if (await PaperChat.open(main, pdf, text, { images: images.slice() })) close();
 			}
 			catch { status.textContent = "无法打开问答，请检查当前论文。"; }
 		});
@@ -599,7 +598,7 @@ var ReaderElements = (() => {
 		}
 		catch (error) {
 			Zotero.logError(error);
-			Zotero.getMainWindow().alert("无法打开论文导航，请重新打开 PDF。");
+			Notices.show(doc.defaultView, "无法打开论文导航，请重新打开 PDF。");
 		}
 	}
 	function toolbar({ doc, reader, append }) {
@@ -623,7 +622,7 @@ var ReaderElements = (() => {
 			dictionary.title = "在本机词典中查找，不发送给 Codex";
 			dictionary.addEventListener("click", () => {
 				try { Zotero.launchURL("dict://" + encodeURIComponent(text)); }
-				catch { Zotero.getMainWindow().alert("未找到系统词典，请检查词典应用。"); }
+				catch { Notices.show(doc.defaultView, "未找到系统词典，请检查词典应用。"); }
 			});
 			append(dictionary);
 		}
