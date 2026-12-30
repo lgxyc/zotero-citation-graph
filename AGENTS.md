@@ -6,6 +6,13 @@ Read the [architecture notes](docs/ARCHITECTURE.md) and [contribution guide](CON
 
 Reproduce bugs before fixing them. Update both guides for user-visible changes. Describe migration steps for breaking changes.
 
+## Feature development
+
+1. Before development, define the user's task in its real-world context and what success looks like. Study how mature products and exemplary open-source projects support the same task. Compare complete workflows, interaction feedback and visual presentation. Examine their architecture and performance optimizations.
+2. Follow familiar user conventions and keep interactions and visual style consistent with Zotero. Reuse native Zotero capabilities first. Work within plugin constraints to fill only the gaps that prevent users from completing the task. Avoid duplicate entry points and unnecessary features.
+3. Prefer proven approaches. When several are viable, establish a baseline and run reproducible comparisons with the same representative inputs and operating conditions. Use the results to explain the choice, weighing effectiveness in practice, performance, resource use and maintenance cost.
+4. During acceptance, evaluate the complete workflow from the user's perspective, including normal use, edge cases and recovery from failures. Check feedback and performance throughout. Assess usability, completeness, stability and engineering quality. Follow the [authorization requirements for live checks](#optional-live-checks-and-installation).
+
 ## Local commits
 
 Local commits are authorized by default. Commit each independent change promptly after verification so it can be reviewed and reverted separately. Include its tests and documentation in the same commit. Review the staged diff, run `git diff --cached --check` and commit only the files or hunks owned by the task. Task-specific user restrictions override standing authorization at every step, including read-only, no-commit, no-push and no-merge requests.
