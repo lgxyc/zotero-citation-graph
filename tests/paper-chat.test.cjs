@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const path = require("node:path");
 
 function noteHost(Zotero) {
-	const files = ["content/lib/chat/markdown-it.min", "content/paper-markdown", "src/paper-chat", "src/native-notes", "src/chat-notes"];
+	const files = ["content/lib/chat/markdown-it.min", "content/paper-markdown", "src/native-notes", "src/chat-notes"];
 	return vm.runInNewContext(files.map(file => readFileSync(file + ".js", "utf8")).join("\n") + "\nChatNotes", { Zotero });
 }
 
@@ -733,7 +733,7 @@ test("offline transcript keeps evidence, side threads and captures without activ
 });
 
 test("closing while loading models stays silent, including a seeded comparison", async () => {
-	for (const seed of [undefined, { images: [], prompt: "Compare" }]) {
+	for (const seed of [undefined, { ids: [10, 20], prompt: "Compare" }]) {
 		const started = Promise.withResolvers(), models = Promise.withResolvers();
 		const notices = [];
 		const { chat, win } = fixture(null, {
@@ -831,19 +831,16 @@ function nativeFixture() {
 	const commands = [], created = [];
 	const pdf = { id: 7, key: "SNOW", libraryID: 2, isRegularItem: () => false,
 		parentItem: { id: 3, libraryID: 2, isRegularItem: () => true, isEditable: () => true, getField: () => "Ice & Snow" } };
-	const note = { id: 22, libraryID: 2, getAttachments: () => [50], getNote: () => "Old content", isNote: () => true, isEditable: () => true,
+	const note = { id: 22, libraryID: 2, isNote: () => true, isEditable: () => true,
 		setNote: () => assert.fail("must not replace existing note HTML") };
-	const instance = { _item: note, _initPromise: Promise.resolve(), _iframeWindow: { wrappedJSObject: { getDataSync: () => ({ html: "Draft" }) } },
+	const instance = { _item: note, _initPromise: Promise.resolve(), _iframeWindow: {},
 		_postMessage: command => commands.push(command) };
 	const editor = { item: note, isConnected: true, getCurrentInstance: () => instance };
 	const context = { libraryID: 2, mode: "childNote", tabNotesDeck: { selectedPanel: { getAttribute: name => name === "data-tab-id" ? "A" : null } } };
 	const pane = { context: { mode: "notes", hidden: true, _getCurrentNotesContext: () => context }, activeEditor: editor };
 	const win = { ZoteroContextPane: pane, Zotero_Tabs: { selectedType: "reader", selectedID: "A" } };
 	const library = { editable: true };
-	const files = new Map(), erased = [];
 	const notes = noteHost({
-		Notes: { _editorInstances: [instance] },
-		Items: { getByLibraryAndKey: (_, key) => files.get(key) },
 		logError: error => assert.fail(error),
 		Reader: { getByTabID: () => ({ itemID: pdf.id }) }, Libraries: { get: () => library, userLibraryID: 1 },
 		Groups: { getGroupIDFromLibraryID: () => 41 },
@@ -852,17 +849,13 @@ function nativeFixture() {
 			async saveTx() { created.push(this); }
 		}
 	});
-	function image(key, id) {
-		files.set(key, { id, key, parentID: note.id, libraryID: note.libraryID,
-			isEmbeddedImageAttachment: () => true, eraseTx: async () => erased.push(id) });
-	}
-	return { commands, created, pdf, note, instance, editor, pane, win, notes, context, library, erased, image };
+	return { commands, created, pdf, note, instance, editor, pane, win, notes, context, library };
 }
 
-test("hidden reader deck inserts Markdown, native math and escaped PDF excerpts without replacing editor state", async () => {
+test("hidden reader deck inserts Markdown, native math and translated selections without replacing editor state", async () => {
 	const { notes, win, pdf, commands, created } = nativeFixture();
 	const entry = { text: "A < B \\(x_i\\)", translation: "基线 $z$\n\\[\ny = 2\n\\]", page: 4 };
-	await notes.excerpts(win, pdf, [entry]);
+	await notes.addTranslation(win, pdf, entry);
 	const [command] = commands;
 	assert.equal(command.action, "insertHTML");
 	assert.equal(command.pos, null);
@@ -918,22 +911,6 @@ test("fallback pins a new child for later inserts, double clicks are suppressed 
 	assert.doesNotMatch(created[1].html, /open-pdf/);
 });
 
-test("capture insertion uses the editor's embedded image attachment and refuses external URLs", async () => {
-	const { notes, win, pdf, instance, commands } = nativeFixture();
-	let ensured = false;
-	instance._ensureNoteCreated = async () => { ensured = true; };
-	instance.importImages = async ([image]) => {
-		assert.ok(ensured);
-		assert.equal(image.image, png);
-		image.imageAttachmentKey = "PICTURE1";
-	};
-	await assert.rejects(notes.excerpts(win, pdf, [], [{ page: 2, url: "https://example.invalid" }]), /图片格式/);
-	await notes.excerpts(win, pdf, [], [{ page: 2, url: png }]);
-	assert.equal(commands.length, 1);
-	assert.match(commands[0].html, /SNOW\?page=2.*<img data-attachment-key="PICTURE1">/);
-	assert.doesNotMatch(commands[0].html, /base64/);
-});
-
 test("list and quoted paragraph selections render only the selected Markdown and verified source", async () => {
 	const { notes, pdf, win, commands } = nativeFixture();
 	const list = "- **First** result.\n- Second result.";
@@ -960,29 +937,4 @@ test("standalone pane accepts only an independent note or a child of this paper"
 	await save("Standalone");
 	assert.equal(created.length, 0);
 	assert.equal(commands.length, 2);
-});
-
-test("capture failures stop between imports and clean only unused attachments created by this insertion", async () => {
-	for (const failure of ["switch", "import", "post", "old", "saved", "draft"]) {
-		const { instance, note, pane, notes, pdf, win, commands, erased, image } = nativeFixture();
-		let imported = 0;
-		instance._ensureNoteCreated = async () => {};
-		instance.importImages = async annotations => {
-			for (const entry of annotations) {
-				imported++;
-				if (failure === "import" && imported === 2) throw Error("import failed");
-				entry.imageAttachmentKey = "IMAGE" + imported;
-				image(entry.imageAttachmentKey, failure === "old" ? 50 : 50 + imported);
-				if (failure === "saved") note.getNote = () => '<img data-attachment-key="IMAGE1">';
-				if (failure === "draft") instance._iframeWindow.wrappedJSObject.getDataSync = () => ({ html: '<img data-attachment-key="IMAGE1">' });
-				if (!["import", "post"].includes(failure)) pane.activeEditor = null;
-			}
-		};
-		if (failure === "post") instance._postMessage = () => { throw Error("post failed"); };
-		const captures = [1, 2].map(page => ({ page, url: png }));
-		await assert.rejects(notes.excerpts(win, pdf, [], captures));
-		assert.equal(imported, ["import", "post"].includes(failure) ? 2 : 1, failure);
-		assert.equal(commands.length, 0);
-		assert.deepEqual(erased, { switch: [51], import: [51], post: [51, 52], old: [], saved: [], draft: [] }[failure], failure);
-	}
 });

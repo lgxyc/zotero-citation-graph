@@ -36,8 +36,6 @@ async function startup({ id, version, rootURI }) {
 	Services.scriptloader.loadSubScript(rootURI + "content/reading.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/discovery.js");
 	Services.scriptloader.loadSubScript(rootURI + "src/resolver.js");
-	Services.scriptloader.loadSubScript(rootURI + "src/reader-marks.js");
-	Services.scriptloader.loadSubScript(rootURI + "src/reader-elements.js");
 	Services.scriptloader.loadSubScript(rootURI + "content/lib/chat/markdown-it.min.js");
 	Services.scriptloader.loadSubScript(rootURI + "content/paper-markdown.js");
 	for (let file of ["notices", "codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "bilingual-layout", "bilingual-text", "bilingual-translation", "bilingual-view", "bilingual", "native-notes", "plugin"]) {

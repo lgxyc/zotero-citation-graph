@@ -48,17 +48,12 @@ var ChatNotes = (() => {
 		return NativeNotes.add(win, attachment, html, standalone);
 	}
 
-	async function excerpts(win, pdf, entries, images = []) {
-		if (!entries.length && !images.length) throw Error("请先选择内容");
+	async function addTranslation(win, pdf, { text, translation, page }) {
+		if (!Number.isSafeInteger(page) || page < 1) throw Error("原文页码无效");
 		const title = (pdf.parentItem || pdf).getField("title");
-		let html = "";
-		for (const { text, translation, page } of [...entries, ...images]) {
-			if (!Number.isSafeInteger(page) || page < 1) throw Error("原文页码无效");
-			if (text) html += "<blockquote>" + markdown.render(text) + "</blockquote>";
-			if (translation) html += markdown.render(translation);
-			html += "<p>" + link(pdf, pdf.key, page, title + " · p. " + page) + "</p>";
-		}
-		return NativeNotes.add(win, pdf, html, false, images);
+		const html = "<blockquote>" + markdown.render(text) + "</blockquote>" + markdown.render(translation)
+			+ "<p>" + link(pdf, pdf.key, page, title + " · p. " + page) + "</p>";
+		return NativeNotes.add(win, pdf, html);
 	}
 
 	function coverage(attachment, message, comparison = false) {
@@ -146,5 +141,5 @@ var ChatNotes = (() => {
 		return true;
 	}
 
-	return { save, excerpts, transcript, exportSession };
+	return { save, addTranslation, transcript, exportSession };
 })();

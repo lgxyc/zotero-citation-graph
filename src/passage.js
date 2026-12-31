@@ -50,22 +50,30 @@ var Passage = (() => {
 		return rects;
 	}
 
-	function flash({ div, viewport }, rects) {
+	function createHighlight({ div, viewport }, rect) {
 		const doc = div.ownerDocument;
+		const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(Components.utils.cloneInto(rect, doc.defaultView));
+		const mark = doc.createElement("div");
+		mark.style.position = "absolute";
+		mark.style.left = Math.min(x1, x2) / viewport.width * 100 + "%";
+		mark.style.top = Math.min(y1, y2) / viewport.height * 100 + "%";
+		mark.style.width = Math.abs(x2 - x1) / viewport.width * 100 + "%";
+		mark.style.height = Math.abs(y2 - y1) / viewport.height * 100 + "%";
+		return mark;
+	}
+
+	function flash(page, rects) {
+		const doc = page.div.ownerDocument;
 		const layer = doc.createElement("div");
 		layer.className = "citation-graph-passage";
 		layer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:10";
 		for (const rect of rects) {
-			const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(Components.utils.cloneInto(rect, doc.defaultView));
-			const mark = doc.createElement("div");
-			mark.style.cssText = "position:absolute;background:rgba(255,209,22,.4);border-radius:2px";
-			mark.style.left = Math.min(x1, x2) / viewport.width * 100 + "%";
-			mark.style.top = Math.min(y1, y2) / viewport.height * 100 + "%";
-			mark.style.width = Math.abs(x2 - x1) / viewport.width * 100 + "%";
-			mark.style.height = Math.abs(y2 - y1) / viewport.height * 100 + "%";
+			const mark = createHighlight(page, rect);
+			mark.style.background = "rgba(255,209,22,.4)";
+			mark.style.borderRadius = "2px";
 			layer.append(mark);
 		}
-		div.append(layer);
+		page.div.append(layer);
 		overlay = layer;
 		setTimeout(() => {
 			if (overlay === layer) {
@@ -113,5 +121,5 @@ var Passage = (() => {
 		}
 	}
 
-	return { open };
+	return { open, createHighlight };
 })();

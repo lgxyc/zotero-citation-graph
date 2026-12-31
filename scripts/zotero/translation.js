@@ -31,7 +31,7 @@ function startup() {
 			if (doc.querySelector(".cg-pages .cg-error")) throw Error(doc.querySelector(".cg-pages .cg-error").textContent);
 			if (!doc.querySelector(".cg-target").textContent.trim()) throw Error("Empty translation");
 			const buttons = [];
-			plugin.renderChatButton({ reader, doc, params: { annotation: { text: "A winter night." } }, append: el => buttons.push(el) });
+			plugin.renderSelectionPopup({ reader, doc, params: { annotation: { text: "A winter night." } }, append: el => buttons.push(el) });
 			buttons.find(el => el.textContent === "翻译选区").click();
 			await wait(() => doc.querySelector('.cg-selection-translation [aria-busy="false"]'));
 			const result = doc.querySelector('.cg-selection-translation [aria-busy="false"]').textContent;

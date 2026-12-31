@@ -1,5 +1,5 @@
 /* exported BilingualReader */
-/* global Notices, Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, ReaderMarks, ChatNotes */
+/* global Notices, Zotero, BilingualView, BilingualTranslation, BilingualLayout, Components, BilingualExport, CodexClient, Passage, ChatNotes */
 
 var BilingualReader = (() => {
 	const panels = new Map();
@@ -88,7 +88,14 @@ var BilingualReader = (() => {
 					if (!rect || Math.abs(y - rect[1] - 5) > 4 || x - rect[2] > 24) lines.push([x - 3, y - 5, x + 3, y + 5]);
 					else { rect[0] = Math.min(rect[0], x - 3); rect[2] = Math.max(rect[2], x + 3); }
 				}
-				highlights = lines.map(rect => ReaderMarks.band(page, rect, "#5898ff40"));
+				highlights = lines.map(rect => {
+					const mark = Passage.createHighlight(page, rect);
+					mark.style.pointerEvents = "none";
+					mark.style.zIndex = "9";
+					mark.style.background = "#5898ff40";
+					page.div.append(mark);
+					return mark;
+				});
 			},
 			languages,
 			async exportPDF(bilingual) {
@@ -318,7 +325,7 @@ var BilingualReader = (() => {
 		if (language === "简体中文" && terms.has(key)) return [terms.get(key), "本地科研词典"];
 	}
 
-	function selection(doc, pdf, text, append, position, reader) {
+	function selection(doc, pdf, text, append, pageIndex, readerWindow) {
 		const button = doc.createElement("button");
 		button.type = "button";
 		button.className = "toolbar-button wide-button";
@@ -331,15 +338,10 @@ var BilingualReader = (() => {
 			selections.get(doc)?.();
 			const win = doc.defaultView;
 			let client;
-			const pin = position?.rects?.length ? (language, translation) => ReaderMarks.save(pdf, {
-				type: "固定译文", page: position.pageIndex + 1, text, language, translation,
-				rects: Array.from(position.rects, rect => Array.from(rect)),
-				nextPageRects: position.nextPageRects && Array.from(position.nextPageRects, rect => Array.from(rect))
-			}) : null;
-			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close, pin,
-				Number.isSafeInteger(position?.pageIndex) && position.pageIndex >= 0
-					? translation => ChatNotes.excerpts(reader?._window || Zotero.getMainWindow(), pdf, [{ page: position.pageIndex + 1, text, translation }])
-					: null);
+			const insert = Number.isSafeInteger(pageIndex) && pageIndex >= 0
+				? translation => ChatNotes.addTranslation(readerWindow || Zotero.getMainWindow(), pdf, { page: pageIndex + 1, text, translation })
+				: null;
+			const popup = BilingualView.selection(doc, text, languages, preferredLanguage(), translate, close, insert);
 			function close() {
 				client?.close();
 				client = null;
