@@ -184,3 +184,65 @@ test("two readers share completed translations, a failed disk write retries with
 	first.close();
 	second.close();
 });
+
+test("standalone scholarly identifiers stay local, even in neighboring context and selections", async () => {
+	const h = fixture();
+	const s = h.create();
+	const ids = ["a+b@research.example", "DOI: 10.1234/ABC.def", "https://example.org/d?q=a&b=2"];
+	s.add(ids.map((text, i) => ({ id: "contact-" + i, text, pageIndex: 0 })));
+	s.add([blocks[1]]);
+	s.resume();
+	await tick();
+	assert.deepEqual(h.results.slice(0, 3).map(row => row[1]), ids);
+	for (const raw of ids) assert.equal(await s.selection(raw), raw);
+	assert.equal(h.requests.length, 1);
+	assert.doesNotMatch(JSON.stringify(h.requests), /example|10\.1234/);
+	assert.deepEqual(h.progress.at(-1), [4, 4]);
+	s.close();
+});
+
+test("mixed text keeps exact identifiers across translation, selection and cache repair", async () => {
+	const h = fixture();
+	const text = "Contact Alice+lab@research.example or visit https://example.org/r?id=XYZ (DOI: 10.1000/AbC).";
+	const s = h.create();
+	s.add([{ id: "a", text, pageIndex: 0 }]);
+	s.resume();
+	await tick();
+	assert.equal(await s.selection(text, text), "译 " + text);
+	assert.doesNotMatch(JSON.stringify(h.requests), /Alice|example|10\.1000/);
+	assert.deepEqual(h.results, [["a", "译 " + text]]);
+	s.close();
+	const [path, raw] = [...h.files][0];
+	h.files.set(path, raw.replace("译 " + text, "作者 Alice @ Research.EXAMPLE."));
+	const next = h.create();
+	next.add([{ id: "a", text, pageIndex: 0 }]);
+	await tick();
+	assert.equal(h.results.length, 1);
+	next.resume();
+	await tick();
+	assert.equal(h.requests.length, 3);
+	assert.deepEqual(h.results.at(-1), ["a", "译 " + text]);
+	next.close();
+});
+
+test("a service that drops or duplicates a protected span cannot publish or cache a guessed mapping", async () => {
+	const h = fixture();
+	const calls = [];
+	h.Zotero.PDFTranslate = { api: {
+		async translate(raw) {
+			calls.push(raw);
+			return { status: "success", result: calls.length === 1 ? "联系作者" : raw + raw };
+		}
+	} };
+	const s = h.create({ service: "zotero" });
+	s.add([{ id: "a", pageIndex: 0, text: "Contact me@research.example" }]);
+	s.resume();
+	await tick();
+	s.resume();
+	await tick();
+	assert.equal(h.errors.length, 2);
+	assert.equal(h.results.length, 0);
+	assert.equal(h.files.size, 0);
+	assert.ok(calls.every(raw => !raw.includes("@")));
+	s.close();
+});
