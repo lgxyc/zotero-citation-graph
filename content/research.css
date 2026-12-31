@@ -22,7 +22,7 @@
 #sourceChips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 14vh; overflow: auto; scrollbar-width: thin; }
 #sourceChips:not(:empty) { padding: 3px 4px 7px; }
 #sourceChips button { display: flex; gap: 5px; background: var(--soft); padding: 3px 9px; font-size: 14px; min-height: 29px; max-width: min(100%, 17em); }
-#sourceChips button:hover, #sourceChips button[aria-label="取消本次任务"] { background: var(--tint); color: var(--accent); }
+#sourceChips button:hover { background: var(--tint); color: var(--accent); }
 #sourceChips span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .source-chip { display: flex; flex-direction: row-reverse; max-width: min(100%, 17em); border-radius: 9px; background: var(--soft); }
 #sourceChips .source-chip button:last-child { min-width: 0; flex: 1; padding-right: 2px; }

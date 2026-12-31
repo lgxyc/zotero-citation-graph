@@ -24,16 +24,20 @@ async function checkRealSelection(context) {
 		await record(range, { question, answer, pages });
 		return { answer, pages };
 	}
-	const selected = await ask("selection", "What operation is named in this passage? Quote its English name and cite the source.");
+	const selected = await ask("selection", "Use only the selected passage. What operation is named in this passage? Quote its English name and cite the source.");
 	if (selected.pages.join() !== "4" || !/dot products?/i.test(selected.answer) ||
 		!find(".sources blockquote").textContent.includes(expected)) throw Error("Selection source mismatch");
 	await click(find("#new"));
-	await wait(() => !find(".assistant") && !find("#question").value, "fresh automatic retrieval session");
+	await wait(() => !find(".assistant") && !find("#question").value, "fresh chat without a selection");
 	if (!find("#selection").hidden) await click(find("#clearSelection"));
-	const ranked = await ask("auto", "In Scaled Dot-Product Attention, what operation is performed between the query and the keys before scaling? Use the exact English term from the paper and cite the explanation.");
-	if (!ranked.pages.includes(4) || new Set(ranked.pages).size !== 6 || ranked.pages.length !== 6)
-		throw Error("Unexpected retrieved pages: " + ranked.pages);
-	if (!/\bdot[ -](?:products?|multiplied|multiplication)\b/i.test(ranked.answer))
-		throw Error("Unexpected attention operation: " + ranked.answer);
-	if (!find('.assistant button[data-page="4"]')) throw Error("Missing page four citation");
+	const retrieved = await ask("auto", "In Scaled Dot-Product Attention, what operation is performed between the query and the keys before scaling? Quote the sentence explaining this operation verbatim with its PDF page citation.");
+	if (!retrieved.pages.includes(4) || new Set(retrieved.pages).size !== retrieved.pages.length
+		|| retrieved.pages.some(page => !Number.isInteger(page) || page < 1 || page > context.pages.length))
+		throw Error("Unexpected retrieved pages: " + retrieved.pages);
+	if (!/\bdot[ -](?:products?|multiplied|multiplication)\b/i.test(retrieved.answer))
+		throw Error("Unexpected attention operation: " + retrieved.answer);
+	const quote = find('.assistant button[data-page="4"]')?.dataset.quote;
+	const normalize = text => text.normalize("NFKC").replace(/[\s\u00ad-]/g, "");
+	if (!quote || !/dot[ -]products?/i.test(quote) || !normalize(context.pages[3]).includes(normalize(quote)))
+		throw Error("Missing or incorrect page four quotation: " + quote);
 }

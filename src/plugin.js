@@ -904,12 +904,11 @@ var CitationGraph = {
 			if (!current()) return false;
 			if (!pdf) continue;
 			const seed = mode === "related" ? { related: true } : { ids };
-			if (mode === "imported") seed.task = "full";
 			return PaperChat.open(win, pdf, "", { ...seed, prompt: prompts[mode] });
 		}
 		if (mode === "compare" && items.some(item => item.getField("abstractNote")?.trim())) {
 			return PaperChat.open(win, items[0], "", {
-				ids, task: "abstract",
+				ids,
 				prompt: "仅根据摘要逐篇对比研究问题、方法和结果，说明缺失的信息及哪些需要查阅全文。"
 			});
 		}

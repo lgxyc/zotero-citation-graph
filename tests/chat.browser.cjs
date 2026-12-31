@@ -97,7 +97,7 @@ async function checkChat(browser) {
 	assert.equal(await input.inputValue(), "Question\n");
 	await input.press("Enter");
 	assert.deepEqual(await action("ask"), {
-		type: "chat", action: "ask", question: "Question", task: "", model: "test", effort: "high"
+		type: "chat", action: "ask", question: "Question", model: "test", effort: "high"
 	});
 	state.sessions[0].messages.push({ role: "user", text: "Question" });
 	await notify({ ...state, busy: true });
@@ -363,9 +363,9 @@ async function checkChat(browser) {
 	await page.waitForFunction(() => window.actions.filter(item => item.action === "note").length === 2);
 	assert.equal((await action("note")).selection, "Result **is** clear");
 	await page.locator(".reuse").click();
-	assert.equal((await action("draft")).task, "abstract");
+	assert.equal((await action("draft")).task, undefined);
 	const cancelTask = page.getByRole("button", { name: "取消本次任务" });
-	await cancelTask.click();
+	assert.equal(await cancelTask.count(), 0);
 	const saved = await input.inputValue();
 	await page.locator(".revise").click();
 	await page.locator("#cancelRevision").click();
@@ -373,12 +373,12 @@ async function checkChat(browser) {
 	assert.equal(await thumbnails.count(), 1);
 	await page.locator(".revise").click();
 	assert.equal(await input.inputValue(), "Original");
-	assert.ok(await cancelTask.isVisible());
+	assert.equal(await cancelTask.count(), 0);
 	await input.fill("Updated");
 	await input.press("Enter");
 	const revision = await action("ask");
 	assert.equal(revision.editIndex, 0);
-	assert.equal(revision.task, "abstract");
+	assert.equal(revision.task, undefined);
 	await notify({ type: "restoreDraft", draft: { text: "Updated", editIndex: 0 } });
 	await page.locator("#revision").waitFor();
 	assert.equal(await input.inputValue(), "Updated");

@@ -30,7 +30,7 @@
 	let state;
 	let editIndex, originalDraft, citationAnchor;
 	let noticeTimeout;
-	const research = window.Research.init({ post, saveDraft, updateQuestion });
+	const research = window.Research.init({ post, updateQuestion });
 	const search = element("searchHistory");
 	const tooltip = element("citationPreview");
 	const current = () => state.sessions.find(s => s.id === state.active);
@@ -352,11 +352,9 @@
 		return bar;
 	}
 
-	function userRow(row, node, { text, images: pictures = [], context }, index) {
-		const abstract = context?.options?.range === "abstract";
+	function userRow(row, node, { text, images: pictures = [] }, index) {
 		const reuse = actionButton("reuse", "重新使用问题");
 		reuse.onclick = () => {
-			if (abstract) research.setTask("abstract");
 			insertPrompt(text);
 			for (const image of pictures) addImage({ ...image });
 		};
@@ -369,8 +367,8 @@
 		const revise = actionButton("revise", "编辑问题并创建分支");
 		revise.disabled = state.busy;
 		revise.onclick = () => {
-			if (!Number.isInteger(editIndex)) originalDraft = { text: question.value, images, task: research.task };
-			restoreDraft({ text, images: pictures, editIndex: index, task: abstract ? "abstract" : "" });
+			if (!Number.isInteger(editIndex)) originalDraft = { text: question.value, images };
+			restoreDraft({ text, images: pictures, editIndex: index });
 			saveDraft(true);
 			question.focus();
 		};
@@ -458,7 +456,7 @@
 
 	function saveDraft(withImages = false) {
 		if (state?.active) post("draft", {
-			id: state.active, text: question.value, task: research.task, editIndex, ...(withImages ? { images } : {})
+			id: state.active, text: question.value, editIndex, ...(withImages ? { images } : {})
 		});
 	}
 
@@ -466,7 +464,6 @@
 		images = [...(draft?.images ?? [])];
 		attachments.replaceChildren(...images.map(image => thumbnail(image, true)));
 		question.value = draft?.text || "";
-		research.setTask(draft?.task);
 		editIndex = draft?.editIndex;
 		element("revision").hidden = !Number.isInteger(editIndex);
 		resizeQuestion();
@@ -707,7 +704,7 @@
 			...(Number.isInteger(editIndex) ? { editIndex } : {}),
 			question: question.value.trim() || "请结合论文解释附图中的内容。",
 			...(images.length ? { images } : {}),
-			model: model.value, effort: effort.value, task: research.task
+			model: model.value, effort: effort.value
 		});
 		originalDraft = null;
 		restoreDraft();

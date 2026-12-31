@@ -11,7 +11,7 @@ module.exports = async function chatTranscript(browser) {
 	const emit = data => page.evaluate(data => window.dispatchEvent(new window.MessageEvent("message", { data })), data);
 	const answer = {
 		role: "assistant", text: "**结果** $x^2$ [p. 3]⟦measured value⟧\n\n后续段落",
-		sources: [{ title: "Observation", pages: [3], quotes: [{ page: 3, text: "measured value" }] }]
+		sources: [{ title: "Observation", pages: [3], annotationPages: [2, 4], quotes: [{ page: 3, text: "measured value" }] }]
 	};
 	const turns = [{ role: "user", text: "如何计算？" }, answer];
 	const state = { type: "state", active: "a", title: "Sample", models: [{ id: "test" }],
@@ -28,6 +28,8 @@ module.exports = async function chatTranscript(browser) {
 	assert.ok(await preview.isHidden());
 	assert.equal(await citation.getAttribute("aria-describedby"), null);
 	await disclosure.locator("summary").press("Enter");
+	assert.match(await disclosure.innerText(), /批注页码 2、4/);
+	assert.equal(await disclosure.locator("[data-page]").count(), 1);
 	await log.locator("strong").evaluate(node => window.getSelection().selectAllChildren(node));
 	await page.locator("#sideSelection").waitFor();
 	const original = await log.locator(".user, .assistant, math, .sources, .answer-actions").elementHandles();

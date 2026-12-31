@@ -24,8 +24,9 @@ function readerChat({ win, reader, item, wait, click, type, key }) {
 		await click(input);
 		await type("/" + name);
 		await wait(() => find("#researchContent .highlight")?.textContent === name, "suggest " + name);
+		const prompt = find("#researchContent .highlight").title;
 		await key("Enter");
-		await wait(() => find('button[aria-label="取消本次任务"]')?.textContent.includes(name)
+		await wait(() => input.value.includes(prompt)
 			&& !input.value.includes("/" + name) && find("#researchPanel").hidden, "selected " + name);
 	}
 	return { open, close, dock, find, chat, command };

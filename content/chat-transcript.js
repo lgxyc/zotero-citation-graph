@@ -39,6 +39,7 @@
 				coverage.textContent = [source.kind, source.totalPages && (pages + " / " + source.totalPages + " 页"),
 					source.partial && "仅相关片段", (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
 			}
+			if (source.annotationPages?.length) coverage.textContent += " · 批注页码 " + source.annotationPages.join("、");
 			coverage.className = "coverage";
 			row.append(coverage);
 			if (source.abstract) {

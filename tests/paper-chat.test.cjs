@@ -100,43 +100,33 @@ test("cancelling a discovery request closes the isolated client and discards lat
 	assert.equal(chat.screenings.size, 0);
 });
 
-test("imported full-text sessions preserve drafts and abstract turns omit history and selections", async () => {
+test("imported and shortcut prompts leave retrieval to the agent without dropping selections, images or history", async () => {
 	const { open, state, calls } = sideFixture();
 	const panel = await open("FIRST");
 	const id = state().active;
 	await panel.handle({ action: "draft", id, text: "Draft A" });
 	await panel.seed({ ids: [1, 2], prompt: "Read the papers", task: "full" });
-	assert.equal(state().draft.task, "full");
+	assert.equal(state().draft.task, undefined);
 	assert.equal(panel.current.draft.text, "Read the papers");
 	await panel.handle(request);
-	assert.equal(panel.current.messages[0].context.options.range, "full");
-	await panel.handle({ ...request, task: "abstract", question: "Screen" });
-	assert.equal(calls[1].input.selection, "");
-	assert.deepEqual(calls[1].input.history, []);
-	await assert.rejects(panel.handle({ ...request, task: "abstract", images: [{ url: png }] }), /不发送图片/);
+	assert.equal(panel.current.messages[0].context.options.range, undefined);
+	await panel.handle({ ...request, task: "abstract", question: "Screen", images: [{ url: png }] });
+	assert.equal(calls[1].input.selection, "selected phrase");
+	assert.equal(calls[1].input.history.at(-1).text, "Main answer");
+	assert.equal(calls[1].images.length, 1);
 	await panel.handle({ action: "switch", id });
 	assert.equal(state().draft.text, "Draft A");
 	panel.close();
 });
 
-test("an explicit passage stays isolated unless the question adds papers, images or a task", async () => {
+test("a selection is context and does not implicitly lock the agent to a passage", async () => {
 	const { open, calls } = sideFixture();
 	const panel = await open("FIRST");
-	assert.equal(calls.length, 0);
-	async function ask(fields, range) {
+	for (const fields of [{}, { task: "full" }, { task: "annotations" }, { images: [{ url: png }] }]) {
 		await panel.handle({ ...request, ...fields });
-		const context = panel.current.messages.at(-2).context;
-		assert.equal(context.options.range, range);
-		assert.equal(context.selection, "selected phrase");
+		assert.deepEqual({ ...panel.current.messages.at(-2).context.options }, {});
+		assert.equal(calls.at(-1).input.selection, "selected phrase");
 	}
-	await ask({}, "selection");
-	assert.equal(calls.length, 1);
-	assert.equal(calls[0].input.selection, "selected phrase");
-	await ask({ task: "full" }, "full");
-	await ask({ task: "annotations" }, "auto");
-	await ask({ images: [{ url: png }] }, "auto");
-	await panel.handle({ action: "add", ids: [11] });
-	await ask({}, "auto");
 	panel.close();
 });
 
@@ -163,7 +153,7 @@ test("legacy scopes stay with the original answer, its side chat and explicit re
 		assert.equal(retrieved.range, range === "current" ? "pages" : range);
 		if (range === "current") assert.equal(retrieved.pages, "3");
 		await panel.handle({ ...request, full: true });
-		assert.deepEqual({ ...panel.current.messages[2].context.options }, { range: "auto" });
+		assert.deepEqual({ ...panel.current.messages[2].context.options }, {});
 		assert.equal(panel.current.messages[2].context.selection, "");
 		await panel.handle({ action: "retry", index: 1, model: "example" });
 		const retried = panel.current.messages[0].context;
@@ -173,55 +163,27 @@ test("legacy scopes stay with the original answer, its side chat and explicit re
 		if (range === "section") assert.equal(retried.options.section, "Methods");
 		if (range === "abstract") assert.equal(retried.selection, "");
 		await panel.handle(request);
-		assert.deepEqual({ ...panel.current.messages[2].context.options }, { range: "auto" });
+		assert.deepEqual({ ...panel.current.messages[2].context.options }, {});
 		assert.equal(state().options, undefined);
 		panel.close();
 	}
 });
 
-test("draft tasks survive reopen, can be cancelled and never become session defaults", async () => {
-	const contexts = [];
-	const { open, state, calls } = sideFixture((_, options) => {
-		contexts.push(options);
-		return "Evidence";
-	});
+test("legacy abstract draft restrictions become visible editable wording exactly once", async () => {
+	const { open, state } = sideFixture();
 	let panel = await open("FIRST");
-	const id = panel.active;
 	panel.current.draft = { text: "Screen" };
 	panel.current.options = { range: "abstract", reuseImages: true };
-	await panel.save();
-	panel.close();
-	panel = await open("FIRST");
-	assert.equal(state().draft.task, "abstract");
-	await panel.handle({ action: "draft", id, text: "Screen", task: "" });
-	await panel.handle({ ...request, images: [{ url: png }] });
-	assert.equal(contexts[0].range, "auto");
-	for (const task of ["abstract", "full", "annotations", "mineru"]) {
-		await panel.handle({ action: "draft", id, text: "Task", task });
+	for (let i = 0; i < 2; i++) {
+		await panel.save();
 		panel.close();
 		panel = await open("FIRST");
-		assert.equal(state().draft.task, task);
-		await panel.handle({ ...request, task });
-		assert.equal(state().draft, undefined);
-		const context = contexts.at(-1);
-		assert.equal(context.range, ["full", "abstract"].includes(task) ? task : "auto");
-		assert.equal(!!context.annotations, task === "annotations");
-		assert.equal(!!context.mineru, task === "mineru");
-		if (task === "abstract") {
-			assert.equal(calls.at(-1).images.length, 0);
-			assert.equal(calls.at(-1).input.selection, "");
-			assert.deepEqual(calls.at(-1).input.history, []);
-		}
-		await panel.handle({ action: "sideOpen", session: id, index: panel.current.messages.length - 1 });
-		await panel.handle({ action: "sideAsk", session: id, id: state().side.id, question: "Explain" });
-		assert.equal(contexts.at(-1).range, context.range);
-		assert.equal(contexts.at(-1).annotations, context.annotations);
-		assert.equal(contexts.at(-1).mineru, context.mineru);
-		await panel.handle(request);
-		assert.equal(contexts.at(-1).range, "selection");
-		assert.ok(!contexts.at(-1).annotations && !contexts.at(-1).mineru);
-		assert.equal(calls.at(-1).images.length, 0);
+		assert.equal(state().draft.text, "仅根据摘要回答。\nScreen");
+		assert.equal(state().draft.task, undefined);
 	}
+	await panel.handle({ action: "draft", id: panel.active, text: "Read the appendix", task: "abstract" });
+	await panel.handle(request);
+	assert.deepEqual({ ...panel.current.messages.at(-2).context.options }, {});
 	panel.close();
 });
 
@@ -466,7 +428,8 @@ test("note export escapes untrusted text and links the cited PDF in its library"
 	assert.match(items.at(-1).html, /&lt;img&gt;.*class="math".*OTHER\?page=3.*A &amp; B/);
 	assert.doesNotMatch(items.at(-1).html, /⟦quote⟧|「quote」/);
 	await notes.save(pdf, { role: "assistant", text: "[p. 1]⟦Private comment⟧ [p. 2]⟦Another comment⟧ [p. 1]⟦Actual text⟧",
-		sources: [{ title: "Rain", key: "FIRST", pages: [1], kind: "PDF + 批注", quotes: [{ page: 1, text: "Actual text" }] }] });
+		sources: [{ title: "Rain", key: "FIRST", pages: [1], kind: "PDF + 批注", annotationPages: [1, 2], quotes: [{ page: 1, text: "Actual text" }] }] });
+	assert.match(items.at(-1).html, /批注页码 1、2/);
 	assert.doesNotMatch(items.at(-1).html, /Private comment|Another comment|page=2/);
 	assert.match(items.at(-1).html, /引文待核对.*未匹配来源.*资料摘录.*Actual text/);
 	await notes.save({ id: 6, libraryID: 1, isEditable: () => true, isRegularItem: () => true }, {

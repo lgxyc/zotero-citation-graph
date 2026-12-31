@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
 
-function fixture({ isolated = true, account = "chatgpt", fail = false, mac = false } = {}) {
+function fixture({ isolated = true, account = "chatgpt", fail = false, mac = false, tools = [] } = {}) {
 	const requests = [];
 	let stopped = 0;
 	const Subprocess = {
@@ -19,8 +19,9 @@ function fixture({ isolated = true, account = "chatgpt", fail = false, mac = fal
 			assert.equal(args[0], "app-server");
 			const chunks = [];
 			function write(line) {
-				const { method, id, params } = JSON.parse(line);
-				requests.push({ method, params });
+				const { method, id, params, result: reply } = JSON.parse(line);
+				requests.push({ method, params, id, reply });
+				if (reply) return;
 				if (!id) return;
 				let result = {};
 				const events = [];
@@ -37,6 +38,10 @@ function fixture({ isolated = true, account = "chatgpt", fail = false, mac = fal
 				}
 				if (method === "turn/start") {
 					result.turn = { id: "turn" };
+					for (const [i, call] of tools.entries()) events.push({
+						id: "call-" + i, method: "item/tool/call",
+						params: { threadId: "paper", turnId: "turn", tool: "paper", namespace: null, callId: String(i), ...call }
+					});
 					events.push({ method: "item/started", params: { threadId: "paper", item: { type: "userMessage", content: params.input } } });
 					for (const delta of ["蓝", "色"]) events.push({ method: "item/agentMessage/delta",
 						params: { threadId: "paper", turnId: "turn", delta } });
@@ -135,4 +140,39 @@ test("a failed turn does not return a partial answer as complete", async () => {
 test("macOS starts the native Codex binary bundled with the npm launcher", async () => {
 	const { client } = fixture({ mac: true });
 	assert.equal((await client.models()).length, 2);
+});
+
+test("isolated turns answer repeatable paper calls by their request IDs, including failures and page images", async () => {
+	const { client, requests } = fixture({ tools: ["missing", "search", "image"].map(action => ({ arguments: { action } })) });
+	const image = { type: "inputImage", imageUrl: "data:image/png;base64,AAAA" };
+	const tool = {
+		spec: { type: "function", name: "paper", description: "Read", inputSchema: { type: "object" } },
+		async call({ action }) {
+			if (action === "missing") throw Error("Out of range");
+			return action === "search" ? "Page 25" : [image];
+		}
+	};
+	assert.equal(await client.ask({ prompt: "Compare", tool }), "蓝色");
+	assert.deepEqual(requests.find(r => r.method === "thread/start").params.dynamicTools, [tool.spec]);
+	assert.deepEqual(requests.filter(r => r.reply).map(r => [r.id, r.reply.success, r.reply.contentItems]), [
+		["call-0", false, [{ type: "inputText", text: "Out of range" }]],
+		["call-1", true, [{ type: "inputText", text: "Page 25" }]],
+		["call-2", true, [image]]
+	]);
+});
+
+test("other tools, namespaces, threads and turns cannot access papers", async () => {
+	for (const call of [{ tool: "shell" }, { namespace: "external" }, { threadId: "other" }, { turnId: "other" }]) {
+		const { client, requests } = fixture({ tools: [call] });
+		const tool = { spec: { name: "paper" }, call: () => assert.fail("unexpected disclosure") };
+		await assert.rejects(client.ask({ prompt: "Compare", tool }), /Unexpected Codex/);
+		assert.ok(!requests.some(r => r.reply));
+	}
+});
+
+test("cancellation during paper retrieval suppresses the tool response", async () => {
+	const { client, requests } = fixture({ tools: [{}] });
+	const tool = { spec: { name: "paper" }, call() { client.cancel(); return "Private text"; } };
+	await assert.rejects(client.ask({ prompt: "Compare", tool }), { name: "AbortError" });
+	assert.ok(!requests.some(r => r.reply));
 });

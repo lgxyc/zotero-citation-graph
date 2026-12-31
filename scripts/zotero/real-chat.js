@@ -56,7 +56,7 @@ async function checkRealChat(context) {
 	if (find("#model").value !== model || find("#settings span").textContent !== model) throw Error("Model not restored");
 	await key("Escape");
 	await record("model", { model, alternate, restored: true });
-	const question = "Which two types of neural networks did dominant sequence transduction models use? Reply in one short English sentence. Cite the complete first sentence of the abstract verbatim using the required page and exact sentence format.";
+	const question = "Read only PDF page 1. Which two types of neural networks did dominant sequence transduction models use? Reply in one short English sentence. Cite the complete first sentence of the abstract verbatim using the required page and exact sentence format.";
 	const answer = await ask(false, question);
 	const citation = find('#messages .assistant button[data-page="1"][data-quote]');
 	if (!/recurrent/i.test(answer) || !/convolutional/i.test(answer) || !citation ||
@@ -64,7 +64,7 @@ async function checkRealChat(context) {
 		throw Error("Incorrect abstract answer or citation: " + answer + " / " + citation?.dataset.quote);
 	}
 	const pages = [...doc.querySelectorAll("#messages .sources [data-page]")].map(el => el.dataset.page);
-	if (pages.length !== 6 || new Set(pages).size !== 6) throw Error("Unexpected automatic retrieval: " + pages);
+	if (pages.join() !== "1") throw Error("Expected only page 1: " + pages);
 	const quote = citation.dataset.quote;
 	await record("chat", { model, question, answer, quote, pages });
 	const annotations = pdf.getAnnotations().length;
