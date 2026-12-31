@@ -2,7 +2,7 @@
 "use strict";
 
 var BilingualView = {
-	selection(doc, text, languages, language, translate, close, pin, insert) {
+	selection(doc, text, languages, language, translate, close, insert) {
 		const popup = doc.createElement("aside");
 		popup.className = "cg-selection-translation";
 		popup.setAttribute("aria-label", "选区翻译");
@@ -42,36 +42,19 @@ var BilingualView = {
 		retry.addEventListener("click", () => translate(select.value, online));
 		add("p", text);
 		const result = add("p");
-		const save = add("button", "固定译文");
 		const note = add("button", "加入笔记");
 		const lookup = add("button", "用 Codex 翻译");
 		const origin = add("small");
 		origin.setAttribute("aria-live", "polite");
 		note.addEventListener("click", async () => {
-			const pinned = save.disabled;
-			note.disabled = select.disabled = lookup.disabled = save.disabled = true;
+			note.disabled = select.disabled = lookup.disabled = true;
 			try { origin.textContent = await insert(result.textContent); }
 			catch (error) { origin.textContent = error.message; note.disabled = false; }
-			finally { select.disabled = lookup.disabled = false; save.disabled = pinned; }
+			finally { select.disabled = lookup.disabled = false; }
 		});
-		save.title = "在本机保存，稍后从图表 → 固定译文找回";
 		lookup.addEventListener("click", () => {
 			online = !online;
 			translate(select.value, online);
-		});
-		save.addEventListener("click", async () => {
-			save.disabled = true;
-			select.disabled = lookup.disabled = true;
-			try {
-				await pin(select.value, result.textContent);
-				save.textContent = "已固定";
-				origin.textContent = "图表 → 固定译文";
-			}
-			catch {
-				save.disabled = false;
-				origin.textContent = "未能固定，请检查位置及本机存储后重试。";
-			}
-			finally { select.disabled = lookup.disabled = false; }
 		});
 		result.setAttribute("role", "status");
 		popup.addEventListener("keydown", event => {
@@ -85,9 +68,6 @@ var BilingualView = {
 			show(value, error = false, busy = false, source = "") {
 				note.hidden = !insert || error || busy || !value;
 				note.disabled = false;
-				save.hidden = !pin || error || busy;
-				save.disabled = false;
-				save.textContent = "固定译文";
 				if (source) online = false;
 				lookup.hidden = !source && !online;
 				lookup.textContent = online ? "查看本地释义" : "用 Codex 翻译";

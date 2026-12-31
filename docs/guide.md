@@ -77,25 +77,9 @@ Select **高亮摘录** at the top of the graph to browse PDF annotations across
 
 Expand **高亮摘录** in a paper’s details to see its annotations. This section stays hidden for papers without excerpts. Custom color labels change the graph’s legend and leave the original annotation colors intact.
 
-## Figures, equations and references
-
-In a Zotero PDF tab, click **图表** on the toolbar. The panel reads text locally, one page at a time. Filter by figure, table, algorithm, equation, reference or paragraph and search by keyword. Click an entry to locate and briefly highlight the source. Move the panel to the opposite side if it covers the text.
-
-Use **更多** for bookmarks, region capture and panel placement. The **⋯** button on each result opens its actions. Press Esc to dismiss these actions before closing the panel.
-
-Select a citation such as `[12]`, `[4–7,9]`, `[4], [5]` or `[4]–[6]` and click **预览参考文献**. Jump to each entry or use **打开来源** to inspect its DOI or arXiv record. **预览导入** opens the record for review. For entries without identifiers, use **按题名查找**, keep only the title in the import window and enable title search. Matching requires a separate references heading and entries numbered with square brackets or a period. After visiting a figure or reference, click **返回跳转前位置** to resume reading.
-
-Select a cross-reference such as `Fig. 2`, `表 3` or `(4)` to preview a figure, table or equation. **库内摘要** checks the reference DOI or arXiv ID against the current library. Only a unique match enables library navigation.
-
-Choose **添加书签** to store the reading position. Find, rename or remove it under **书签**. **高亮建议** uses local Chinese and English phrase patterns to identify possible contributions, results and limitations. Review each passage and click **添加高亮** to create a Zotero annotation.
-
-Check text across categories and click **加入问答** to review the selected passages and page numbers in a new conversation before sending. Captions include text only. To include the actual figure or equation layout, click **框选截图** and drag on the current page. Add up to four images totaling 8 MiB. Click a thumbnail to remove it or press Esc to cancel a capture.
-
-Navigation uses extractable Chinese and English captions, equation numbers and text coordinates. For pages without a text layer, matching local MinerU advanced cache entries support page-level navigation. Capture scans directly or reopen a searchable PDF after OCR. Unnumbered equations, complex columns and scattered glyphs can cause missed or incorrect matches. Closing the panel stops analysis and discards selections that have not been added to chat.
-
 ## Zotero notes
 
-In the PDF reader’s notes pane, open a child note of the current paper or a standalone note in the same library. If another paper’s child note is still visible, switch notes first. Use Zotero’s **Add to Note** and annotation tools for the original passage. Choose **翻译选区** and click **加入笔记** when the translation appears. The note receives the original text, translation and a link back to the PDF page. Delimited LaTeX becomes native math. In **图表**, choose **摘记** to collect selected text and captures. Screenshots require an open editable note and permission to add attachments.
+In the PDF reader’s notes pane, open a child note of the current paper or a standalone note in the same library. If another paper’s child note is still visible, switch notes first. Use Zotero’s **Add to Note** and annotation tools for the original passage. Choose **翻译选区** and click **加入笔记** when the translation appears. The note receives the original text, translation and a link back to the PDF page. Delimited LaTeX becomes native math.
 
 Chat temporarily hides the note for the same PDF. Click the note button below a main or side answer to insert the answer or a selected passage with headings, lists, formulas and sources. Close chat to see the note. Without an active note, single-paper content goes into a new child note. A child note created from the reader’s notes list opens for subsequent additions. For a standalone PDF, open a note in the same library or create a parent item first.
 
@@ -149,15 +133,15 @@ Run `codex login` and sign in with ChatGPT. Click the **双语阅读** icon in t
 
 Select text and click **翻译选区**. The plugin checks the local glossary (one `term = definition` per line), built-in Simplified Chinese research terms and exact matches in the current bilingual pane. A miss or an explicit click on **用 Codex 翻译** sends the selection (up to 12,000 characters) and glossary to Codex. On macOS, use **系统词典** directly for short terms. Language changes in the popup affect only this selection. Press Esc to close.
 
-When text coordinates are available, **固定译文** stores the original, translation and location. Reopen the PDF to see the marked passage. Search either language under **图表 → 固定译文** to locate or remove pins. Bookmarks and pins are stored as plain text under `citation-graph-marks` in the local profile and leave the PDF unchanged. Hover or focus a translated paragraph with coordinates to highlight its source, or click it to navigate.
-
 Shift-click **双语阅读** to translate only the current page. Scrolling does not submit other pages. Click the page button to translate another page, or **翻译全文** for the rest.
 
-Drag the divider or focus it and use the arrow keys to resize the panes. Double-click to reset the ratio. The reader remembers the width and fits the original PDF to the left pane, where annotations remain available. Scroll either pane to synchronize the reading position. Multiple columns can share a vertical position. Click a translation to locate the source. Paragraphs with source coordinates show the corresponding highlight colors.
+Drag the divider or focus it and use the arrow keys to resize the panes. Double-click to reset the ratio. The reader remembers the width and fits the original PDF to the left pane, where annotations remain available. Scroll either pane to synchronize the reading position. Multiple columns can share a vertical position. Hover over a translated paragraph with coordinates or focus it with the keyboard to highlight the source temporarily. Click to navigate to the passage. The translation also shows the colors of Zotero highlights on the source.
 
 Click the toolbar icon again to close the pane and pause translation. Completed pages are cached locally by language and reused when the source text and glossary still match. Retry failed pages individually or together. The reader can reuse existing local MinerU output. Scanned pages without a text layer or usable cached text require OCR.
 
 Blank translations are retried once. Unchanged paragraphs on the same page can be reused after a source edit if the language and glossary still match. After translation, open **翻译设置** and click **导出双语 PDF** or **导出译文 PDF**. The export reflows searchable text by original page and paragraph for requested pages only. It omits original figures and layout. Confirm any pages without translations to include a placeholder for each.
+
+Earlier versions stored bookmarks and pinned translations as plain text in the Zotero profile’s `citation-graph-marks` folder. Those files remain in place. The plugin no longer reads or writes them. No migration is required.
 
 ## Reading status
 

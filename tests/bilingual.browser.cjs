@@ -130,6 +130,28 @@ async function checkReader(browser) {
 	assert.equal(await popup.getByRole("status").innerText(), "English");
 	await popup.getByRole("combobox").press("Escape");
 	assert.equal(await popup.count(), 0);
+	await page.addScriptTag({ path: "src/bilingual.js" });
+	await page.addScriptTag({ path: "src/plugin.js" });
+	await page.evaluate(() => {
+		const pdf = { id: 21, isPDFAttachment: () => true };
+		window.Zotero = { Items: { get: () => pdf }, Prefs: { get: () => "" } };
+		window.ChatNotes = { addTranslation(win, item, entry) {
+			if (win === window && item === pdf) window.added = entry;
+			return "已发送至当前笔记";
+		} };
+		window.CitationGraph.renderSelectionPopup({ reader: { itemID: pdf.id, _window: window }, doc: document,
+			params: { annotation: { text: "baseline", position: { pageIndex: 3, rects: [[10, 20, 50, 30]] } } },
+			append: node => document.body.append(node) });
+	});
+	await page.getByRole("button", { name: "翻译选区" }).click();
+	await popup.getByText("本地科研词典").waitFor();
+	assert.deepEqual(await popup.locator("button").allTextContents(), ["关闭", "重试", "加入笔记", "用 Codex 翻译"]);
+	await popup.getByRole("button", { name: "加入笔记" }).click();
+	await popup.getByText("已发送至当前笔记").waitFor();
+	const added = await page.evaluate(() => window.added);
+	assert.equal(added.text, "baseline");
+	assert.equal(added.page, 4);
+	assert.match(added.translation, /基线/);
 	assert.deepEqual(errors, []);
 }
 

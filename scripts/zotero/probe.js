@@ -321,7 +321,7 @@ async function checkNativeNote(data) {
 	const instance = await waitFor(() => pane.activeEditor?.getCurrentInstance(), "native note editor");
 	await instance._initPromise;
 	const buttons = [];
-	Zotero.CitationGraph.renderChatButton({ reader, doc, append: button => buttons.push(button),
+	Zotero.CitationGraph.renderSelectionPopup({ reader, doc, append: button => buttons.push(button),
 		params: { annotation: { text: "baseline", position: { pageIndex: 0 } } } });
 	buttons.find(button => button.textContent === "翻译选区").click();
 	const popup = doc.querySelector(".cg-selection-translation");

@@ -263,8 +263,8 @@ class PaperPanel {
 		if (!this.current || seed) this.createSession();
 		if (seed) {
 			const session = this.current;
-			session.draft = { text: seed.prompt || "", images: validatedImages(seed.images || []), task: draftTask(seed.task) };
-			const saved = seed.images ? await this.save() : await this.add(seed);
+			session.draft = { text: seed.prompt || "", task: draftTask(seed.task) };
+			const saved = await this.add(seed);
 			if (this.closed) return;
 			if (saved === false) throw Error("无法保存问答草稿，请检查本机存储后重试。");
 			if (this.current !== session) throw Error("问答已切换，请重试。");

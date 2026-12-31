@@ -99,7 +99,7 @@ async function setup({ texts = ["Snow", "Tree", ""], current = 1, manual = false
 			return f.respond ? f.respond(texts, onDelta) : JSON.stringify(texts.map(text => "译文 " + text));
 		}
 	}
-	const sources = ["bilingual-text", "bilingual-translation", "bilingual"].map(name => readFileSync("src/" + name + ".js", "utf8"));
+	const sources = ["passage", "bilingual-text", "bilingual-translation", "bilingual"].map(name => readFileSync("src/" + name + ".js", "utf8"));
 	f.plugin = vm.runInNewContext(sources.join("\n") + "\nBilingualReader", {
 		Zotero, BilingualView, BilingualLayout: { mount: () => () => {} }, setTimeout, clearTimeout, CodexClient, Components: { utils: { cloneInto: x => x } }
 	});
@@ -187,6 +187,25 @@ test("link native highlights across pages and release all observers on close", a
 	await f.events.click();
 	assert.ok(f.closed && f.stopped);
 	for (const key of ["scroll", "notify", "pref", "resize", "timer"]) assert.equal(f.events[key], undefined);
+});
+
+test("bilingual previews draw temporary source highlights and clear them on blur and close", async () => {
+	const f = await setup({ texts: ["Snow"] });
+	const marks = [];
+	const div = { ownerDocument: { createElement: () => ({ style: {}, remove() { this.removed = true; } }) },
+		append: mark => marks.push(mark) };
+	const viewport = { width: 100, height: 100, convertToViewportRectangle: ([x, y, r, t]) => [x, 100 - y, r, 100 - t] };
+	f.viewer.getPageView = () => ({ div, viewport });
+	f.actions.preview(0, 0);
+	assert.equal(marks.length, 1);
+	assert.equal(marks[0].style.background, "#5898ff40");
+	assert.equal(marks[0].style.pointerEvents, "none");
+	assert.equal(marks[0].style.left, "2%");
+	f.actions.preview();
+	assert.ok(marks[0].removed);
+	f.actions.preview(0, 1);
+	f.plugin.shutdown();
+	assert.ok(marks[1].removed);
 });
 
 test("show complete strings as they arrive but never cache partial or obsolete translations", async () => {

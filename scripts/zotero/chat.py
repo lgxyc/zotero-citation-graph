@@ -7,8 +7,8 @@ import sys
 import tempfile
 
 
-def sample_pdf(lines=None):
-    stream = "\n".join(lines or [
+def sample_pdf():
+    stream = "\n".join([
         "q 1 0 0 rg 120 300 m 220 300 l 170 390 l h f Q",
         "q 0 0.75 0 rg 280 300 90 90 re f Q",
         "BT /F1 12 Tf 40 600 Td (The winter signal is turquoise.) Tj ET",

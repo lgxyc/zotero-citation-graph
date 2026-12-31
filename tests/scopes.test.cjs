@@ -175,11 +175,11 @@ test("reader chat and translation only appear for selected text in the displayed
 			assert.equal(button.style.width, "100%");
 		}
 	};
-	plugin.renderChatButton(event);
+	plugin.renderSelectionPopup(event);
 	const annotation = { text: "  Selected text  ", position: { pageIndex: 7 } };
-	plugin.renderChatButton({ ...event, params: { annotation } });
-	plugin.renderChatButton({ ...event, params: { annotation: { text: "  " } } });
-	plugin.renderChatButton({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
+	plugin.renderSelectionPopup({ ...event, params: { annotation } });
+	plugin.renderSelectionPopup({ ...event, params: { annotation: { text: "  " } } });
+	plugin.renderSelectionPopup({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
 	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex", "翻译选区"]);
 	assert.equal(buttons[0].firstChild.tag, "svg");
 	assert.equal(buttons[0].firstChild["aria-hidden"], "true");

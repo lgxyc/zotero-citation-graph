@@ -1,7 +1,6 @@
 /* exported CitationGraph */
 /* global PaperImport */
 /* global Notices, Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, BilingualReader */
-/* global ReaderElements */
 
 "use strict";
 
@@ -55,11 +54,9 @@ var CitationGraph = {
 			}
 		};
 		await step("menus", () => this.registerMenus());
-		await step("reader elements", () => Zotero.Reader.registerEventListener("renderToolbar", ReaderElements.toolbar, this.id));
-		await step("reference preview", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", ReaderElements.preview, this.id));
 		await step("section", () => this.registerSection());
 		await step("preferences", () => this.registerPrefPane());
-		await step("reader chat", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", this.renderChatButton, this.id));
+		await step("reader selection", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", this.renderSelectionPopup, this.id));
 		await step("bilingual reader", () => Zotero.Reader.registerEventListener("renderToolbar", BilingualReader.toolbar, this.id));
 		for (let win of Zotero.getMainWindows()) {
 			this.onMainWindowLoad(win);
@@ -80,7 +77,6 @@ var CitationGraph = {
 				// window already gone
 			}
 		}
-		ReaderElements.shutdown();
 		this._tabs.clear();
 		for (const frame of this._egoFrames) this.destroyEgoFrame(frame);
 		for (let menuID of this._menuIDs) Zotero.MenuManager.unregisterMenu(menuID);
@@ -807,19 +803,31 @@ var CitationGraph = {
 		return choices;
 	},
 
-	renderChatButton({ reader, doc, params, append }) {
+	renderSelectionPopup({ reader, doc, params, append }) {
 		const itemID = reader.itemID;
 		const attachment = itemID && Zotero.Items.get(itemID);
 		if (!attachment || attachment.deleted || !attachment.isPDFAttachment()) return;
 		const selection = params?.annotation?.text?.trim();
 		if (!selection) return;
-		const button = doc.createElement("button");
-		button.type = "button";
-		button.textContent = "询问 Codex";
-		button.title = "就选中文字提问";
-		button.className = "toolbar-button wide-button";
-		button.setAttribute("data-tabstop", "1");
-		button.style.width = "100%";
+		function action(label, title) {
+			const button = doc.createElement("button");
+			button.type = "button";
+			button.textContent = label;
+			button.title = title;
+			button.className = "toolbar-button wide-button";
+			button.setAttribute("data-tabstop", "1");
+			button.style.width = "100%";
+			return button;
+		}
+		if (Zotero.isMac && selection.length <= 80 && /^[\p{L}][\p{L}\p{M}’' -]*$/u.test(selection)) {
+			const dictionary = action("系统词典", "在本机词典中查找，不发送给 Codex");
+			dictionary.addEventListener("click", () => {
+				try { Zotero.launchURL("dict://" + encodeURIComponent(selection)); }
+				catch { Notices.show(doc.defaultView, "未找到系统词典，请检查词典应用。"); }
+			});
+			append(dictionary);
+		}
+		const button = action("询问 Codex", "就选中文字提问");
 		button.style.gap = "5px";
 
 		const svgNS = "http://www.w3.org/2000/svg";
@@ -856,7 +864,7 @@ var CitationGraph = {
 			}
 		});
 		append(button);
-		BilingualReader.selection(doc, attachment, selection, append, params.annotation.position, reader);
+		BilingualReader.selection(doc, attachment, selection, append, params.annotation.position?.pageIndex, reader._window);
 	},
 
 	async localPDF(item) {
