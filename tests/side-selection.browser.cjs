@@ -20,9 +20,13 @@ async function checkSelection(browser) {
 		document.querySelector("#inline").innerHTML = "Use " + math("x^2", false) + " here.";
 		document.querySelector("#display").innerHTML = math("\\frac{a}{b}", true);
 		window.opened = [];
+		window.quotes = [{ kind: "pdf" }];
 		window.releases = 0;
 		window.controller = window.SideSelection.mount(messages,
-			(index, quote) => window.opened.push({ index, quote }), () => window.releases++);
+			(index, quote) => window.opened.push({ index, quote }), () => window.releases++, quote => {
+				window.quotes.push(quote);
+				window.controller.markDraft(window.quotes);
+			});
 		window.select = (start, end = start) => {
 			const range = document.createRange();
 			range.selectNodeContents(document.querySelector(start));
@@ -67,6 +71,78 @@ async function checkSelection(browser) {
 	await open("Use $x^2$ here.");
 	await select("#inline mi");
 	await open("$x^2$");
+	const comment = page.locator("#selectionComment");
+	const confirm = page.locator("#confirmSelection");
+	const badges = page.locator(".answer-quote-number");
+	await select("strong");
+	await comment.waitFor();
+	assert.ok(!await comment.evaluate(node => node === document.activeElement));
+	await comment.fill("取消本次选择");
+	await page.keyboard.press("Escape");
+	await button.waitFor({ state: "hidden" });
+	await select("strong");
+	await page.locator("#cancelSelection").click();
+	await button.waitFor({ state: "hidden" });
+	await select("strong");
+	await comment.fill("放弃本次输入");
+	await page.locator("footer").click();
+	await button.waitFor({ state: "hidden" });
+	await select("#inline mi");
+	await comment.waitFor();
+	assert.equal(await comment.inputValue(), "");
+	await confirm.click();
+	await select("strong");
+	await comment.fill("定义是什么？");
+	assert.ok(await page.evaluate(() => window.CSS.highlights.has("pending-quote")));
+	await page.evaluate(() => {
+		const answer = document.querySelector(".assistant");
+		answer.replaceWith(answer.cloneNode(true));
+	});
+	assert.ok(await comment.evaluate(node => node === document.activeElement));
+	await page.keyboard.press("Enter");
+	assert.deepEqual(await badges.allTextContents(), ["2", "3"]);
+	assert.deepEqual(await page.evaluate(() => window.quotes.slice(1).map(({ index, text, comment }) =>
+		[index, text, comment])), [[1, "$x^2$", ""], [1, "the theorem", "定义是什么？"]]);
+	assert.equal(await page.evaluate(() => window.CSS.highlights.get("draft-quotes").size), 2);
+	assert.ok(!await page.evaluate(() => window.CSS.highlights.has("pending-quote")));
+	await page.evaluate(() => {
+		const other = document.querySelector(".assistant:last-child");
+		other.innerHTML = "<p>the theorem</p><p style='margin-block:800px' id='second'>the theorem</p>";
+		document.querySelector("#second").scrollIntoView({ block: "center" });
+	});
+	await page.evaluate(() => {
+		const range = document.createRange();
+		range.selectNodeContents(document.querySelector("#second").firstChild);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(range);
+	});
+	await confirm.click();
+	assert.equal(await page.evaluate(() => window.quotes.at(-1).index), 3);
+	await page.evaluate(() => {
+		const other = document.querySelector(".assistant:last-child");
+		const redraw = other.cloneNode(true);
+		redraw.querySelector("#second").textContent += " continues to stream";
+		other.replaceWith(redraw);
+		document.getElementById("messages").scrollTop = 0;
+	});
+	await badges.last().waitFor({ state: "hidden" });
+	await page.setViewportSize({ width: 280, height: 400 });
+	assert.ok(await page.evaluate(() => window.controller.locate(window.quotes.at(-1))));
+	await badges.last().waitFor();
+	assert.equal(await page.evaluate(() => [...window.CSS.highlights.get("draft-quotes")].at(-1).toString()), "the theorem");
+	const second = await page.locator("#second").boundingBox();
+	assert.ok(Math.abs(second.y - 200) < 40);
+	await page.evaluate(() => {
+		document.querySelector("#second").textContent = "a different theorem";
+	});
+	assert.ok(!await page.evaluate(() => window.controller.locate(window.quotes.at(-1))));
+	assert.deepEqual(await badges.allTextContents(), ["2", "3"]);
+	await page.evaluate(() => {
+		window.controller.markDraft([]);
+		document.getElementById("messages").scrollTop = 0;
+	});
+	assert.equal(await badges.count(), 0);
+	assert.ok(!await page.evaluate(() => window.CSS.highlights.has("draft-quotes")));
 	await page.emulateMedia({ colorScheme: "dark" });
 	await select("strong");
 	await button.waitFor();

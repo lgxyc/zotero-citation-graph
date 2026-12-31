@@ -363,3 +363,15 @@ test("a supporting phrase is verifiable but substituting typeset math for raw PD
 	assert.deepEqual(Array.from(result.sources[0].quotes, q => q.text), [phrase, pages[3]]);
 	assert.match(result.warnings.at(-1), /^1 处/);
 });
+
+test("numbered PDF selections restrict evidence to their original pages, even with repeated words", async () => {
+	const { api, main, pages } = fixture();
+	pages[0] = "A new algorithm";
+	const result = await api.context(main, "", { passages: [
+		{ page: 3, text: "new algorithm" }, { page: 4, text: "Measurements" },
+		{ page: 2, text: "Methods" }, { page: 1, endPage: 2, text: "algorithm I. Introduction" }
+	] });
+	assert.deepEqual([...result.sources[0].pages], [3, 4]);
+	result.checkQuotes("[p. 1]⟦new algorithm⟧ [p. 3]⟦new algorithm⟧ [p. 3]⟦Methods⟧ [p. 4]⟦Measurements⟧");
+	assert.deepEqual(Array.from(result.sources[0].quotes, q => [q.page, q.text]), [[3, "new algorithm"], [4, "Measurements"]]);
+});

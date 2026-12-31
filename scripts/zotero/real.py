@@ -108,7 +108,7 @@ def check(binary, xpi, output, cases=CASES, cache=CACHE, mcp_python=None, deriva
                 if hashlib.sha256(xpi.read_bytes()).hexdigest() != inputs["xpi"]:
                     raise SystemExit("XPI changed during acceptance")
                 try:
-                    run(binary, xpi, folder, probe, timeout=1200 if case == "restart" else 420,
+                    run(binary, xpi, folder, probe, timeout={"restart": 1200, "selection": 660}.get(case, 420),
                         gecko_menus=True, api_port=port, on_ready=check_client if port else None)
                     break
                 except (SystemExit, subprocess.SubprocessError) as exc:

@@ -9,6 +9,65 @@ const noteSource = Symbol("noteSource");
 const noteEntities = { "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
 const summaryPattern = /^[ \t]*(?:摘要|abstract)[ \t]*[:：][ \t]*(.+)$/im;
 
+function selectionPosition(position) {
+	const { pageIndex, rects, nextPageRects } = position || {};
+	const valid = lines => Array.isArray(lines) && lines.length && lines.every(rect =>
+		Array.isArray(rect) && rect.length === 4 && rect.every(Number.isFinite));
+	if (!Number.isSafeInteger(pageIndex) || pageIndex < 0 || !valid(rects) || (nextPageRects && !valid(nextPageRects))) return;
+	const copy = lines => Array.from(lines, rect => Array.from(rect));
+	return { pageIndex, rects: copy(rects), ...(nextPageRects && { nextPageRects: copy(nextPageRects) }) };
+}
+
+function editSelection(doc, button, submit) {
+	const bar = doc.createElement("div");
+	bar.className = "citation-graph-quote";
+	bar.style.cssText = "display:flex;align-items:center;gap:3px;padding:3px 3px 3px 9px;border:1px solid #8885;border-radius:18px;background:var(--color-background);box-shadow:0 1px 3px #0001";
+	const input = doc.createElement("input");
+	input.type = "text";
+	input.placeholder = "添加可选评论…";
+	input.maxLength = 4000;
+	input.setAttribute("aria-label", "选文评论");
+	input.setAttribute("data-tabstop", "1");
+	input.style.cssText = "flex:1;min-width:0;padding:0;border:none;background:transparent;color:inherit;font:inherit;user-select:text";
+	bar.append(input);
+	function action(name, label, glyph) {
+		const node = doc.createElement("button");
+		node.type = "button";
+		node.className = name;
+		node.title = label;
+		node.textContent = glyph;
+		node.setAttribute("aria-label", label);
+		node.setAttribute("data-tabstop", "1");
+		node.style.cssText = "display:grid;place-items:center;padding:0;width:23px;height:23px;border-radius:50%;font:15px/1 system-ui;cursor:pointer";
+		bar.append(node);
+		return node;
+	}
+	const cancel = action("cancel", "取消", "×");
+	const confirm = action("confirm", "加入提问", "✓");
+	confirm.style.background = "var(--fill-primary)";
+	confirm.style.color = "var(--color-background)";
+	const close = () => bar.replaceWith(button);
+	async function save() {
+		if (confirm.disabled) return;
+		confirm.disabled = true;
+		try {
+			if (await submit(input.value.trim(), bar) && bar.isConnected) close();
+		}
+		finally { confirm.disabled = false; }
+	}
+	cancel.addEventListener("click", close);
+	confirm.addEventListener("click", save);
+	input.addEventListener("keydown", event => {
+		if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+		event.preventDefault();
+		if (event.key === "Escape") close();
+		else save();
+	});
+	const keyboard = doc.activeElement === button;
+	button.replaceWith(bar);
+	if (keyboard) input.focus({ preventScroll: true });
+}
+
 /* global PaperDiscovery */
 var CitationGraph = {
 	TAB_TYPE: "citationgraph",          // no "-" allowed: Zotero splits tab types on it
@@ -834,23 +893,39 @@ var CitationGraph = {
 		path.setAttribute("d", "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z M7 11h10 M7 15h6 M7 7h8");
 		icon.append(path);
 		button.prepend(icon);
-		button.addEventListener("click", async () => {
+		button.addEventListener("click", () => {
 			const win = Zotero.getMainWindow();
+			const position = selectionPosition(params.annotation.position);
+			const panel = () => PaperChat.windows?.get(itemID) || (PaperChat.panel?.attachment.id === itemID ? PaperChat.panel : null);
+			const original = panel();
+			const session = original?.active;
 			const current = () => !win.closed && !doc.defaultView?.closed && reader.itemID === itemID;
-			try {
-				const available = !attachment.deleted && await attachment.fileExists();
-				if (!current()) return;
-				if (!available || attachment.deleted) {
-					Notices.show(doc.defaultView || win, "本地未找到这篇论文的 PDF。");
-					return;
+			async function add(comment, bar) {
+				try {
+					const available = !attachment.deleted && await attachment.fileExists();
+					if (!current() || (bar && !bar.isConnected)) return;
+					if (!available || attachment.deleted) {
+						Notices.show(doc.defaultView || win, "本地未找到这篇论文的 PDF。");
+						return;
+					}
+					if (panel() !== original || original?.active !== session) {
+						Notices.show(doc.defaultView || win, "问答已切换，请重新选择原文。");
+						return true;
+					}
+					const quote = position ? { kind: "pdf", text: selection, comment, position } : selection;
+					const view = bar && reader._internalReader?._lastView;
+					const added = await PaperChat.open(win, attachment, quote);
+					if (added && bar?.isConnected && current()) view?.clearSelection?.();
+					return added;
 				}
-				await PaperChat.open(win, attachment, selection);
+				catch (error) {
+					if (!current()) return;
+					Zotero.logError(error);
+					Notices.show(doc.defaultView || win, "无法打开 Codex 论文问答。");
+				}
 			}
-			catch (error) {
-				if (!current()) return;
-				Zotero.logError(error);
-				Notices.show(doc.defaultView || win, "无法打开 Codex 论文问答。");
-			}
+			if (!position) return add("");
+			editSelection(doc, button, add);
 		});
 		append(button);
 	},

@@ -24,6 +24,7 @@
 		button.hidden = box.bottom <= area.top || box.top >= area.bottom;
 		if (button.hidden) return;
 		const gap = 6;
+		button.style.maxWidth = Math.max(0, area.width - gap * 2) + "px";
 		const width = button.offsetWidth;
 		const height = button.offsetHeight;
 		const left = Math.max(area.left + gap, (box.left + box.right - width) / 2);
@@ -40,17 +41,44 @@
 			path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
 			node = node.parentNode;
 		}
-		return root => [path.reduce((parent, index) => parent?.childNodes[index], root), offset];
+		return { path, offset };
 	}
 
-	function mount(messages, onOpen, onRelease) {
-		const button = document.createElement("button");
-		button.id = "sideSelection";
-		button.type = "button";
-		button.hidden = true;
-		button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 20H3l1.4-4a9 9 0 1 1 3.6 4ZM12 8v8m-4-4h8"/></svg>侧边聊天';
-		document.body.append(button);
+	function resolve(messages, quote) {
+		if (!Number.isSafeInteger(quote.index)) return;
+		const answer = messages.querySelector('.assistant[data-index="' + quote.index + '"]');
+		if (!answer) return;
+		const point = ({ path, offset }) => [path.reduce((node, i) => node.childNodes[i], answer), offset];
+		const range = document.createRange();
+		try {
+			range.setStart(...point(quote.start));
+			range.setEnd(...point(quote.end));
+		}
+		catch {
+			return;
+		}
+		if (excerpt(range) === quote.text) return { answer, range };
+	}
+
+	function mount(messages, onOpen, onRelease, onQuote) {
+		const bar = document.createElement("div");
+		bar.id = "selectionBar";
+		bar.hidden = true;
+		bar.innerHTML = `<button type="button" id="sideSelection"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 20H3l1.4-4a9 9 0 1 1 3.6 4ZM12 8v8m-4-4h8"/></svg>侧边聊天</button>
+			<input id="selectionComment" placeholder="添加可选评论…" aria-label="添加可选评论" maxlength="4000">
+			<button type="button" id="cancelSelection" aria-label="取消批注" title="取消批注 (Esc)">×</button>
+			<button type="button" id="confirmSelection" aria-label="加入提问" title="加入提问 (Enter)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 13 5 5L19 6"/></svg></button>`;
+		const button = bar.querySelector("#sideSelection");
+		const comment = bar.querySelector("input");
+		const cancel = bar.querySelector("#cancelSelection");
+		const confirm = bar.querySelector("#confirmSelection");
+		cancel.hidden = confirm.hidden = comment.hidden = !onQuote;
+		const layer = document.createElement("div");
+		layer.id = "answerQuoteMarks";
+		layer.setAttribute("aria-hidden", "true");
+		document.body.append(bar, layer);
 		let selected, dragging, pending;
+		let quotes = [], marks = [];
 
 		function release() {
 			if (pending && !dragging && !selected) {
@@ -61,54 +89,92 @@
 
 		function clear() {
 			selected = dragging = null;
-			button.hidden = true;
+			bar.hidden = true;
+			comment.value = "";
+			CSS.highlights?.delete("pending-quote");
 			release();
 		}
 
+		function dismiss() {
+			clear();
+			window.getSelection().removeAllRanges();
+		}
+
 		function display() {
-			if (selected) position(button, selected.range, messages);
+			if (selected) position(bar, selected.range, messages);
+			if (!marks.length) return;
+			const area = messages.getBoundingClientRect();
+			const rects = marks.map(({ range }) => range.getClientRects()[0]);
+			marks.forEach(({ badge }, i) => {
+				const rect = rects[i];
+				badge.hidden = !rect || rect.bottom <= area.top || rect.top >= area.bottom
+					|| rect.right <= area.left || rect.left >= area.right;
+				if (badge.hidden) return;
+				badge.style.left = Math.min(area.right - 24, rect.right + 1) + "px";
+				badge.style.top = Math.max(area.top, rect.top - 16) + "px";
+			});
+		}
+
+		// Keep badges out of the transcript. Inserting nodes into an answer would
+		// invalidate both Markdown block offsets and the native selection.
+		function markDraft(next) {
+			quotes = next;
+			marks = [];
+			const highlights = CSS.highlights && new window.Highlight();
+			quotes.forEach((quote, i) => {
+				if (quote.kind !== "answer") return;
+				const found = resolve(messages, quote);
+				if (!found) return;
+				const badge = document.createElement("span");
+				badge.className = "answer-quote-number";
+				badge.textContent = i + 1;
+				marks.push({ ...found, badge });
+				highlights?.add(found.range);
+			});
+			layer.replaceChildren(...marks.map(mark => mark.badge));
+			if (marks.length) CSS.highlights?.set("draft-quotes", highlights);
+			else CSS.highlights?.delete("draft-quotes");
+			display();
 		}
 
 		function update() {
-			if (dragging) return;
+			if (dragging || (selected && bar.contains(document.activeElement))) return;
 			const selection = window.getSelection();
 			if (selection.isCollapsed || selection.rangeCount !== 1) return clear();
 			const range = selection.getRangeAt(0).cloneRange();
 			const answer = answerAt(range.commonAncestorContainer);
 			if (!answer || !messages.contains(answer)) return clear();
 			const index = Number(answer.dataset.index);
-			const quote = excerpt(range);
-			if (!quote || !Number.isSafeInteger(index) || index < 0) return clear();
-			selected = {
-				index, quote, range, answer,
+			const text = excerpt(range);
+			if (!text || !Number.isSafeInteger(index) || index < 0) return clear();
+			selected = { answer, range, quote: {
+				kind: "answer", index, text,
 				start: boundary(answer, range.startContainer, range.startOffset),
 				end: boundary(answer, range.endContainer, range.endOffset)
-			};
+			} };
 			display();
 		}
 
-		new MutationObserver(() => {
-			if (!selected || selected.answer.isConnected) return;
-			const answer = messages.querySelector('.assistant[data-index="' + selected.index + '"]');
-			if (!answer) return clear();
-			const range = document.createRange();
-			try {
-				range.setStart(...selected.start(answer));
-				range.setEnd(...selected.end(answer));
-			}
-			catch {
-				return clear();
-			}
-			if (excerpt(range) !== selected.quote) return clear();
+		function restoreSelection() {
+			const found = resolve(messages, selected.quote);
+			if (!found) return clear();
+			selected = { ...found, quote: selected.quote };
+			if (bar.contains(document.activeElement)) return preview();
 			const selection = window.getSelection();
 			selection.removeAllRanges();
-			selection.addRange(range);
-			update();
-		}).observe(messages, { childList: true });
+			selection.addRange(found.range);
+		}
+
+		new MutationObserver(records => {
+			if (selected && !selected.answer.isConnected) restoreSelection();
+			if (quotes.length && records.some(({ target }) => target === messages ||
+				marks.some(mark => !mark.answer.isConnected || mark.answer.contains(target)))) markDraft(quotes);
+			else display();
+		}).observe(messages, { childList: true, subtree: true, characterData: true });
 
 		document.addEventListener("selectionchange", update);
 		document.addEventListener("pointerdown", event => {
-			if (button.contains(event.target) || event.button !== 0) return;
+			if (bar.contains(event.target) || event.button !== 0) return;
 			clear();
 			if (messages.contains(event.target)) dragging = answerAt(event.target);
 		});
@@ -130,29 +196,61 @@
 			update();
 		});
 		document.addEventListener("keydown", event => {
-			if (event.key === "Escape") clear();
-			if (event.key === "Tab" && !event.shiftKey && !button.hidden
+			if (event.isComposing) return;
+			if (event.key === "Escape" && selected) dismiss();
+			if (event.key === "Tab" && !event.shiftKey && !bar.hidden
 				&& (event.target === document.body || messages.contains(event.target))) {
 				event.preventDefault();
 				button.focus({ preventScroll: true });
 			}
 		});
 		messages.addEventListener("scroll", display, true);
+		messages.addEventListener("toggle", display, true);
 		new ResizeObserver(display).observe(messages);
 		window.addEventListener("blur", () => {
 			if (dragging) clear();
 		});
-		button.onmousedown = event => event.preventDefault();
-		button.onclick = () => {
+
+		function preview() {
+			if (selected) CSS.highlights?.set("pending-quote", new window.Highlight(selected.range));
+		}
+
+		function accept(side) {
 			if (!selected) return;
-			const { index, quote } = selected;
-			clear();
-			window.getSelection().removeAllRanges();
-			onOpen(index, quote);
+			const { quote } = selected;
+			const value = comment.value.trim();
+			dismiss();
+			if (side) onOpen(quote.index, quote.text);
+			else onQuote({ ...quote, comment: value });
+		}
+
+		comment.onfocus = preview;
+		comment.onkeydown = event => {
+			if (event.key === "Enter" && !event.isComposing) accept(false);
 		};
+		button.onmousedown = confirm.onmousedown = event => event.preventDefault();
+		button.onclick = () => accept(true);
+		cancel.onclick = dismiss;
+		confirm.onclick = () => accept(false);
 
 		return {
-			clear,
+			clear, markDraft,
+			locate(quote) {
+				const found = resolve(messages, quote);
+				if (!found) return false;
+				const rect = found.range.getClientRects()[0];
+				if (!rect) return false;
+				const scroller = elementAt(found.range.startContainer).closest("pre, table, .katex");
+				if (scroller) {
+					const box = scroller.getBoundingClientRect();
+					if (rect.left < box.left || rect.right > box.right)
+						scroller.scrollLeft += rect.left - box.left - (box.width - rect.width) / 2;
+				}
+				const area = messages.getBoundingClientRect();
+				messages.scrollTop += rect.top - area.top - (area.height - rect.height) / 2;
+				display();
+				return true;
+			},
 			holds(node, keep = 0) {
 				if (dragging !== node && selected?.answer !== node) return false;
 				// Appending after the selection leaves the native range intact.

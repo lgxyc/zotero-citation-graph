@@ -6,6 +6,7 @@
 	// displayed in each row, keeping large image data out of serialized keys.
 	function sameQuestion(a, b) {
 		return a.text === b.text && a.reuseImages === b.reuseImages && String(a.imageIndices) === String(b.imageIndices)
+			&& JSON.stringify(a.context?.quotes) === JSON.stringify(b.context?.quotes)
 			&& a.context?.options?.range === b.context?.options?.range
 			&& a.images?.length === b.images?.length && !a.images?.some((image, i) => {
 				const next = b.images[i];

@@ -82,6 +82,7 @@
 					</div>
 					<button id="clearSelection" type="button" title="移除选文" aria-label="移除选文">×</button>
 				</div>
+				<div id="draftQuotes" aria-label="本次提问的选段"></div>
 				<div id="attachments" class="images"></div>
 			</div>
 			<div class="row input">
@@ -134,6 +135,17 @@
 			</form>
 		</div>
 	</aside>
+	<template id="draftQuote">
+		<div class="draft-quote">
+			<button type="button" class="quote-locate" title="回到出处"></button>
+			<button type="button" class="quote-preview" aria-expanded="false" title="展开或收起选段">
+				<span class="quote-text"></span><span class="quote-comment"></span>
+			</button>
+			<button type="button" class="quote-edit" aria-label="修改评论" title="修改评论"></button>
+			<button type="button" class="quote-remove" aria-label="移除选段" title="移除选段">×</button>
+			<input hidden maxlength="4000" aria-label="修改选段评论" placeholder="添加可选评论…">
+		</div>
+	</template>
 	<template id="sideOpenIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a9 9 0 0 1-12.5 8.3L3 21l1.2-5.4A9 9 0 1 1 21 11.5ZM8.5 12h7M12 8.5v7"/></svg></template>
 	<dialog id="preview" aria-label="查看截图">
 		<button type="button" title="关闭预览" aria-label="关闭预览">×</button>

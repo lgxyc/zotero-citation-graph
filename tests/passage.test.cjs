@@ -12,6 +12,8 @@ function fixture(lines) {
 		createElement: () => ({
 			ownerDocument: doc, style: {}, children: [],
 			append(child) { this.children.push(child); },
+			get firstChild() { return this.children[0]; },
+			setAttribute(name, value) { this[name] = String(value); },
 			remove() { this.removed = true; },
 			animate(frames, timing) { this.timing = timing; }
 		})
@@ -40,7 +42,7 @@ function fixture(lines) {
 		setTimeout: (fn, delay) => timers.push({ fn, delay })
 	};
 	const passage = vm.runInNewContext(readFileSync("src/passage.js", "utf8") + "\nPassage", context);
-	return { view, target, moves, timers, calls, errors, layers: div.children,
+	return { passage, Zotero, view, target, moves, timers, calls, errors, layers: div.children,
 		open: quote => passage.open({ id: 37 }, 2, quote) };
 }
 
@@ -91,4 +93,51 @@ test("an older lookup and its timer cannot overwrite the latest click", async ()
 	assert.ok(f.layers[0].removed);
 	f.timers[0].fn();
 	assert.ok(!f.layers[1].removed);
+});
+
+test("draft markers use the selected rectangles, survive page recycling and disappear with the draft", async () => {
+	const f = fixture([{ text: "same line same line", x: 1, y: 25 }]);
+	const attachment = { id: 37 };
+	const pdf = f.view._iframeWindow;
+	const events = new Map();
+	const on = (name, listener) => events.set(name, listener);
+	const off = (name, listener) => {
+		assert.equal(events.get(name), listener);
+		events.delete(name);
+	};
+	pdf.addEventListener = on;
+	pdf.removeEventListener = off;
+	pdf.PDFViewerApplication.eventBus = { on, off };
+	const next = { ...f.target, div: f.target.div.ownerDocument.createElement() };
+	pdf.PDFViewerApplication.pdfViewer.getPageView = i => [null, f.target, next][i];
+	f.Zotero.Reader._readers = [{ itemID: 37, _internalReader: { _primaryView: f.view } }];
+	const first = { kind: "pdf", text: "same line", position: { pageIndex: 1, rects: [[1, 25, 10, 29]] } };
+	const second = { kind: "pdf", text: "same line", position: {
+		pageIndex: 1, rects: [[11, 25, 20, 29]], nextPageRects: [[8, 67, 19, 71]]
+	} };
+	const mark = (...quotes) => f.passage.markDraft(attachment, quotes);
+	const numbers = div => div.children.filter(layer => !layer.removed && layer.className === "citation-graph-draft")
+		.map(layer => layer.children.at(-1)["data-quote-number"]);
+	mark(first, { kind: "answer" }, second);
+	assert.deepEqual(numbers(f.target.div), ["1", "3"]);
+	assert.deepEqual(numbers(next.div), ["3"]);
+	assert.equal(f.layers[1].firstChild.style.left, "11%");
+	f.target.viewport = { ...f.target.viewport, width: 200 };
+	events.get("pagerendered")({ pageNumber: 2 });
+	assert.deepEqual(numbers(f.target.div), ["1", "3"]);
+	assert.equal(f.layers.at(-1).firstChild.style.left, "5.5%");
+	mark(second);
+	assert.deepEqual(numbers(f.target.div), ["1"]);
+	assert.deepEqual(numbers(next.div), ["1"]);
+	f.view._ensureBasicPageData = () => assert.fail("duplicate text must not be searched");
+	await f.passage.openDraft(attachment, second);
+	assert.deepEqual(f.moves[0].position, { pageIndex: 1, rects: second.position.rects });
+	mark();
+	assert.deepEqual(numbers(f.target.div), []);
+	assert.deepEqual(numbers(next.div), []);
+	assert.equal(events.size, 0);
+	mark(first);
+	events.get("pagehide")();
+	assert.deepEqual(numbers(f.target.div), []);
+	assert.equal(events.size, 0);
 });
