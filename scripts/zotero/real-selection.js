@@ -115,7 +115,7 @@ async function checkRealSelection(context) {
 }
 
 // Measure a rendered word in the actual answer. Only trusted mouse input creates the selection.
-async function selectAnswer({ wait, drag, scroll }, doc) {
+async function selectAnswer({ wait, click, scroll }, doc) {
 	const answer = doc.querySelector("#messages .assistant");
 	const walker = doc.createTreeWalker(answer, doc.defaultView.NodeFilter.SHOW_TEXT);
 	const log = doc.querySelector("#messages");
@@ -137,7 +137,8 @@ async function selectAnswer({ wait, drag, scroll }, doc) {
 		for (const name of ["pointerdown", "pointerup"]) {
 			answer.addEventListener(name, event => { if (event.isTrusted) trusted.push(name); }, { once: true });
 		}
-		await drag(answer, box.width - 2, 0, (box.left + 1 - rect.left) / rect.width, (box.top + box.height / 2 - rect.top) / rect.height);
+		await click(answer, { clickCount: 2 }, (box.left + box.width / 2 - rect.left) / rect.width,
+			(box.top + box.height / 2 - rect.top) / rect.height);
 		await wait(() => doc.querySelector("#selectionComment")?.getBoundingClientRect().width, "answer selection bar");
 		const selected = doc.defaultView.getSelection().toString().trim();
 		if (trusted.length !== 2 || selected !== match[0]) throw Error("Wrong answer selection: " + selected);
