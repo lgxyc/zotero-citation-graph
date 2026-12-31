@@ -51,9 +51,14 @@ var Passage = (() => {
 		return rects;
 	}
 
-	function createHighlight({ div, viewport }, rect) {
+	function project({ div, viewport }, rect) {
+		return viewport.convertToViewportRectangle(Components.utils.cloneInto(rect, div.ownerDocument.defaultView));
+	}
+
+	function createHighlight(page, rect) {
+		const { div, viewport } = page;
 		const doc = div.ownerDocument;
-		const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(Components.utils.cloneInto(rect, doc.defaultView));
+		const [x1, y1, x2, y2] = project(page, rect);
 		const mark = doc.createElement("div");
 		mark.style.position = "absolute";
 		mark.style.left = Math.min(x1, x2) / viewport.width * 100 + "%";
@@ -63,7 +68,31 @@ var Passage = (() => {
 		return mark;
 	}
 
-	function highlight(page, rects, number) {
+	// Place numbers beside the text line, keeping the line above readable.
+	function badgeLeft(page, rect, chars, occupied) {
+		const { viewport } = page;
+		const [x1, y1, x2, y2] = project(page, rect);
+		const y = (y1 + y2) / 2;
+		let left = Infinity, right = -Infinity;
+		for (const char of chars) {
+			const [a, b, c, d] = char.inlineRect || char.rect;
+			if (d < rect[1] || b > rect[3]) continue;
+			left = Math.min(left, a);
+			right = Math.max(right, c);
+		}
+		const [a, , b] = left <= right && !(viewport.rotation % 180)
+			? project(page, [left, rect[1], right, rect[3]]) : [0, 0, viewport.width];
+		const start = Math.min(a, b), end = Math.max(a, b);
+		const before = start >= 25 && (end + 25 > viewport.width || x1 + x2 < start + end);
+		let x = before ? start - 25 : end + 4;
+		while (occupied.some(point => Math.abs(point.x - x) < 23 && Math.abs(point.y - y) < 18))
+			x += before ? -23 : 23;
+		x = Math.max(1, Math.min(viewport.width - 22, x));
+		occupied.push({ x, y });
+		return x / viewport.width * 100 + "%";
+	}
+
+	function highlight(page, rects, number, chars, occupied) {
 		const doc = page.div.ownerDocument;
 		const layer = doc.createElement("div");
 		layer.className = number ? "citation-graph-draft" : "citation-graph-passage";
@@ -80,16 +109,16 @@ var Passage = (() => {
 			badge.setAttribute("data-quote-number", number);
 			badge.textContent = String(number);
 			badge.style.cssText = "position:absolute;min-width:17px;padding:0 3px;box-sizing:border-box;text-align:center;border-radius:10px 10px 10px 2px;background:#0679ea;color:white;font:600 11px/17px system-ui";
-			const { left, width, top } = layer.firstChild.style;
-			badge.style.left = "min(calc(" + left + " + " + width + "), 100% - 24px)";
-			badge.style.top = "max(0px, " + top + " - 18px)";
+			badge.style.left = badgeLeft(page, rects[0], chars, occupied);
+			badge.style.top = layer.firstChild.style.top;
 			layer.append(badge);
 		}
 		page.div.append(layer);
 		return layer;
 	}
 
-	function watchDraft(pdf, id, pages, signature) {
+	function watchDraft(view, id, pages, signature) {
+		const pdf = view._iframeWindow;
 		const { pdfViewer, eventBus } = pdf.PDFViewerApplication;
 		const layers = new Map();
 		function draw(index) {
@@ -97,7 +126,9 @@ var Passage = (() => {
 			for (const layer of layers.get(index) || []) layer.remove();
 			const page = pdfViewer.getPageView(index);
 			if (!page?.pdfPage) return;
-			layers.set(index, pages.get(index).map(({ rects, number }) => highlight(page, rects, number)));
+			const chars = view._pdfPages?.[index]?.chars || [];
+			const occupied = [];
+			layers.set(index, pages.get(index).map(({ rects, number }) => highlight(page, rects, number, chars, occupied)));
 		}
 		// PDF.js recycles page DOM nodes when zooming, rotating or scrolling.
 		const rendered = event => draw(event.pageNumber - 1);
@@ -136,7 +167,7 @@ var Passage = (() => {
 			for (const view of [internal?._primaryView, internal?._secondaryView]) {
 				const pdf = view?._iframeWindow;
 				if (!pdf?.PDFViewerApplication?.pdfViewer || !pdf.PDFViewerApplication.eventBus || drafts.has(pdf)) continue;
-				watchDraft(pdf, attachment.id, pages, signature);
+				watchDraft(view, attachment.id, pages, signature);
 			}
 		}
 	}

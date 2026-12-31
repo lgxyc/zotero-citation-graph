@@ -30,11 +30,12 @@
 #messages .assistant .katex { cursor: pointer; border-radius: 4px; }
 #messages .assistant .katex:hover { background: var(--tint); }
 ::highlight(draft-quotes), ::highlight(pending-quote) { background: light-dark(#1684ff3d, #579fff66); }
+#messages { padding-inline-start: max(23px, var(--gutter)); }
 #answerQuoteMarks {
 	position: fixed; inset: 0; pointer-events: none; user-select: none;
 }
 .answer-quote-number {
-	position: absolute; min-width: 17px; padding-inline: 4px;
+	position: absolute; min-width: 17px; padding-inline: 3px; transform: translateX(-100%);
 	border-radius: 10px 10px 10px 2px;
 	color: white; background: #0775e5; text-align: center; font: 600 11px/17px system-ui;
 }

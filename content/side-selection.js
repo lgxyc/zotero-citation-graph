@@ -144,13 +144,17 @@
 			if (!marks.length) return;
 			const area = messages.getBoundingClientRect();
 			const rects = marks.map(({ range }) => range.getClientRects()[0]);
-			marks.forEach(({ badge }, i) => {
+			const occupied = [];
+			marks.forEach(({ badge, answer }, i) => {
 				const rect = rects[i];
 				badge.hidden = !rect || rect.bottom <= area.top || rect.top >= area.bottom
 					|| rect.right <= area.left || rect.left >= area.right;
 				if (badge.hidden) return;
-				badge.style.left = Math.min(area.right - 24, rect.right + 1) + "px";
-				badge.style.top = Math.max(area.top, rect.top - 16) + "px";
+				let top = Math.max(area.top, rect.top);
+				while (occupied.some(y => Math.abs(y - top) < 18)) top += 18;
+				occupied.push(top);
+				badge.style.left = answer.getBoundingClientRect().left - 2 + "px";
+				badge.style.top = top + "px";
 			});
 		}
 

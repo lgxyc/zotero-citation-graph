@@ -101,6 +101,8 @@ async function checkSelection(browser) {
 	assert.ok(await comment.evaluate(node => node === document.activeElement));
 	await page.keyboard.press("Enter");
 	assert.deepEqual(await badges.allTextContents(), ["2", "3"]);
+	const badge = await badges.last().boundingBox();
+	assert.ok(badge.x + badge.width <= (await page.locator(".assistant").first().boundingBox()).x);
 	assert.deepEqual(await page.evaluate(() => window.quotes.slice(1).map(({ index, text, comment }) =>
 		[index, text, comment])), [[1, "$x^2$", ""], [1, "the theorem", "定义是什么？"]]);
 	assert.equal(await page.evaluate(() => window.CSS.highlights.get("draft-quotes").size), 2);

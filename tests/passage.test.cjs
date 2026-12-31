@@ -122,6 +122,10 @@ test("draft markers use the selected rectangles, survive page recycling and disa
 	assert.deepEqual(numbers(f.target.div), ["1", "3"]);
 	assert.deepEqual(numbers(next.div), ["3"]);
 	assert.equal(f.layers[1].firstChild.style.left, "11%");
+	const badges = f.layers.slice(0, 2).map(layer => layer.children.at(-1).style);
+	assert.equal(badges[0].top, "71%");
+	assert.notEqual(badges[0].left, badges[1].left);
+	assert.ok(badges.every(badge => parseFloat(badge.left) >= 20));
 	f.target.viewport = { ...f.target.viewport, width: 200 };
 	events.get("pagerendered")({ pageNumber: 2 });
 	assert.deepEqual(numbers(f.target.div), ["1", "3"]);
