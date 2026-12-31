@@ -352,3 +352,14 @@ test("a selection keeps its verified location without suppressing further PDF re
 	result.checkQuotes("[p. 3]⟦new algorithm⟧ [p. 4]⟦Measurements⟧ [p. 3]⟦Methods⟧");
 	assert.deepEqual(Array.from(result.sources[0].quotes, q => q.text), ["new algorithm", "Measurements"]);
 });
+
+test("a supporting phrase is verifiable but substituting typeset math for raw PDF text is not", async () => {
+	const { api, main, pages } = fixture();
+	const phrase = "We divide the rainfall total by";
+	pages[3] = phrase + " √n to obtain the index.";
+	const result = await api.context(main);
+	assert.match(await result.tool.call({ action: "read", source: 1, pages: "4" }), /√n/);
+	result.checkQuotes("[p. 4]⟦" + phrase + " \\sqrt{n} to obtain the index.⟧ [p. 4]⟦" + phrase + "⟧ [p. 4]⟦" + pages[3] + "⟧");
+	assert.deepEqual(Array.from(result.sources[0].quotes, q => q.text), [phrase, pages[3]]);
+	assert.match(result.warnings.at(-1), /^1 处/);
+});
