@@ -56,6 +56,23 @@ var ParallelTranslation = (() => {
 		return choices;
 	}
 
+	function identifiersMatch(source, text) {
+		const remaining = new Map();
+		for (const value of source.match(identifiers) || []) {
+			remaining.set(value, (remaining.get(value) || 0) + 1);
+		}
+		for (const match of text.matchAll(identifiers)) {
+			let value = match[0];
+			// Some engines append sentence punctuation directly to a URL or DOI.
+			while (!remaining.has(value) && /[.,;:!?)]$/.test(value)) value = value.slice(0, -1);
+			const count = remaining.get(value);
+			if (!count || separate(text, match.index, value.length, value) !== value) return false;
+			if (count === 1) remaining.delete(value);
+			else remaining.set(value, count - 1);
+		}
+		return !remaining.size;
+	}
+
 	async function load(path, folder, hash, IOUtils) {
 		await IOUtils.makeDirectory(folder, { ignoreExisting: true });
 		const entries = new Map();
@@ -65,10 +82,7 @@ var ParallelTranslation = (() => {
 				if (data?.hash === hash && Array.isArray(data.entries)) {
 					for (const row of data.entries) {
 						if (typeof row?.source === "string" && typeof row.text === "string" && row.text.trim()
-							&& (row.source.match(identifiers) || []).every(value => {
-								const index = row.text.indexOf(value);
-								return index >= 0 && separate(row.text, index, value.length, value) === value;
-							})) {
+							&& identifiersMatch(row.source, row.text)) {
 							entries.set(row.id, row);
 						}
 					}

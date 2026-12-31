@@ -253,6 +253,32 @@ test("lost spaces around identifiers are restored and fused cache rows are rejec
 	next.close();
 });
 
+test("cached identifiers require distinct intact occurrences, including overlapping prefixes", async () => {
+	const h = fixture();
+	const short = "10.1234/abc", long = short + "def";
+	const rows = [
+		[short, short + "again"], [short], [short, short, short], [short, short],
+		[long], [long, short], [long, long]
+	].map((values, id) => ({
+		id, source: "See " + short + " and " + (id < 4 ? short : long) + " again",
+		text: "参见 " + values.join(" 与 ")
+	}));
+	const items = rows.map(({ id, source }) => ({ id, text: source, pageIndex: 0 }));
+	const first = h.create();
+	first.add(items);
+	first.resume();
+	await tick();
+	first.close();
+	const [path] = h.files.keys();
+	h.files.set(path, JSON.stringify({ hash: h.attachment.attachmentHash, entries: rows }));
+	h.results.length = 0;
+	const next = h.create();
+	next.add(items);
+	await tick();
+	assert.deepEqual(h.results.map(([id]) => id), [3, 5]);
+	next.close();
+});
+
 test("a service that drops or duplicates a protected span cannot publish or cache a guessed mapping", async () => {
 	const h = fixture();
 	const calls = [];
