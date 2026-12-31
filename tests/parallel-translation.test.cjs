@@ -225,6 +225,34 @@ test("mixed text keeps exact identifiers across translation, selection and cache
 	next.close();
 });
 
+test("lost spaces around identifiers are restored and fused cache rows are rejected", async () => {
+	const h = fixture();
+	h.Zotero.PDFTranslate = { api: {
+		async translate(raw) {
+			return { status: "success", result: raw.replaceAll(" ", "") + "。" };
+		}
+	} };
+	const options = { service: "zotero" };
+	const s = h.create(options);
+	const items = ["nik@lab.example", "https://lab.example/data", "10.1234/abc"].map((value, id) => ({
+		id, pageIndex: 0, text: "Research " + value + " Lab"
+	}));
+	s.add(items);
+	s.resume();
+	await tick();
+	assert.deepEqual(h.results, items.map(({ id, text }) => [id, text + "。"]));
+	s.close();
+	const [path, raw] = [...h.files][0];
+	const data = JSON.parse(raw);
+	for (const row of data.entries) row.text = row.text.replace("Research ", "Research");
+	h.files.set(path, JSON.stringify(data));
+	const next = h.create(options);
+	next.add(items);
+	await tick();
+	assert.deepEqual(h.progress.at(-1), [0, 3]);
+	next.close();
+});
+
 test("a service that drops or duplicates a protected span cannot publish or cache a guessed mapping", async () => {
 	const h = fixture();
 	const calls = [];

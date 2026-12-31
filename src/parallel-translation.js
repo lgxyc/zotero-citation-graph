@@ -13,6 +13,13 @@ var ParallelTranslation = (() => {
 		return rest !== text && !/[\p{L}\p{N}]/u.test(rest);
 	}
 
+	function separate(text, index, length, value) {
+		const word = /[\p{Script=Latin}\d_]/u;
+		const left = word.test(text.charAt(index - 1)) ? " " : "";
+		const right = word.test(text.charAt(index + length)) ? " " : "";
+		return left + value + right;
+	}
+
 	function protect(batch) {
 		const originals = new Map();
 		let next = 10001;
@@ -29,7 +36,7 @@ var ParallelTranslation = (() => {
 					for (const [token, origin] of originals) {
 						const count = result.split(token).length - 1;
 						if (count !== Number(origin.id === id)) throw Error("译文未完整保留文献标识，请重试或切换翻译服务。");
-						if (count) result = result.replace(token, () => origin.value);
+						if (count) result = result.replace(token, (_, index) => separate(result, index, token.length, origin.value));
 					}
 					return result;
 				}
@@ -58,7 +65,10 @@ var ParallelTranslation = (() => {
 				if (data?.hash === hash && Array.isArray(data.entries)) {
 					for (const row of data.entries) {
 						if (typeof row?.source === "string" && typeof row.text === "string" && row.text.trim()
-							&& (row.source.match(identifiers) || []).every(value => row.text.includes(value))) {
+							&& (row.source.match(identifiers) || []).every(value => {
+								const index = row.text.indexOf(value);
+								return index >= 0 && separate(row.text, index, value.length, value) === value;
+							})) {
 							entries.set(row.id, row);
 						}
 					}
