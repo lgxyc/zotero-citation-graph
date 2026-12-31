@@ -79,6 +79,13 @@ module.exports = async function parallelReading(browser) {
 			}
 			close() {}
 		};
+		// Gecko can expose a different wrapper for the same reader node in a scroll event.
+		const listen = window.HTMLElement.prototype.addEventListener;
+		window.HTMLElement.prototype.addEventListener = function (type, handler, options) {
+			if (type !== "scroll" || !this.matches(".parallel-pages")) return listen.call(this, type, handler, options);
+			const wrapped = new Proxy(this, { get: (node, key) => node[key] });
+			listen.call(this, type, () => handler({ currentTarget: wrapped }), options);
+		};
 		ParallelReader.renderToolbar({ reader: window.reader, doc: document, append: el => document.querySelector("header").append(el) });
 	});
 	await page.getByRole("button", { name: "双语", exact: true }).click();
@@ -107,6 +114,11 @@ module.exports = async function parallelReading(browser) {
 	assert.deepEqual(marks[0].position, { pageIndex: 0, rects: [[20, 645, 470, 665]] });
 	assert.match(marks[0].comment, /译文 0-1/);
 	assert.match(await page.evaluate(() => window.note), /FICTION2\?page=1&amp;annotation=SOURCE01/);
+	const first = original.locator(".page").first();
+	await first.evaluate(node => { node.style.height = "1200px"; });
+	await first.click({ position: { x: 120, y: 360 } });
+	await panel.locator('[data-block="0-2"][data-current]').waitFor();
+	await first.evaluate(node => { node.style.height = "800px"; });
 	await source.hover();
 	await page.mouse.wheel(0, 3300);
 	await page.waitForFunction(() => document.querySelector(".parallel-pages").scrollTop > 1000);
@@ -133,6 +145,59 @@ module.exports = async function parallelReading(browser) {
 	assert.equal(await page.evaluate(() => window.requests.length), 320);
 	assert.equal(await button("同步滚动").getAttribute("aria-pressed"), "false");
 	assert.ok(Math.abs(await scrollTop(pages) - position) < 50, "restore within a paragraph");
+	await button("关闭").click();
+	await page.evaluate(() => {
+		const view = window.reader._primaryView;
+		window.addEventListener("pointerdown", event => {
+			if (event.target.closest(".parallel-pages")) event.preventDefault();
+		});
+		window.Zotero.Prefs.clear();
+		view._iframeWindow.PDFViewerApplication.pdfViewer.pagesCount = 1;
+		view._ensureBasicPageData = async () => {
+			view._pdfPages[0] = {
+				viewBox: [0, 0, 500, 800],
+				chars: ["An example from the winter survey", "x = y", "z = 0"].map((c, index) => ({
+					c, rect: [20, 740 - index * 50, 470, 760 - index * 50], paragraphBreakAfter: true
+				}))
+			};
+		};
+		window.crops = [];
+		view._pdfRenderer = {
+			async renderRegionCrops(index, rects) {
+				window.crops.push({ index, rects });
+				const image = document.createElement("canvas");
+				image.width = 24;
+				image.height = 10;
+				return rects.map(() => image.toDataURL());
+			}
+		};
+	});
+	const toggle = page.getByRole("button", { name: "双语", exact: true });
+	await toggle.click();
+	await panel.locator("img").nth(1).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.crops), [
+		{ index: 0, rects: [[20, 690, 470, 710], [20, 640, 470, 660]] }
+	]);
+	const line = await panel.getByText("An example from the winter survey").boundingBox();
+	await page.mouse.move(line.x + 12, line.y + line.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(line.x + 120, line.y + line.height / 2, { steps: 8 });
+	await page.mouse.up();
+	assert.match(await page.evaluate(() => window.getSelection().toString()), /example/);
+	await button("关闭").click();
+	await page.evaluate(() => {
+		window.reader._primaryView._pdfRenderer.renderRegionCrops = () => new Promise(resolve => {
+			window.finishCrops = () => resolve([document.createElement("canvas").toDataURL()]);
+		});
+	});
+	await toggle.click();
+	await page.waitForFunction(() => !!window.finishCrops);
+	await button("关闭").click();
+	await page.evaluate(() => { delete window.reader._primaryView._pdfRenderer; });
+	await toggle.click();
+	await panel.getByText("x = y").waitFor();
+	await page.evaluate(() => window.finishCrops());
+	assert.equal(await panel.locator("img").count(), 0);
 	await button("关闭").click();
 	assert.deepEqual(errors, []);
 };

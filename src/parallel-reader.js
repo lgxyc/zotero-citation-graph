@@ -23,7 +23,7 @@ var ParallelReader = (() => {
 .parallel-reader [data-block][data-current] { background:#5894f52b; outline:1px solid #5894f579 }
 .parallel-reader [data-chosen] { box-shadow:inset 3px 0 #598fed }
 .parallel-reader [data-pending] { opacity:.72 }
-.parallel-reader canvas { display:block; max-width:100%; height:auto; margin:auto }
+.parallel-reader :is(canvas,img) { display:block; max-width:100%; height:auto; margin:auto }
 .parallel-reader output { display:block; max-height:22%; overflow:auto; white-space:pre-wrap; padding:4px 10px; overflow-wrap:anywhere }
 .parallel-reader output:empty { display:none }
 .parallel-grip { width:6px; flex:none; cursor:col-resize; background:#8882; touch-action:none }
@@ -72,9 +72,19 @@ var ParallelReader = (() => {
 	}
 
 	function bounds(viewport, block) {
-		const rects = block.rects.map(rect => project(viewport, rect));
+		const rects = viewport ? block.rects.map(rect => project(viewport, rect)) : block.rects;
 		return [Math.min(...rects.map(r => r[0])), Math.min(...rects.map(r => r[1])),
 			Math.max(...rects.map(r => r[2])), Math.max(...rects.map(r => r[3]))];
+	}
+
+	function pageBox({ div, viewport }) {
+		const rect = div.getBoundingClientRect();
+		const sx = rect.width / (div.offsetWidth || rect.width || 1);
+		const sy = rect.height / (div.offsetHeight || rect.height || 1);
+		return {
+			left: rect.left + div.clientLeft * sx, top: rect.top + div.clientTop * sy,
+			x: div.clientWidth * sx / viewport.width || 1, y: div.clientHeight * sy / viewport.height || 1
+		};
 	}
 
 	function highlight(page, block) {
@@ -151,10 +161,20 @@ var ParallelReader = (() => {
 			const { row, index, fraction } = currentTranslation();
 			if (row) save(positionKey, { sync, index, id: row.block.id, fraction });
 		}
+		function reflow(change) {
+			const { row, fraction } = currentTranslation();
+			change();
+			if (!row) return;
+			align(row, pages, fraction);
+			driver = pages;
+			schedule();
+		}
 		function resize(value) {
-			ratio = Math.max(20, Math.min(value, 80));
-			pane.style.flex = "0 0 " + ratio + "%";
-			grip.setAttribute("aria-valuenow", Math.round(ratio));
+			reflow(() => {
+				ratio = Math.max(20, Math.min(value, 80));
+				pane.style.flex = "0 0 " + ratio + "%";
+				grip.setAttribute("aria-valuenow", Math.round(ratio));
+			});
 		}
 		function close() {
 			if (closed) return;
@@ -203,11 +223,13 @@ var ParallelReader = (() => {
 			else {
 				const page = viewer.getPageView(block.pageIndex);
 				const [left, y, right, bottom] = bounds(page.viewport, block);
-				const rect = page.div.getBoundingClientRect();
-				top = rect.top + y - source.getBoundingClientRect().top;
-				height = bottom - y;
-				if (rect.left + right < 0 || rect.left + left > source.clientWidth)
-					source.scrollLeft += rect.left + (left + right - source.clientWidth) / 2;
+				const box = pageBox(page);
+				const container = source.getBoundingClientRect();
+				top = box.top + y * box.y - container.top;
+				height = (bottom - y) * box.y;
+				const offset = box.left - container.left;
+				if (offset + right * box.x < 0 || offset + left * box.x > source.clientWidth)
+					source.scrollLeft += offset + ((left + right) * box.x - source.clientWidth) / 2;
 			}
 			if (!reveal || top + height < 0 || top > target.clientHeight)
 				setScroll(target, target.scrollTop + top + fraction * height - target.clientHeight * .35);
@@ -216,8 +238,8 @@ var ParallelReader = (() => {
 			const page = viewer.getPageView(pageIndex);
 			const blocks = sections[pageIndex]?.blocks;
 			if (!blocks?.length || !page) return;
-			const rect = page.div.getBoundingClientRect();
-			const [px, py] = page.viewport.convertToPdfPoint(x - rect.left, y - rect.top);
+			const box = pageBox(page);
+			const [px, py] = page.viewport.convertToPdfPoint((x - box.left) / box.x, (y - box.top) / box.y);
 			const block = ParallelLayout.nearest(blocks, px, py);
 			if (requireHit && !block?.rects.some(([l, b, r, t]) => l <= px && px <= r && b <= py && py <= t)) return;
 			return rows.get(block?.id);
@@ -261,14 +283,14 @@ var ParallelReader = (() => {
 			if (!row) return;
 			const page = viewer.getPageView(index);
 			const [, top,, bottom] = bounds(page.viewport, row.block);
-			const fraction = (y - page.div.getBoundingClientRect().top - top) / (bottom - top || 1);
+			const box = pageBox(page);
+			const fraction = ((y - box.top) / box.y - top) / (bottom - top || 1);
 			align(row, pages, Math.max(0, Math.min(1, fraction)));
 		}
 		function schedule() {
 			if (!animation) animation = win.requestAnimationFrame(follow);
 		}
-		function scroll(event) {
-			const node = event.currentTarget;
+		function scroll(node) {
 			const previous = expected.get(node);
 			expected.delete(node);
 			if (Math.abs(previous - node.scrollTop) < 1) return;
@@ -286,15 +308,15 @@ var ParallelReader = (() => {
 			const index = Number(event.target.closest?.(".page")?.dataset.pageNumber) - 1;
 			if (!Number.isInteger(index)) return;
 			const row = sourceRow(event.clientX, event.clientY, index, true);
-			if (!row) return;
-			if (event.type !== "pointerover" && event.type !== "pointermove") choose(row);
+			if (!row || (event.type === "pointermove" && row === active && layer?.isConnected)) return;
+			if (event.type !== "pointermove") choose(row);
 			select(row);
 			if (sync || event.type === "click") align(row, pages, .5, true);
 		}
 		function translatedPoint(event) {
 			const row = rows.get(event.target.closest("[data-block]")?.dataset.block);
-			if (!row) return;
-			if (event.type !== "pointerover" && event.type !== "pointermove") choose(row);
+			if (!row || (event.type === "pointermove" && row === active && layer?.isConnected)) return;
+			if (event.type !== "pointermove") choose(row);
 			select(row);
 			if (sync || event.type === "click") align(row, source, .5, true);
 		}
@@ -450,11 +472,37 @@ var ParallelReader = (() => {
 			}
 		}
 
-		function crop(row) {
+		async function renderCrops(pageIndex, batch) {
+			const rects = batch.map(({ block }) => bounds(null, block));
+			try {
+				const images = await view._pdfRenderer.renderRegionCrops(pageIndex, Components.utils.cloneInto(rects, win));
+				for (const [i, row] of batch.entries()) {
+					if (closed || row.batch !== batch || !images[i]?.startsWith("data:image/png;base64,")) continue;
+					const image = element(doc, "img");
+					image.alt = row.block.text;
+					image.src = images[i];
+					await image.decode();
+					if (!closed && row.batch === batch) preserve(() => row.node.replaceChildren(image));
+				}
+			}
+			catch (error) {
+				if (!closed) Zotero.debug("Parallel reader: crop unavailable: " + error.name);
+			}
+		}
+
+		function crop(row, batches) {
 			const { block, node } = row;
 			const page = viewer.getPageView(block.pageIndex);
 			const canvas = page.canvas;
-			if (!canvas?.width || !canvas.height) return;
+			if (!canvas?.width || !canvas.height) {
+				if (batches && view._pdfRenderer?.renderRegionCrops) {
+					if (!batches.has(block.pageIndex)) batches.set(block.pageIndex, []);
+					row.batch = batches.get(block.pageIndex);
+					row.batch.push(row);
+				}
+				return;
+			}
+			row.batch = null;
 			const [l, t, r, b] = bounds(page.viewport, block);
 			const sx = canvas.width / page.viewport.width, sy = canvas.height / page.viewport.height;
 			const scale = Math.min(1, 1200 / ((r - l) * sx), 1200 / ((b - t) * sy));
@@ -468,17 +516,20 @@ var ParallelReader = (() => {
 
 		const visibleCrops = new Set();
 		const crops = new win.IntersectionObserver(entries => {
+			const batches = new Map();
 			for (const entry of entries) {
 				const row = rows.get(entry.target.dataset.block);
 				if (entry.isIntersecting) {
 					visibleCrops.add(row);
-					crop(row);
+					crop(row, batches);
 				}
 				else {
 					visibleCrops.delete(row);
+					row.batch = null;
 					if (row.node.firstElementChild) preserve(() => { row.node.textContent = row.block.text; });
 				}
 			}
+			for (const [index, batch] of batches) renderCrops(index, batch);
 		}, { root: pages });
 		cleanups.push(() => crops.disconnect());
 		const bus = pdf.PDFViewerApplication.eventBus;
@@ -559,13 +610,13 @@ var ParallelReader = (() => {
 			if (sync) schedule();
 		});
 		lock.setAttribute("aria-pressed", String(sync));
-		const mode = button(doc, "仅译文", () => {
+		const mode = button(doc, "仅译文", () => reflow(() => {
 			const full = pane.classList.toggle("full");
-			grip.hidden = full;
+			// Keep PDF.js at its split width behind the full-size translated pane.
+			grip.style.width = full ? "calc(" + ratio + "% + 6px)" : "";
+			grip.inert = full;
 			mode.textContent = full ? "双栏" : "仅译文";
-			driver = pages;
-			schedule();
-		});
+		}));
 		bar.append(service, language, run, progress, lock, mode, button(doc, "关闭", close));
 		actions.append(button(doc, "翻译选区", () => translateSelection(selectedText(), !!(chosen || active)?.translation)),
 			button(doc, "高亮原段", annotate), button(doc, "高亮并添加笔记", note),
@@ -609,10 +660,19 @@ var ParallelReader = (() => {
 				saveSettings();
 			});
 			for (const node of [source, pages]) {
-				listen(node, "scroll", scroll);
-				for (const type of ["pointerover", "click"]) listen(node, type, node === pages ? translatedPoint : point, true);
+				// A Gecko event target may be wrapped in another compartment. Keep
+				// the same node identity for direction and programmatic-scroll checks.
+				listen(node, "scroll", () => scroll(node));
+				listen(node, "wheel", () => {
+					expected.delete(node);
+					driver = node;
+				}, true);
+				for (const type of ["pointermove", "click"]) listen(node, type, node === pages ? translatedPoint : point, true);
 			}
-			listen(source, "pointermove", point, true);
+			// Reader FocusManager cancels pointerdown at the window unless the target
+			// is a built-in editor. Keep native text selection inside this pane.
+			listen(pages, "pointerdown", event => event.stopPropagation());
+			listen(actions, "mousedown", event => event.preventDefault());
 			listen(pages, "pointerup", translatedPoint);
 			listen(win, "pagehide", close);
 			listen(pdf, "pagehide", close);
