@@ -23,9 +23,9 @@ function realInput(win) {
 		if (!el.contains(hit) && !hit?.contains(el)) throw Error("Obscured " + el.id + " " + el.className + " by " + hit?.id + " " + hit?.className);
 		return [x + doc.defaultView.mozInnerScreenX - win.mozInnerScreenX, y + doc.defaultView.mozInnerScreenY - win.mozInnerScreenY];
 	}
-	async function click(el, options = {}) {
+	async function click(el, options = {}, fx, fy) {
 		await foreground();
-		const [x, y] = point(el);
+		const [x, y] = point(el, fx, fy);
 		events.synthesizeMouseAtPoint(x, y, { type: "mousemove" }, win);
 		events.synthesizeMouseAtPoint(x, y, options, win);
 		await pause(100);

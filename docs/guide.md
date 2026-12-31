@@ -107,7 +107,9 @@ Translations reflow in reading order. A passage spanning two pages has a separat
 
 Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. Above the input, click **+** to add papers, **框选截图** to capture a figure or the model name to choose a model and reasoning effort. You can also paste images into the input. Reopen the same PDF to resume a saved conversation.
 
-To ask about a passage, select text in the PDF and click **询问 Codex**. Opening chat does not send the passage to the model. Expand **选中文本** to review the text or click × to remove it before sending your question.
+Select text in the PDF and click **询问 Codex**, or select text or click a formula in a main chat answer. Enter an optional comment and click ✓ to add the passage to the current draft. Click × to cancel. Continue reading and select more passages on the same page, on other pages or in different answers. The numbered blue highlights belong to the draft. They leave Zotero annotations, notes and the PDF unchanged.
+
+Click a passage above the input to expand its text and comment. Click its number to return to the source. Use the pencil to edit a comment, Enter to confirm, Esc to cancel or × to remove the passage. Add an overall question if needed. Only sending submits the passages, their individual comments and the overall question together. Answer excerpts provide context. Paper quotations are checked against the original PDF text. Expand the passages in a sent question to review them later. Editing an earlier question restores its original passages and sets the current draft aside. A branch cannot include excerpts from answers that came after the edited question.
 
 Choose a starter question to draft a prompt. Switching starters replaces the previous unedited template and keeps your own text and edits. Press Enter to send or Shift + Enter for a new line.
 

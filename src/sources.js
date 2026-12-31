@@ -287,9 +287,15 @@ var Sources = (() => {
 			}
 			if (range === "selection" || selectedText) {
 				const text = options.selection?.trim();
-				if (!text) throw Error("请先选择原文");
 				kind = "选文";
-				include(selectionPage(body, text), text);
+				if (text) include(selectionPage(body, text), text);
+				for (const passage of options.passages || []) {
+					const { page, text, endPage } = passage;
+					// Never infer a different page for repeated text or assign both pages to one excerpt.
+					const verified = !endPage && body[page - 1] && normalize(body[page - 1]).includes(normalize(text));
+					include(verified ? page : null, text);
+				}
+				if (!parts.length) throw Error("请先选择原文");
 			}
 			else {
 				let missing = 0;
@@ -315,7 +321,7 @@ var Sources = (() => {
 			const title = "S" + (i + 1) + " " + source.title + (source.year ? " (" + source.year + ")" : "");
 			if (!scoped || sources.length > 1 || range === "abstract") parts.push(title);
 			if (!scoped) {
-				if (i === 0 && options.selection?.trim()) {
+				if (i === 0 && (options.selection?.trim() || options.passages?.length)) {
 					try { parts.push(await call({ source: 1, action: "read" }, true)); }
 					catch {
 						check();

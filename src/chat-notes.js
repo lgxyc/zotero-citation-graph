@@ -87,6 +87,11 @@ var ChatNotes = (() => {
 			html.push("<h3>" + (user ? "提问" : "回答") + (message.interrupted ? "（已中断）" : "") + "</h3>",
 				user ? "<p>" + escape(message.text) + "</p>" : markdown.render(message.text, { attachment, message, transcript: true }));
 			if (message.context?.selection) html.push("<blockquote>" + escape(message.context.selection) + "</blockquote>");
+			for (const [i, quote] of (message.context?.quotes || []).entries()) {
+				const source = quote.kind === "pdf" ? "PDF p. " + (quote.position.pageIndex + 1) : "回答";
+				html.push("<blockquote><strong>" + (i + 1) + " · " + escape(source) + "</strong><p>" + escape(quote.text)
+					+ "</p>" + (quote.comment ? "<p>" + escape(quote.comment) + "</p>" : "") + "</blockquote>");
+			}
 			if (message.imageIndices?.length) {
 				html.push("<small>主问题附图 " + escape(message.imageIndices.map(i => i + 1).join("、")) + "</small>");
 			}

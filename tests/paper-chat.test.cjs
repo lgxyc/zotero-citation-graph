@@ -446,7 +446,10 @@ function sideFixture(readPaper = pdf => "Evidence for " + pdf.key) {
 	const app = fixture(null, {
 		ChatDock: { mount() {}, unmount() {}, side: (frame, visible) => dock.push(visible) },
 		PaperIndex: { pageCount: () => 10 },
-		Passage: { open: (pdf, page, quote) => jumps.push([pdf.key, page, quote]) },
+		Passage: {
+			open: (pdf, page, quote) => jumps.push([pdf.key, page, quote]),
+			markDraft() {}, openDraft: (pdf, quote) => jumps.push([pdf.key, quote.position])
+		},
 		Sources: {
 			collections: () => [],
 			resolve: () => [{ key: "OTHER" }],
@@ -913,5 +916,140 @@ test("citation instructions distinguish verbatim PDF text from typeset explanati
 	assert.match(prompt, /符号、标点和空格/);
 	assert.match(prompt, /不得改写为 LaTeX/);
 	assert.match(prompt, /公式前.*连续短语/);
+	panel.close();
+});
+
+function pdfQuote(pageIndex, comment = "") {
+	return { kind: "pdf", text: "The river", comment, position: { pageIndex, rects: [[1, 20, 35, 40]] } };
+}
+
+test("draft excerpts follow the session and send once with the original images, locations and questions", async () => {
+	let retrieval;
+	const { open, chat, win, jumps, calls } = sideFixture((pdf, options) => {
+		retrieval = options;
+		return "Evidence";
+	});
+	let panel = await open("RIVER");
+	await panel.handle({ action: "clearSelection" });
+	await panel.handle(request);
+	const id = panel.active;
+	await panel.handle({ action: "draft", id, text: "Compare", images: [{ url: png }] });
+	chat.panel = panel;
+	panel.frame.focus = () => assert.fail("Opening an excerpt moved keyboard focus");
+	await chat.open(win, panel.attachment, pdfQuote(3, "How wide?"));
+	const quote = { kind: "answer", index: 1, text: "Main answer", comment: "Is that true?",
+		anchor: { offset: 0, prefix: "" }, start: { path: [0, 0], offset: 0 }, end: { path: [0, 0], offset: 11 } };
+	await panel.handle({ action: "quoteAnswer", id, quote });
+	await panel.handle({ action: "quoteAnswer", id, quote: { ...quote, index: 0 } }).then(
+		() => assert.fail("A user question cannot become an answer excerpt"), e => assert.match(e.message, /回答选区/));
+	await panel.handle({ action: "draft", id, text: "Compare" });
+	panel.addQuote(pdfQuote(1));
+	panel.addQuote(pdfQuote(2, "Removed"));
+	const entries = panel.current.draft.quotes;
+	await panel.handle({ action: "quoteEdit", id, quoteId: entries[0].id, comment: "How long?" });
+	await panel.handle({ action: "quoteRemove", id, quoteId: entries[3].id });
+	await panel.handle({ action: "quoteLocate", id, quoteId: entries[2].id });
+	assert.deepEqual(jumps, [["RIVER", pdfQuote(1).position]]);
+	assert.equal(calls.length, 1);
+	panel.close();
+	panel = await open("RIVER");
+	await panel.handle({ action: "clearSelection" });
+	await panel.handle({ action: "new" });
+	await panel.handle({ action: "quoteAnswer", id, quote });
+	await panel.handle({ ...request, id });
+	assert.equal(panel.current.draft, undefined);
+	await panel.handle(request);
+	assert.doesNotMatch(JSON.stringify(calls.at(-1).input), /How long|Main answer|The river/);
+	await panel.handle({ action: "switch", id });
+	const { text, images, quotes } = panel.current.draft;
+	assert.equal(text, request.question);
+	assert.equal(images[0].url, png);
+	assert.equal(quotes.length, 3);
+	assert.equal(quotes[1].anchor.offset, 0);
+	await panel.handle({ ...request, id, images });
+	const { input } = calls.at(-1);
+	assert.deepEqual(input.excerpts, [
+		{ number: 1, kind: "pdf", source: "S1", text: "The river", page: 4, comment: "How long?" },
+		{ number: 2, kind: "answer", messageIndex: 1, text: "Main answer", comment: "Is that true?" },
+		{ number: 3, kind: "pdf", source: "S1", text: "The river", page: 2, comment: "" }
+	]);
+	assert.equal(input.question, "Compare");
+	assert.equal(calls.at(-1).images[0].url, png);
+	assert.deepEqual(Array.from(retrieval.passages, q => q.page), [4, 2]);
+	assert.equal(retrieval.selection, "");
+	assert.equal(panel.current.draft, undefined);
+	assert.equal(panel.current.messages[2].context.quotes[1].end.offset, 11);
+	panel.addQuote(pdfQuote(6, "Later draft"));
+	await panel.handle({ action: "retry", index: 3, model: "example" });
+	assert.deepEqual(calls.at(-1).input.excerpts, input.excerpts);
+	assert.doesNotMatch(JSON.stringify(calls.at(-1).input), /Later draft/);
+	await panel.handle({ action: "switch", id });
+	assert.equal(panel.current.draft.quotes[0].comment, "Later draft");
+	panel.close();
+});
+
+test("failed sends and stops before streaming recover selections, text and images without duplicating turns", async () => {
+	const { open, clients } = sideFixture();
+	const panel = await open("FOG");
+	const id = panel.active;
+	const images = [{ url: png }];
+	await panel.handle({ action: "draft", id, text: " Compare ", images });
+	panel.addQuote(pdfQuote(2));
+	clients[0].reply = () => { throw Error("offline"); };
+	await panel.handle({ ...request, images });
+	assert.equal(panel.error, "offline");
+	assert.equal(panel.current.draft.text, " Compare ");
+	assert.equal(panel.current.draft.images[0].url, png);
+	assert.equal(panel.current.messages.length, 0);
+	const started = Promise.withResolvers(), reply = Promise.withResolvers();
+	clients[0].reply = () => { started.resolve(); return reply.promise; };
+	clients[0].cancel = () => reply.resolve("too late");
+	const pending = panel.handle({ ...request, images });
+	await started.promise;
+	await panel.handle({ action: "stop" });
+	await pending;
+	assert.equal(panel.current.messages.length, 0);
+	assert.equal(panel.current.draft.quotes.length, 1);
+	clients[0].reply = (_, delta) => {
+		delta("Partial");
+		panel.addQuote(pdfQuote(0, "Next question"));
+		throw Error("disconnect");
+	};
+	await panel.handle({ ...request, images });
+	assert.equal(panel.current.messages[1].interrupted, true);
+	assert.equal(panel.current.messages[0].context.quotes[0].position.pageIndex, 2);
+	assert.equal(panel.current.draft.quotes[0].comment, "Next question");
+	panel.close();
+});
+
+test("editing an earlier question separates the pending draft and cannot quote an answer beyond the fork", async () => {
+	const { open, calls, clients } = sideFixture();
+	const panel = await open("BRANCH");
+	const id = panel.active;
+	panel.addQuote(pdfQuote(1, "First"));
+	await panel.handle(request);
+	const quote = { kind: "answer", index: 1, text: "Main answer", comment: "Later",
+		start: { path: [0], offset: 0 }, end: { path: [0], offset: 11 } };
+	await panel.handle({ action: "draft", id, text: "Next", images: [{ url: png }] });
+	await panel.handle({ action: "quoteAnswer", id, quote });
+	const edit = { action: "draft", id, text: "Revised", images: [], editIndex: 0 };
+	await panel.handle(edit);
+	assert.deepEqual(Array.from(panel.current.draft.quotes, q => q.comment), ["First"]);
+	await panel.handle({ action: "draft", id, text: "Next", images: [{ url: png }] });
+	assert.equal(panel.current.draft.quotes[0].comment, "Later");
+	await panel.handle(edit);
+	await panel.handle({ action: "quoteAnswer", id, quote });
+	await assert.rejects(panel.handle({ ...request, editIndex: 0 }), /分支/);
+	assert.equal(panel.active, id);
+	assert.equal(calls.length, 1);
+	await panel.handle({ action: "quoteRemove", id, quoteId: panel.current.draft.quotes.at(-1).id });
+	clients[0].reply = () => { throw Error("offline"); };
+	await panel.handle({ ...request, question: "Revised", editIndex: 0 });
+	assert.deepEqual(calls.at(-1).input.excerpts.map(q => q.comment), ["First"]);
+	assert.equal(panel.current.draft.quotes[0].comment, "First");
+	await panel.handle({ action: "switch", id });
+	assert.equal(panel.current.draft.text, "Next");
+	assert.equal(panel.current.draft.images[0].url, png);
+	assert.equal(panel.current.draft.quotes[0].comment, "Later");
 	panel.close();
 });

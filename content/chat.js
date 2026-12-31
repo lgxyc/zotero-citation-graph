@@ -22,7 +22,7 @@
 	const capture = element("capture");
 	const preview = element("preview");
 	const enlarged = preview.querySelector("img");
-	let images = [];
+	let images = [], quotes = [];
 	let pasting = false;
 	const maxImages = 4;
 	const maxBytes = 8 * 1024 * 1024;
@@ -44,7 +44,8 @@
 		imagesAt: index => history()[index - 1]?.images || [],
 		options: () => ({ model: model.value, effort: effort.value })
 	});
-	const sideSelection = window.SideSelection.mount(messages, side.open, () => transcript.release());
+	const sideSelection = window.SideSelection.mount(messages, side.open, () => transcript.release(),
+		quote => post("quoteAnswer", { id: state.active, quote }));
 	const transcript = window.ChatTranscript.mount({
 		log: messages, latest, input: question, question: userRow, actions: messageActions,
 		empty: starters, holds: sideSelection.holds
@@ -107,13 +108,17 @@
 		updateSend();
 	}
 
+	function hasPassage() {
+		return state.selection || quotes.length;
+	}
+
 	function starters() {
 		const box = document.createElement("section");
 		box.className = "empty";
 		const heading = document.createElement("h2");
-		heading.textContent = state.selection ? "如何解读这段选文？" : "想从哪里开始读？";
+		heading.textContent = hasPassage() ? "如何解读这段选文？" : "想从哪里开始读？";
 		box.append(heading);
-		const prompts = state.selection ? [
+		const prompts = hasPassage() ? [
 			["scan-text", "解释选文", "结合上下文解释这段选文，说明它在论文中的作用。"],
 			["sigma", "梳理符号", "沿用论文原始记号，逐一解释选文中的符号、定义和假设。"]
 		] : [
@@ -352,7 +357,73 @@
 		return bar;
 	}
 
-	function userRow(row, node, { text, images: pictures = [] }, index) {
+	function quoteSource(quote) {
+		if (quote.kind === "answer") return "回答";
+		const page = quote.position.pageIndex + 1;
+		return "p. " + page + (quote.position.nextPageRects?.length ? "–" + (page + 1) : "");
+	}
+
+	function quoteRow(quote, index) {
+		const row = element("draftQuote").content.firstElementChild.cloneNode(true);
+		const locate = row.querySelector(".quote-locate");
+		const preview = row.querySelector(".quote-preview");
+		const edit = row.querySelector(".quote-edit");
+		const input = row.querySelector("input");
+		const fields = { id: state.active, quoteId: quote.id };
+		const number = document.createElement("span");
+		number.textContent = index + 1;
+		locate.append(number, quoteSource(quote));
+		locate.setAttribute("aria-label", "回到出处 " + (index + 1) + " · " + quoteSource(quote));
+		locate.onclick = () => {
+			if (quote.kind === "pdf") post("quoteLocate", fields);
+			else if (!sideSelection.locate(quote)) element("error").textContent = "回答内容已变化，无法准确定位这段选文。";
+		};
+		row.querySelector(".quote-text").textContent = quote.text;
+		row.querySelector(".quote-comment").textContent = quote.comment;
+		preview.onclick = () => preview.setAttribute("aria-expanded", preview.getAttribute("aria-expanded") !== "true");
+		row.querySelector(".quote-remove").onclick = () => post("quoteRemove", fields);
+		edit.append(element("reviseIcon").content.cloneNode(true));
+		edit.onclick = () => {
+			input.hidden = false;
+			input.value = quote.comment;
+			input.focus();
+		};
+		input.onkeydown = event => {
+			if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.key === "Escape") input.value = quote.comment;
+			edit.focus();
+		};
+		input.onblur = () => {
+			input.hidden = true;
+			if (input.value.trim() !== quote.comment) post("quoteEdit", { ...fields, comment: input.value.trim() });
+		};
+		return row;
+	}
+
+	function renderQuotes(next = [], changed) {
+		if (!changed && quotes.length === next.length && quotes.every((q, i) =>
+			q.id === next[i].id && q.comment === next[i].comment)) return;
+		const list = element("draftQuotes");
+		const added = next.length > quotes.length;
+		quotes = next;
+		list.replaceChildren(...quotes.map(quoteRow));
+		if (added) element("context").scrollTop = list.offsetTop + list.offsetHeight;
+		sideSelection.markDraft(quotes);
+	}
+
+	function userRow(row, node, { text, images: pictures = [], context }, index) {
+		node.prepend(...(context?.quotes || []).map((quote, i) => {
+			const detail = document.createElement("details");
+			detail.className = "sent-quote";
+			const label = document.createElement("summary");
+			label.textContent = (i + 1) + " · " + quoteSource(quote) + " · " + (quote.comment || quote.text.slice(0, 60));
+			const passage = document.createElement("blockquote");
+			passage.textContent = quote.text;
+			detail.append(label, passage);
+			return detail;
+		}));
 		const reuse = actionButton("reuse", "重新使用问题");
 		reuse.onclick = () => {
 			insertPrompt(text);
@@ -386,7 +457,7 @@
 	function updateSend() {
 		const unsupported = images.length && state?.models.find(item => item.id === model.value)?.supportsImages === false;
 		element("imageWarning").hidden = !unsupported;
-		send.disabled = !state || state.busy || !model.value || pasting || unsupported || (!images.length && !question.value.trim());
+		send.disabled = !state || state.busy || !model.value || pasting || unsupported || (!images.length && !quotes.length && !question.value.trim());
 		capture.hidden = !state?.canCapture;
 		capture.disabled = !state?.canCapture || state.busy || pasting || images.length >= maxImages;
 		capture.title = state?.canCapture ? "框选截图，也可直接粘贴图片" : "打开 PDF 后可框选截图，也可直接粘贴图片";
@@ -535,10 +606,11 @@
 		const restore = changed || !state?.models.length;
 		state = next;
 		if (changed) {
-			originalDraft = null;
+			originalDraft = state.draft?.beforeEdit;
 			sideSelection.clear();
 			restoreDraft(state.draft);
 		}
+		renderQuotes(state.draft?.quotes, changed);
 		research.render(state);
 		element("alwaysOnTop").hidden = !state.floating;
 		element("alwaysOnTop").disabled = element("float").disabled = state.busy;
@@ -556,7 +628,7 @@
 			passage.textContent = state.selection;
 		}
 		element("selection").hidden = !state.selection;
-		question.placeholder = state.selection ? "询问选中的内容…" : "输入问题，/ 指令，@ 文献";
+		question.placeholder = hasPassage() ? "询问选中的内容…" : "输入问题，/ 指令，@ 文献";
 		showHistory();
 		if (openButton === element("history") && search.value.trim()) search.oninput();
 		element("memory").hidden = !state.memory;
@@ -573,7 +645,7 @@
 		stop.hidden = !state.busy;
 		stop.disabled = false;
 		hideCitation();
-		transcript.render(history(), state.busy, changed, state.selection ? "passage" : "paper");
+		transcript.render(history(), state.busy, changed, hasPassage() ? "passage" : "paper");
 		for (const button of messages.querySelectorAll(".retry, .branch, .revise")) {
 			const disabled = !!state.busy || (button.classList.contains("retry") && !model.value);
 			if (button.disabled !== disabled) button.disabled = disabled;
@@ -588,7 +660,10 @@
 			side.render(data);
 		}
 		else if (data?.type === "sideDelta") side.delta(data);
-		else if (data?.type === "restoreDraft") restoreDraft(data.draft);
+		else if (data?.type === "restoreDraft" && (!data.id || data.id === state.active)) {
+			originalDraft = data.draft?.beforeEdit;
+			restoreDraft(data.draft);
+		}
 		else if (data?.type === "historyResults" && data.query === search.value.trim()) showHistory(data.ids);
 		else if (data?.type === "notice") {
 			const notice = element("sideChat").hidden ? element("notice") : element("sideNotice");
@@ -702,7 +777,8 @@
 		if (send.disabled) return;
 		post("ask", {
 			...(Number.isInteger(editIndex) ? { editIndex } : {}),
-			question: question.value.trim() || "请结合论文解释附图中的内容。",
+			id: state.active,
+			question: question.value.trim() || (quotes.length ? "请按编号解释所选内容并回答各段评论中的问题。" : "请结合论文解释附图中的内容。"),
 			...(images.length ? { images } : {}),
 			model: model.value, effort: effort.value
 		});

@@ -97,7 +97,7 @@ async function checkChat(browser) {
 	assert.equal(await input.inputValue(), "Question\n");
 	await input.press("Enter");
 	assert.deepEqual(await action("ask"), {
-		type: "chat", action: "ask", question: "Question", model: "test", effort: "high"
+		type: "chat", action: "ask", id: "a", question: "Question", model: "test", effort: "high"
 	});
 	state.sessions[0].messages.push({ role: "user", text: "Question" });
 	await notify({ ...state, busy: true });

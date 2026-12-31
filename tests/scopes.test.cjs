@@ -190,6 +190,60 @@ test("reader chat only appears for selected text in the displayed PDF", async t 
 	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachment, "Selected text"]]);
 });
 
+test("PDF comments require confirmation and remain bound to their original session and rectangles", async t => {
+	const attachment = { id: 42, isPDFAttachment: () => true, fileExists: async () => true };
+	t.mock.method(Zotero.Items, "get", () => attachment);
+	const win = {};
+	Zotero.getMainWindow = () => win;
+	PaperChat.panel = { attachment, active: "one" };
+	t.after(() => { delete Zotero.getMainWindow; delete PaperChat.panel; });
+	const chat = t.mock.method(PaperChat, "open");
+	const notice = t.mock.method(Notices, "show");
+	let popup;
+	function append(node) {
+		popup = node;
+		node.isConnected = true;
+	}
+	function element() {
+		return {
+			style: {}, children: [], value: "",
+			setAttribute() {}, prepend() {},
+			append(node) { this.children.push(node); },
+			addEventListener(name, fn) { this[name] = fn; },
+			replaceWith(node) { this.isConnected = false; append(node); }
+		};
+	}
+	const doc = { createElement: element, createElementNS: element };
+	const position = { pageIndex: 2, rects: [[1, 3, 4, 7]], nextPageRects: [[2, 3, 4, 8]] };
+	const reader = { itemID: 42, _internalReader: { _lastView: { clearSelection: t.mock.fn() } } };
+	plugin.renderSelectionPopup({ reader, doc, params: { annotation: { text: "exact words", position } }, append });
+	const ask = popup;
+	ask.click();
+	const [input, cancel] = popup.children;
+	assert.equal(input.placeholder, "添加可选评论…");
+	input.keydown({ key: "Enter", isComposing: true });
+	cancel.click();
+	assert.equal(popup, ask);
+	assert.equal(chat.mock.callCount(), 0);
+	ask.click();
+	PaperChat.panel.active = "two";
+	await popup.children[2].click();
+	assert.equal(chat.mock.callCount(), 0);
+	assert.match(notice.mock.calls[0].arguments[1], /切换/);
+	ask.click();
+	popup.children[0].value = " Per passage? ";
+	position.rects[0][0] = 100;
+	await popup.children[2].click();
+	assert.deepEqual(structuredClone(chat.mock.calls[0].arguments[2]), {
+		kind: "pdf", text: "exact words", comment: "Per passage?",
+		position: { pageIndex: 2, rects: [[1, 3, 4, 7]], nextPageRects: [[2, 3, 4, 8]] }
+	});
+	assert.equal(reader._internalReader._lastView.clearSelection.mock.callCount(), 1);
+	ask.click();
+	await popup.children[2].click();
+	assert.equal(chat.mock.calls[1].arguments[2].comment, "");
+});
+
 test("opening a saved search runs it once and refreshing runs it again", async () => {
 	const instance = Object.create(plugin);
 	const scope = { type: "search", id: 7 };

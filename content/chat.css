@@ -163,7 +163,7 @@ footer { padding-block: 6px 14px; }
 #context:has(#attachments > :only-child):has(#sourceChips:not(:empty)) {
 	display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
 }
-#selection, #revision { grid-column: 1 / -1; }
+#selection, #revision, #draftQuotes { grid-column: 1 / -1; }
 
 #settings { display: flex; gap: 6px; min-width: 32px; flex-shrink: 1; padding-inline: 9px; font-size: 14px; border-radius: 16px; }
 #settings::after {
@@ -178,6 +178,26 @@ footer { padding-block: 6px 14px; }
 #toggleSelection[aria-expanded=true]::before { transform: rotate(90deg); }
 #passage { margin-top: 3px; padding: 0; border: 0; overflow: auto; max-height: min(18vh, 10em); white-space: pre-wrap; }
 #toggleSelection[aria-expanded=false] + #passage { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.draft-quote {
+	display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: start;
+	padding: 3px; margin-bottom: 4px; background: var(--soft); border-radius: 12px; font-size: 13px;
+}
+.draft-quote button { min-height: 26px; min-width: 24px; padding: 3px; }
+.draft-quote button:hover { background: var(--paper); }
+.quote-locate { display: flex; gap: 4px; font-size: 12px; }
+.quote-locate span {
+	background: #087ff5; color: white; min-width: 18px; line-height: 18px;
+	border-radius: 9px 9px 9px 3px; padding-inline: 3px; font-weight: 600;
+}
+.quote-preview { display: grid; justify-items: stretch; grid-template-columns: minmax(0, 1fr); width: 100%; overflow: hidden; text-align: left; line-height: 20px; }
+.quote-preview span { display: block; white-space: pre-wrap; }
+.quote-preview[aria-expanded=false] span, .sent-quote:not([open]) summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-comment { color: var(--ink); font-weight: 550; }
+.quote-edit svg { width: 15px; height: 15px; }
+.quote-remove { font-size: 17px; line-height: 20px; }
+.draft-quote input { grid-column: 1 / -1; min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; }
+.sent-quote { margin-bottom: 5px; font-size: 13px; color: var(--muted); }
+.sent-quote summary { cursor: pointer; }
 .input { align-items: flex-end; gap: 7px; }
 textarea::placeholder { color: var(--muted); opacity: 1; }
 textarea { display: block; flex: 1; resize: none; min-width: 0; padding: 5px 0 5px 5px; max-height: 28vh; line-height: 24px; border: 0; outline: 0 !important; }
