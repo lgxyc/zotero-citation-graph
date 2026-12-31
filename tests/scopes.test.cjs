@@ -28,7 +28,7 @@ const Notices = { show() {} };
 const PaperDiscovery = { session() {} };
 const pluginSources = ["content/reading.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
 const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
-	Zotero, PaperChat, Notices, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
+	Zotero, PaperChat, Notices, ParallelReader: { selection() {} }, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
 });
 plugin.nodeOf = (item, group) => ({ id: item.id, group });
 
