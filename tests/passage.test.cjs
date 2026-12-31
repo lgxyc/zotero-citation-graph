@@ -145,3 +145,19 @@ test("draft markers use the selected rectangles, survive page recycling and disa
 	assert.deepEqual(numbers(f.target.div), []);
 	assert.equal(events.size, 0);
 });
+
+test("the live selection driver maps text offsets to glyphs relative to the reader page", async () => {
+	const events = [];
+	const select = vm.runInNewContext(readFileSync("scripts/zotero/real-passage.js", "utf8") + "\nselectPassage",
+		{ Zotero: { Promise: { delay: async () => {} } } });
+	const box = left => ({ getBoundingClientRect: () => ({ left, top: 0 }), scrollTop: 0, scrollLeft: 0 });
+	const chars = ["ff", ..."the river,"].map((c, i) => ({ c, rect: [i * 10, 20, i * 10 + 10, 40] }));
+	const page = { div: box(50), canvas: box(52), viewport: { convertToViewportPoint: (x, y) => [x, y] } };
+	await select({
+		win: { windowUtils: { sendMouseEvent: (type, x, y) => events.push([type, x, y]) } },
+		reader: { _iframe: box(1) }, view: { _iframe: box(3), _pdfPages: [{ chars }] },
+		viewer: { getPageView: () => page, currentPageNumber: 1, container: box(0) },
+		wait: async find => assert.ok(find()), shot: async () => {}, scroll: async () => {}
+	}, 1, "the river");
+	assert.deepEqual(events, [["mousedown", 64, 30], ["mousemove", 154, 30], ["mouseup", 154, 30]]);
+});
