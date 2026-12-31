@@ -903,3 +903,15 @@ test("standalone pane accepts only an independent note or a child of this paper"
 	assert.equal(created.length, 0);
 	assert.equal(commands.length, 2);
 });
+
+test("citation instructions distinguish verbatim PDF text from typeset explanations", async () => {
+	const { open } = fixture();
+	const panel = await open("FIRST");
+	let prompt;
+	panel.client.ask = options => { prompt = options.prompt; return "Answer"; };
+	await panel.handle(request);
+	assert.match(prompt, /符号、标点和空格/);
+	assert.match(prompt, /不得改写为 LaTeX/);
+	assert.match(prompt, /公式前.*连续短语/);
+	panel.close();
+});
