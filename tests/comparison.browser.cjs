@@ -28,8 +28,9 @@ async function checkComparison(browser) {
 		}
 	};
 	let serial = 0;
+	const prefs = new Map([["citationgraph.commands", JSON.stringify([{ name: "旧指令", prompt: "原自定义提示词" }])]]);
 	const Zotero = {
-		getMainWindow: () => win, Prefs: { get() {} }, Utilities: { randomString: () => "session" + ++serial },
+		getMainWindow: () => win, Prefs: { get: key => prefs.get(key), set: (key, value) => prefs.set(key, value) }, Utilities: { randomString: () => "session" + ++serial },
 		Items: {
 			getAll: async () => papers, getAsync: async ids => papers.filter(item => ids.includes(item.id)),
 			loadDataTypes: async () => {}, getByLibraryAndKeyAsync: async (_, key) => [...pdfs, ...papers].find(item => item.key === key)
@@ -50,10 +51,18 @@ async function checkComparison(browser) {
 		ChatDock: { mount() {}, unmount() {} }, Passage: { open: (pdf, page, quote) => opened.push([pdf.id, page, quote]) },
 		CodexClient: class {
 			models() { return [{ id: "离线测试", efforts: [] }]; }
-			async ask({ prompt }) {
+			async ask({ prompt, tool }) {
 				const input = JSON.parse(prompt.split("\n").at(-1));
 				prompts.push(input);
-				if (input.paper.includes("季节变化")) return "三篇摘要均涉及季节变化。摘要未说明观测频率。";
+				if (input.question.startsWith("仅依据各篇摘要")) {
+					for (const source of [1, 2, 3]) assert.match(await tool.call({ source, action: "abstract" }), /季节变化/);
+					return "三篇摘要均涉及季节变化。摘要未说明观测频率。";
+				}
+				for (const source of [1, 2]) {
+					await tool.call({ source, action: "read", pages: "1" });
+					assert.match(await tool.call({ source, action: "read", pages: "2" }), /样点/);
+				}
+				await assert.rejects(tool.call({ source: 3, action: "read", pages: "1" }));
 				return "河口为每周一次 [S1 p. 2]⟦河口样点每周记录一次。⟧，山地为每月一次 [S2 p. 2]⟦山地样点每月记录一次。⟧。湖泊数据不足。";
 			}
 			close() {}
@@ -96,6 +105,19 @@ async function checkComparison(browser) {
 		await page.locator(".sources").nth(count - 1).waitFor();
 	}
 	await open();
+	const command = name => page.locator("#researchPanel").getByRole("button", { name, exact: true });
+	await input.fill("/");
+	assert.equal(await command("旧指令").getAttribute("title"), "原自定义提示词");
+	await command("编辑 解释公式").click();
+	await page.locator("#commandPrompt").fill("修改过的预置提示词");
+	await command("保存").click();
+	await command("编辑 分析实验").click();
+	await command("删除").click();
+	await page.waitForFunction(() => window.completed.filter(type => type === "commands").length === 2);
+	await input.press("Escape");
+	const saved = prefs.get("citationgraph.commands");
+	await panel.handle({ action: "commands", commands: [], revision: 1 });
+	assert.equal(prefs.get("citationgraph.commands"), saved);
 	await add("山地观测");
 	await page.getByRole("button", { name: "打开原文 山地观测" }).click();
 	await page.waitForFunction(() => window.completed.includes("openSource"));
@@ -108,10 +130,10 @@ async function checkComparison(browser) {
 	assert.match(prompts[0].paper, /S3 湖泊观测/);
 	assert.doesNotMatch(prompts[0].paper, /每月/);
 	await ask("论文精读", 2);
-	assert.match(prompts[1].paper, /每月/);
-	assert.deepEqual(prompts[1].unavailable, ["湖泊观测"]);
+	assert.doesNotMatch(prompts[1].paper, /每月/);
+	assert.match(prompts[1].question, /逐篇精读全文/);
 	await source.locator("summary").click();
-	assert.match(await source.innerText(), /湖泊观测 已跳过/);
+	assert.match(await source.innerText(), /湖泊观测 无本地 PDF/);
 	assert.match(await source.innerText(), /2 \/ 2 页 · 1 处引文匹配/);
 	const evidence = process.env.RESEARCH_EVIDENCE;
 	if (evidence) {
@@ -119,14 +141,14 @@ async function checkComparison(browser) {
 		await source.scrollIntoViewIfNeeded();
 		await page.screenshot({ path: join(evidence, "comparison-coverage.png") });
 	}
-	await source.locator("section").last().getByTitle("定位原文").click();
+	await source.locator("section").nth(1).getByTitle("定位原文").click();
 	await page.locator("#messages .note").last().click();
 	await page.waitForFunction(() => window.completed.includes("note"));
 	assert.deepEqual(opened.at(-1), [11, 2, "山地样点每月记录一次。"]);
 	assert.equal(notes.length, 1);
 	assert.equal(notes[0].parentID, undefined);
 	assert.match(notes[0].html, /PDF1\?page=2/);
-	assert.match(notes[0].html, /湖泊观测 已跳过/);
+	assert.match(notes[0].html, /湖泊观测 无本地 PDF/);
 	assert.match(notes[0].html, /山地样点每月记录一次/);
 	if (evidence) {
 		const preview = await browser.newPage({ viewport: { width: 590, height: 630 } });
@@ -140,8 +162,21 @@ async function checkComparison(browser) {
 	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 	await page.getByRole("button", { name: "定位条目 湖泊观测" }).press("Delete");
 	await page.getByText("无本地 PDF", { exact: true }).waitFor({ state: "hidden" });
+	await input.fill("/");
+	assert.equal(await command("解释公式").getAttribute("title"), "修改过的预置提示词");
+	assert.equal(await command("分析实验").count(), 0);
+	assert.equal(await command("旧指令").getAttribute("title"), "原自定义提示词");
 	assert.equal(panel.current.messages.length, 4);
 	assert.equal(panel.current.sources.length, 1);
+	panel.close();
+	prefs.set("citationgraph.commands", "{");
+	await open();
+	await input.fill("/摘要");
+	await page.getByText(/无法读取指令配置/).waitFor();
+	assert.equal(prefs.get("citationgraph.commands"), "{");
+	await command("恢复默认值").click();
+	await command("确认恢复").click();
+	await command("编辑 摘要初筛").waitFor();
 	assert.deepEqual(errors, []);
 	panel.close();
 }

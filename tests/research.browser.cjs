@@ -15,7 +15,15 @@ async function checkComposer(browser) {
 		});
 	});
 	await page.goto(pathToFileURL("content/chat.html").href);
-	const notify = data => page.evaluate(data => window.postMessage(data, "*"), data);
+	const notify = data => page.evaluate(data => new Promise(resolve => {
+		function delivered({ data: message }) {
+			if (message.type !== data.type) return;
+			window.removeEventListener("message", delivered);
+			resolve();
+		}
+		window.addEventListener("message", delivered);
+		window.postMessage(data, "*");
+	}), data);
 	const state = {
 		type: "state", title: "Paper A", active: "a", busy: false, canCapture: true,
 		sessions: [{ id: "a", title: "A", messages: [] }],
@@ -134,9 +142,8 @@ async function checkComposer(browser) {
 	await input.press("Enter");
 	assert.match(await input.inputValue(), /仅依据各篇摘要/);
 	const cancel = page.getByRole("button", { name: "取消本次任务" });
-	await cancel.click();
-	assert.equal((await last("draft")).task, "");
-	assert.match(await input.inputValue(), /仅依据各篇摘要/);
+	assert.equal(await cancel.count(), 0);
+	assert.equal((await last("draft")).task, undefined);
 
 	await input.fill("/");
 	await button("＋ 自定义指令").click();
@@ -146,9 +153,9 @@ async function checkComposer(browser) {
 	await panel.locator("#commandName").fill("采样");
 	await button("保存").click();
 	const { commands } = await last("commands");
-	assert.deepEqual(commands, [{ name: "采样", prompt: "解释采样方法。" }]);
+	assert.deepEqual(commands.at(-1), { name: "采样", prompt: "解释采样方法。" });
 	await page.keyboard.press("Escape");
-	await notify({ ...state, commands });
+	await notify({ ...state, commands: { version: 1, commands } });
 	await input.fill("前文 后文");
 	await input.press("ArrowLeft");
 	await input.press("ArrowLeft");
@@ -160,10 +167,35 @@ async function checkComposer(browser) {
 	await button("编辑 采样").click();
 	await panel.locator("#commandPrompt").fill("说明样本来源。");
 	await button("保存").click();
-	assert.deepEqual((await last("commands")).commands, [{ name: "采样", prompt: "说明样本来源。" }]);
+	assert.deepEqual((await last("commands")).commands.at(-1), { name: "采样", prompt: "说明样本来源。" });
+	await button("编辑 摘要初筛").click();
+	const original = await panel.locator("#commandPrompt").inputValue();
+	assert.match(original, /^仅依据各篇摘要/);
+	await panel.locator("#commandName").fill("自由提问");
+	await panel.locator("#commandPrompt").fill("核对附录。");
+	await button("保存").click();
+	await button("自由提问").click();
+	assert.equal(await input.inputValue(), "核对附录。");
+	await input.fill("/");
+	await button("编辑 论文精读").click();
+	await button("删除").click();
+	const changed = (await last("commands")).commands;
+	await input.press("Escape");
+	await notify({ ...state, commands: { version: 1, commands: changed } });
+	await input.fill("/");
+	assert.equal(await button("论文精读").count(), 0);
+	assert.equal(await button("摘要初筛").count(), 0);
+	await button("恢复默认值").click();
+	await button("取消").click();
+	await button("自由提问").waitFor();
+	await button("恢复默认值").click();
+	await button("确认恢复").click();
+	await button("论文精读").waitFor();
+	assert.equal(await button("摘要初筛").getAttribute("title"), original);
+	assert.equal(await button("采样").getAttribute("title"), "说明样本来源。");
 	await button("编辑 采样").click();
 	await button("删除").click();
-	assert.deepEqual((await last("commands")).commands, []);
+	assert.deepEqual((await last("commands")).commands, commands.slice(0, -1));
 	await page.keyboard.press("Escape");
 
 	await input.fill("/");
@@ -180,47 +212,50 @@ async function checkComposer(browser) {
 	assert.match(await input.inputValue(), /^@文献 沿用原文记号/);
 	await input.fill("/比较");
 	await input.press("Enter");
-	await search.waitFor();
+	assert.equal(await panel.isVisible(), false);
 	assert.match(await input.inputValue(), /逐篇比较/);
-	await page.keyboard.press("Escape");
-	await input.fill("/MinerU");
-	await input.press("Enter");
-	assert.equal(await input.inputValue(), "");
-	assert.ok(await cancel.isVisible());
-	assert.ok(await page.locator("#send").isDisabled());
-	await input.fill("请解释图二");
-	assert.equal((await last("draft")).task, "mineru");
-	await cancel.click();
-	assert.equal((await last("draft")).task, "");
-	assert.equal(await input.inputValue(), "请解释图二");
-	await input.fill("/梳理批注");
-	await input.press("Enter");
-	assert.equal((await last("draft")).task, "annotations");
-	await input.fill("");
-	assert.equal((await last("draft")).task, "");
-	assert.equal(await cancel.isVisible(), false);
 	assert.equal(await page.evaluate(() => !!window.submitted), false);
 
-	for (const [key, task] of [["摘要", "abstract"], ["论文精", "full"], ["批注", "annotations"], ["min", "mineru"]]) {
+	for (const [key, text] of [["摘要", "仅依据各篇摘要"], ["论文精", "逐篇精读全文"], ["批注", "按主题整理我的批注"], ["min", "本次使用本地 MinerU 解析缓存"]]) {
 		await input.fill("提问 /" + key);
 		await input.press("Enter");
-		await cancel.waitFor();
 		const draft = await last("draft");
-		assert.equal(draft.task, task);
-		if (task === "mineru") assert.equal(draft.text, "提问 ");
+		assert.equal(draft.task, undefined);
+		assert.ok(draft.text.startsWith("提问 " + text));
 		await input.press("Enter");
 		const ask = await last("ask");
-		assert.equal(ask.task, task);
+		assert.equal(ask.task, undefined);
 		assert.equal(ask.question, draft.text.trim());
 		assert.equal(await cancel.isVisible(), false);
-		await input.fill("普通追问");
-		await input.press("Enter");
-		assert.equal((await last("ask")).task, "");
 	}
+	await notify({ ...state, commands: { version: 1, commands: [] } });
 	await input.fill("/");
+	await panel.getByText("没有匹配的指令").waitFor();
+	await button("恢复默认值").click();
+	await button("确认恢复").click();
+	await button("论文精读").waitFor();
+	await input.press("Escape");
+	await input.fill("");
+	await notify({ ...state, commands: [{ name: "论文精读", prompt: "旧自定义内容" }] });
+	await input.fill("/");
+	assert.equal(await button("论文精读").getAttribute("title"), "旧自定义内容");
+	await button("恢复默认值").click();
+	await panel.getByText(/请先重命名/).waitFor();
+	await button("取消").click();
+	await button("编辑 论文精读").click();
+	await panel.locator("#commandPrompt").fill("尚未保存的内容");
+	await notify({ ...state, commands: { version: 1, revision: 5, commands: [{ name: "另一窗口", prompt: "已经保存" }] } });
+	await panel.getByText(/其他窗口已更新指令/).waitFor();
+	assert.equal(await panel.locator("#commandPrompt").inputValue(), "尚未保存的内容");
+	assert.equal(await button("删除").count(), 0);
+	assert.equal(await button("保存").count(), 0);
+	await button("返回").click();
+	assert.equal(await button("另一窗口").getAttribute("title"), "已经保存");
 	await notify({ ...state, busy: true });
 	await panel.waitFor({ state: "hidden" });
 	assert.ok(await plus.isDisabled());
+	await input.fill("/摘要");
+	assert.equal(await panel.isVisible(), false);
 	assert.deepEqual(errors, []);
 }
 

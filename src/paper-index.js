@@ -1,5 +1,5 @@
 /* exported PaperIndex */
-/* global Zotero */
+/* global Zotero, Components */
 
 var PaperIndex = (() => {
 	const loading = new Map();
@@ -43,7 +43,7 @@ var PaperIndex = (() => {
 			try {
 				const cached = await IOUtils.readJSON(path);
 				if (cached?.hash === hash && Array.isArray(cached.pages) && cached.pages.length
-					&& cached.pages.every(page => typeof page === "string") && cached.postings) return cached;
+					&& cached.pages.every(page => typeof page === "string")) return cached;
 			}
 			catch (error) {
 				Zotero.debug("Citation Graph: rebuilding unreadable PDF index: " + error.name);
@@ -51,7 +51,7 @@ var PaperIndex = (() => {
 		}
 		const pages = await extract(attachment.id);
 		if (hash !== await attachment.attachmentHash) throw new Error("索引期间 PDF 已更改，请重试。");
-		const index = { hash, ...build(pages) };
+		const index = { hash, pages };
 		if (!pages.some(Boolean)) return index;
 		await IOUtils.makeDirectory(folder, { ignoreExisting: true });
 		await IOUtils.writeJSON(path, index, { tmpPath: path + ".tmp" });
@@ -65,26 +65,62 @@ var PaperIndex = (() => {
 		return loading.get(attachment.id);
 	}
 
-	function build(pages) {
-		const postings = Object.create(null);
-		pages.forEach((page, i) => {
-			for (const term of terms(page)) (postings[term] ??= []).push(i);
-		});
-		return { pages, postings };
+	async function renderPage(view, pdf, number) {
+		const page = await pdf.getPage(number);
+		const options = Components.utils.cloneInto({ scale: 1 }, view);
+		const { width, height } = page.getViewport(options);
+		options.scale = 2048 / Math.max(width, height);
+		const viewport = page.getViewport(options);
+		const canvas = view.document.createElement("canvas");
+		canvas.width = Math.ceil(viewport.width);
+		canvas.height = Math.ceil(viewport.height);
+		const params = Components.utils.cloneInto({}, view);
+		params.canvasContext = canvas.getContext("2d");
+		params.viewport = viewport;
+		await page.render(params).promise;
+		return canvas.toDataURL("image/jpeg", 0.92);
 	}
 
-	function rank({ pages, postings }, wanted, imagePages = []) {
-		const scores = pages.map(() => 0);
-		for (const term of wanted) {
-			if (!Object.hasOwn(postings, term)) continue;
-			const hits = postings[term];
-			const weight = Math.log(1 + pages.length / hits.length);
-			for (const i of hits) scores[i] += weight;
+	async function pageImage(attachment, number, win = Zotero.getMainWindow()) {
+		if (!Number.isSafeInteger(number) || number < 1) throw Error("无效的 PDF 页码");
+		const reader = win.Zotero_Tabs && Zotero.Reader.getByTabID(win.Zotero_Tabs.selectedID);
+		const view = reader?.itemID === attachment.id && reader._internalReader?._lastView?._iframeWindow;
+		const pdf = view?.PDFViewerApplication?.pdfDocument;
+		if (pdf) return renderPage(view, pdf, number);
+
+		// Keep other attachments in a disposable content process context. Never put their paths in a URL.
+		const frame = win.document.createXULElement("browser");
+		frame.hidden = true;
+		frame.setAttribute("type", "content");
+		const url = "resource://zotero/reader/pdf/web/viewer.html?file=";
+		frame.setAttribute("src", url);
+		let timer;
+		async function openPage() {
+			await new Promise(resolve => {
+				frame.addEventListener("load", event => {
+					if (event.target === frame.contentDocument && event.target.documentURI === url) resolve();
+				}, true);
+				win.document.documentElement.append(frame);
+			});
+			const viewer = frame.contentWindow.wrappedJSObject;
+			const bytes = await Zotero.getMainWindow().IOUtils.read(await attachment.getFilePathAsync());
+			const settings = Components.utils.cloneInto({
+				data: bytes, isEvalSupported: false,
+				cMapUrl: "./cmaps/", cMapPacked: true, standardFontDataUrl: "./standard_fonts/", wasmUrl: "./wasm/"
+			}, viewer);
+			viewer.pdfjsLib.GlobalWorkerOptions.workerSrc = "../build/pdf.worker.mjs";
+			const task = viewer.pdfjsLib.getDocument(settings);
+			return renderPage(viewer, await task.promise, number);
 		}
-		for (const page of imagePages) {
-			if (page && page <= pages.length) scores[page - 1] = Number.MAX_SAFE_INTEGER;
+		try {
+			return await Promise.race([openPage(), new Promise((_, reject) => {
+				timer = win.setTimeout(() => reject(Error("PDF 页图加载超时")), 30000);
+			})]);
 		}
-		return pages.map((_, i) => i).filter(i => pages[i]).sort((a, b) => scores[b] - scores[a]);
+		finally {
+			win.clearTimeout(timer);
+			frame.remove();
+		}
 	}
 
 	function excerpt(text, wanted, limit) {
@@ -104,7 +140,7 @@ var PaperIndex = (() => {
 	}
 
 	return {
-		indexFor, build, terms, rank, excerpt,
+		indexFor, terms, excerpt, pageImage,
 
 		async pageCount(attachment) {
 			return (await indexFor(attachment)).pages.length;

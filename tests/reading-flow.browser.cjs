@@ -106,7 +106,7 @@ module.exports = async function readingFlow(browser) {
 	await preview.getByText(/尚无可用的本地 PDF/).waitFor();
 	await page.evaluate(() => window.ChatDock.open(window, CitationGraph));
 	const initial = await page.evaluate(() => window.chatState);
-	assert.equal(initial.draft.task, "abstract");
+	assert.equal(initial.draft.task, undefined);
 	assert.equal(initial.sources.length, 1);
 	assert.equal(initial.sources[0].missingPDF, true);
 	const screening = await browser.newPage({ viewport: { width: 400, height: 610 } });
@@ -114,7 +114,7 @@ module.exports = async function readingFlow(browser) {
 	await screening.evaluate(state => window.postMessage(state, "*"), initial);
 	await screening.locator("#sourceChips").getByText("Marsh", { exact: true }).waitFor({ timeout: 3000 });
 	assert.match(await screening.locator("#question").inputValue(), /仅根据摘要/);
-	await screening.getByRole("button", { name: "取消本次任务" }).waitFor({ timeout: 3000 });
+	assert.equal(await screening.getByRole("button", { name: "取消本次任务" }).count(), 0);
 	await capture(screening, "library-abstract-draft");
 	await preview.getByText("查找可用全文", { exact: true }).click();
 	await page.evaluate(() => PaperChat.windows.set(31, { turn: {}, sideTurns: new Map() }) && true);
@@ -124,12 +124,12 @@ module.exports = async function readingFlow(browser) {
 	await capture(preview, "busy-retry");
 	await page.evaluate(() => PaperChat.windows.delete(31));
 	await preview.getByRole("button", { name: "继续精读" }).click();
-	await page.waitForFunction(() => window.chatState?.draft?.task === "full");
+	await page.waitForFunction(() => window.chatState?.sources?.[0]?.key === "PDF2");
 	const { saved, state, session } = await page.evaluate(() => ({
 		saved: window.saved(), state: window.chatState, session: window.snapshot.sessions[0]
 	}));
 	assert.deepEqual(saved, ["Fjord", "Marsh"]);
-	assert.equal(session.draft.task, "full");
+	assert.equal(session.draft.task, undefined);
 	assert.equal(session.messages.length, 0);
 	assert.equal(session.sources[0].key, "PDF2");
 	const chat = await browser.newPage({ viewport: { width: 400, height: 610 } });
@@ -138,7 +138,7 @@ module.exports = async function readingFlow(browser) {
 	await chat.evaluate(state => window.postMessage(state, "*"), state);
 	await chat.locator("#sourceChips").getByText("Marsh", { exact: true }).waitFor();
 	assert.match(await chat.locator("#question").inputValue(), /逐篇/);
-	await chat.getByRole("button", { name: "取消本次任务" }).waitFor({ timeout: 3000 });
+	assert.equal(await chat.getByRole("button", { name: "取消本次任务" }).count(), 0);
 	await capture(chat, "full-text-draft");
 	assert.deepEqual(errors, []);
 };
