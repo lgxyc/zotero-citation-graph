@@ -1,7 +1,7 @@
 {
   "name": "zotero-research-workspace",
   "version": "0.5.0",
-  "description": "在 Zotero 中浏览文献图谱、整理高亮摘录、双语阅读并围绕论文问答。",
+  "description": "在 Zotero 中浏览文献图谱、整理高亮摘录并围绕论文问答。",
   "private": true,
   "type": "module",
   "scripts": {

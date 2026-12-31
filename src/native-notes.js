@@ -78,7 +78,7 @@ var NativeNotes = (() => {
 		return "已保存到论文子笔记";
 	}
 
-	async function add(win, pdf, html, standalone = false) {
+	async function add(win, pdf, html, standalone) {
 		const previous = writes.get(pdf);
 		if (previous?.pending || (previous?.html === html && Date.now() - previous.time < 800))
 			throw Error("请勿重复添加");

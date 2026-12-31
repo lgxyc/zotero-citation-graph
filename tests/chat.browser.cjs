@@ -49,6 +49,7 @@ async function checkChat(browser) {
 	assert.equal(await page.locator("#settings").textContent(), "test");
 	await page.emulateMedia({ colorScheme: "light" });
 	await page.setViewportSize({ width: 450, height: 760 });
+	assert.deepEqual(await page.locator(".empty button").allTextContents(), ["解释选文", "梳理符号"]);
 	await page.getByRole("button", { name: "解释选文" }).click();
 	assert.match(await page.locator("#question").inputValue(), /选文/);
 	assert.match((await action("draft")).text, /选文/);

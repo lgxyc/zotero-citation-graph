@@ -79,15 +79,19 @@ Expand **高亮摘录** in a paper’s details to see its annotations. This sect
 
 ## Zotero notes
 
-In the PDF reader’s notes pane, open a child note of the current paper or a standalone note in the same library. If another paper’s child note is still visible, switch notes first. Use Zotero’s **Add to Note** and annotation tools for the original passage. Choose **翻译选区** and click **加入笔记** when the translation appears. The note receives the original text, translation and a link back to the PDF page. Delimited LaTeX becomes native math.
+In the PDF reader’s notes pane, open a child note of the current paper or a standalone note in the same library. If another paper’s child note is still visible, switch notes first. Use Zotero’s **Add to Note** and annotation tools for the original passage.
 
 Chat temporarily hides the note for the same PDF. Click the note button below a main or side answer to insert the answer or a selected passage with headings, lists, formulas and sources. Close chat to see the note. Without an active note, single-paper content goes into a new child note. A child note created from the reader’s notes list opens for subsequent additions. For a standalone PDF, open a note in the same library or create a parent item first.
 
 Save pending drafts in the old editor before upgrading. Saved notes, embedded images and source links remain in their original library without conversion. Find and edit them in Zotero. Handwritten `[[title]]` references and question markers remain plain text.
 
+Earlier versions stored bookmarks and pinned translations in `citation-graph-marks` and cached translations in `citation-graph-translations` under the Zotero profile. These files remain in place and the plugin no longer reads or writes them. Existing preferences, exported PDFs and notes need no migration.
+
 ## Ask about a PDF
 
 Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. Above the input, click **+** to add papers, **框选截图** to capture a figure or the model name to choose a model and reasoning effort. You can also paste images into the input. Reopen the same PDF to resume a saved conversation.
+
+To ask about a passage, select text in the PDF and click **询问 Codex**. Opening chat does not send the passage to the model. Expand **选中文本** to review the text or click × to remove it before sending your question.
 
 Choose a starter question to draft a prompt. Switching starters replaces the previous unedited template and keeps your own text and edits. Press Enter to send or Shift + Enter for a new line.
 
@@ -126,22 +130,6 @@ Search history by message, side discussion or source title. Choose **导出 HTML
 Use the note button below a main or side answer to save the answer or a selected passage. Notes retain verified quotations and page links. **资料摘录** requires a match in both the supplied passage and the PDF text on that page. Annotations can guide retrieval but cannot establish a match. A text match does not establish support for a claim. Unmatched quotations and older unverified quotes are labeled **引文待核对**.
 
 Sending a question shares the current images, relevant paper content and recent conversation text with the cloud model. See [Ask Codex in Zotero](../README.md#ask-codex-in-zotero) for retrieval and storage details.
-
-## Bilingual reading
-
-Run `codex login` and sign in with ChatGPT. Click the **双语阅读** icon in the PDF toolbar to send extractable text from the entire paper and the glossary to the model in batches via Codex CLI. Translation uses the account’s allowance. The current page takes priority and the remaining pages follow automatically. Progress disappears when all pages are ready. Select a target language above the translation (Simplified Chinese by default) or open settings to edit the glossary.
-
-Select text and click **翻译选区**. The plugin checks the local glossary (one `term = definition` per line), built-in Simplified Chinese research terms and exact matches in the current bilingual pane. A miss or an explicit click on **用 Codex 翻译** sends the selection (up to 12,000 characters) and glossary to Codex. On macOS, use **系统词典** directly for short terms. Language changes in the popup affect only this selection. Press Esc to close.
-
-Shift-click **双语阅读** to translate only the current page. Scrolling does not submit other pages. Click the page button to translate another page, or **翻译全文** for the rest.
-
-Drag the divider or focus it and use the arrow keys to resize the panes. Double-click to reset the ratio. The reader remembers the width and fits the original PDF to the left pane, where annotations remain available. Scroll either pane to synchronize the reading position. Multiple columns can share a vertical position. Hover over a translated paragraph with coordinates or focus it with the keyboard to highlight the source temporarily. Click to navigate to the passage. The translation also shows the colors of Zotero highlights on the source.
-
-Click the toolbar icon again to close the pane and pause translation. Completed pages are cached locally by language and reused when the source text and glossary still match. Retry failed pages individually or together. The reader can reuse existing local MinerU output. Scanned pages without a text layer or usable cached text require OCR.
-
-Blank translations are retried once. Unchanged paragraphs on the same page can be reused after a source edit if the language and glossary still match. After translation, open **翻译设置** and click **导出双语 PDF** or **导出译文 PDF**. The export reflows searchable text by original page and paragraph for requested pages only. It omits original figures and layout. Confirm any pages without translations to include a placeholder for each.
-
-Earlier versions stored bookmarks and pinned translations as plain text in the Zotero profile’s `citation-graph-marks` folder. Those files remain in place. The plugin no longer reads or writes them. No migration is required.
 
 ## Reading status
 

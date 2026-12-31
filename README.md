@@ -134,7 +134,7 @@ npm ci
 npm run verify
 ```
 
-Previews and offline regression checks use fictional records. When requested, an independent subagent who did not implement the change runs the [pinned-paper checks](CONTRIBUTING.md#real-paper-checks). The macOS runner uses the foreground and requires explicit permission, as does restarting daily Zotero. `npm run test:real` verifies SHA-256 digests on every run and imports cached copies of Attention Is All You Need v7 and BERT v2 through the Zotero UI in disposable profiles. The shared-author check also imports the fixed Tensor2Tensor metadata without a PDF. Live chat, figure questions and translation use the signed-in Codex account and consume quota.
+Previews and offline regression checks use fictional records. When requested, an independent subagent who did not implement the change runs the [pinned-paper checks](CONTRIBUTING.md#real-paper-checks). The macOS runner uses the foreground and requires explicit permission, as does restarting daily Zotero. `npm run test:real` verifies SHA-256 digests on every run and imports cached copies of Attention Is All You Need v7 and BERT v2 through the Zotero UI in disposable profiles. The shared-author check also imports the fixed Tensor2Tensor metadata without a PDF. Live chat and figure questions use the signed-in Codex account and consume quota.
 
 See the [contributing guide](CONTRIBUTING.md), [architecture notes](docs/ARCHITECTURE.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
 

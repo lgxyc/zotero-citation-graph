@@ -1,11 +1,10 @@
 /* global Zotero, runProbe */
 /* exported startup */
 function startup() {
-	runProbe(async data => {
+	runProbe(async () => {
 		await checkGraph();
 		await checkPreferences();
-		await checkNativeNote(data);
-		return "Zotero " + Zotero.version + ": item pane, hover preview, note summary writeback, network, timeline, preferences, native note insertion";
+		return "Zotero " + Zotero.version + ": item pane, hover preview, note summary writeback, network, timeline, preferences";
 	});
 }
 
@@ -297,45 +296,4 @@ async function checkPreferences() {
 		throw Error("Reset should only change the draft");
 	}
 	win.close();
-}
-
-// Offline integration probe. Fixture setup and button clicks are synthetic.
-async function checkNativeNote(data) {
-	const win = Zotero.getMainWindow();
-	const item = new Zotero.Item("journalArticle");
-	item.setField("title", "Winter field station");
-	await item.saveTx();
-	const pdf = await Zotero.Attachments.importFromFile({ file: data + "/../sample.pdf", parentItemID: item.id });
-	const note = new Zotero.Item("note");
-	note.libraryID = pdf.libraryID;
-	note.parentID = item.id;
-	note.setNote('<div data-schema-version="9"><p><strong>Original field notes</strong></p></div>');
-	await note.saveTx();
-	const reader = await Zotero.Reader.open(pdf.id);
-	const doc = await waitFor(() => reader._iframeWindow?.document.querySelector(".citation-graph-bilingual")?.ownerDocument, "reader toolbar");
-	const pane = win.ZoteroContextPane;
-	pane.collapsed = false;
-	pane.context.mode = "notes";
-	const context = await waitFor(() => pane.context._getCurrentNotesContext(), "reader notes");
-	context._setPinnedNote(note);
-	const instance = await waitFor(() => pane.activeEditor?.getCurrentInstance(), "native note editor");
-	await instance._initPromise;
-	const buttons = [];
-	Zotero.CitationGraph.renderSelectionPopup({ reader, doc, append: button => buttons.push(button),
-		params: { annotation: { text: "baseline", position: { pageIndex: 0 } } } });
-	buttons.find(button => button.textContent === "翻译选区").click();
-	const popup = doc.querySelector(".cg-selection-translation");
-	if (!popup?.textContent.includes("本地科研词典")) throw Error("Expected local definition");
-	const add = [...popup.querySelectorAll("button")].find(button => button.textContent === "加入笔记");
-	if (!add || add.hidden) throw Error("Missing note action");
-	add.click();
-	const html = await waitFor(async () => {
-		const status = popup.querySelector("small").textContent;
-		if (!add.disabled && status !== "本地科研词典") throw Error(status);
-		const value = await Zotero.DB.valueQueryAsync("SELECT note FROM itemNotes WHERE itemID=?", [note.id]);
-		return value.includes("基线") && value;
-	}, "native editor autosave");
-	if (item.getNotes().length !== 1 || !html.includes("Original field notes") || !html.includes("baseline")
-		|| !html.includes("基线") || !html.includes("zotero://open-pdf/library/items/" + pdf.key + "?page=1"))
-		throw Error("Native note mismatch: " + html + " / " + popup.querySelector("small").textContent);
 }

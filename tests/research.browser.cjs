@@ -125,7 +125,7 @@ async function checkComposer(browser) {
 	});
 	assert.equal((await visibleCommands()).length, 6);
 	await input.press("ArrowUp");
-	assert.ok((await visibleCommands()).includes("翻译选文"));
+	assert.equal((await visibleCommands()).at(-1), "MinerU");
 	await input.press("ArrowDown");
 	assert.ok((await visibleCommands()).includes("比较论文"));
 	await input.press("ArrowDown");

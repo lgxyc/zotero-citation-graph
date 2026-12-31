@@ -26,7 +26,7 @@ const Zotero = {
 const PaperChat = { open() { return true; } };
 const Notices = { show() {} };
 const PaperDiscovery = { session() {} };
-const pluginSources = ["content/reading.js", "src/bilingual.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
+const pluginSources = ["content/reading.js", "src/plugin.js"].map(file => fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
 const plugin = vm.runInNewContext(pluginSources.join("\n") + "\nCitationGraph", {
 	Zotero, PaperChat, Notices, PaperDiscovery, CitationGraphResolver: { buildEdges: () => [] }
 });
@@ -149,7 +149,7 @@ test("open only an available PDF of a paper in the current graph, in Zotero read
 	assert.deepEqual(chat.mock.calls.map(call => [...call.arguments]), [[win, attachments[2], ""]]);
 });
 
-test("reader chat and translation only appear for selected text in the displayed PDF", async t => {
+test("reader chat only appears for selected text in the displayed PDF", async t => {
 	const attachment = { isPDFAttachment: () => true, fileExists: async () => true };
 	t.mock.method(Zotero.Items, "get", id => id === 42 ? attachment : null);
 	const win = {};
@@ -180,7 +180,7 @@ test("reader chat and translation only appear for selected text in the displayed
 	plugin.renderSelectionPopup({ ...event, params: { annotation } });
 	plugin.renderSelectionPopup({ ...event, params: { annotation: { text: "  " } } });
 	plugin.renderSelectionPopup({ ...event, reader: {}, params: { annotation: { text: "Selected text" } } });
-	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex", "翻译选区"]);
+	assert.deepEqual(buttons.map(button => button.textContent), ["询问 Codex"]);
 	assert.equal(buttons[0].firstChild.tag, "svg");
 	assert.equal(buttons[0].firstChild["aria-hidden"], "true");
 	await buttons[0].click();

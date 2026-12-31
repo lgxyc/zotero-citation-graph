@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-test("rendering the PDF toolbar and selection popup never scans pages or reads profile files", async () => {
+test("PDF selections offer only Ask Codex without reading pages, opening URLs or sending text", async t => {
 	const listeners = new Map(), errors = [], urls = [];
 	const pdf = { id: 7, libraryID: 1, key: "FICTION1", isPDFAttachment: () => true };
 	const Zotero = {
@@ -33,27 +33,22 @@ test("rendering the PDF toolbar and selection popup never scans pages or reads p
 	load("bootstrap.js");
 	await context.startup({ id: "test", version: "1", rootURI: "" });
 	assert.deepEqual(errors, []);
-	assert.deepEqual(listeners.get("renderToolbar"), [context.BilingualReader.toolbar]);
+	assert.equal(listeners.has("renderToolbar"), false);
 	assert.deepEqual(listeners.get("renderTextSelectionPopup"), [context.CitationGraph.renderSelectionPopup]);
-	const element = () => ({ style: {}, setAttribute() {}, append() {}, prepend() {},
-		addEventListener(type, fn) { this[type] = fn; } });
+	const ask = t.mock.method(context.CodexClient.prototype, "ask", async () => "");
+	const element = () => ({ style: {}, setAttribute() {}, append() {}, prepend() {}, addEventListener() {} });
 	const doc = { createElement: element, createElementNS: element };
 	const reader = { itemID: pdf.id, get _internalReader() { throw Error("Unexpected PDF access"); } };
-	function render(type, text) {
+	for (const text of ["baseline", "neural network", "词条", "[4]–[6]", "Fig. 2", "表 3", "Algorithm 2", "(4)", "<script>"]) {
 		const buttons = [];
 		const params = { annotation: { text, position: { pageIndex: 4, rects: [[12, 22, 72, 80]] } } };
-		for (const handler of listeners.get(type)) handler({ doc, reader, params, append: button => buttons.push(button) });
-		return buttons;
+		for (const handler of listeners.get("renderTextSelectionPopup")) {
+			await handler({ doc, reader, params, append: button => buttons.push(button.textContent) });
+		}
+		assert.deepEqual(buttons, ["询问 Codex"]);
 	}
-	assert.deepEqual(render("renderToolbar").map(b => b.className), ["citation-graph-bilingual"]);
-	for (const text of ["[4]–[6]", "Fig. 2", "表 3", "Algorithm 2", "(4)", "<script>"]) {
-		assert.deepEqual(render("renderTextSelectionPopup", text).map(b => b.textContent), ["询问 Codex", "翻译选区"]);
-	}
-	const actions = render("renderTextSelectionPopup", "neural network");
-	assert.deepEqual(actions.map(b => b.textContent), ["系统词典", "询问 Codex", "翻译选区"]);
 	assert.deepEqual(urls, []);
-	actions[0].click();
-	assert.deepEqual(urls, ["dict://neural%20network"]);
+	assert.equal(ask.mock.callCount(), 0);
 	context.shutdown();
 	assert.equal(Zotero.CitationGraph, undefined);
 	assert.deepEqual(errors, []);
