@@ -1,7 +1,7 @@
 /* exported ParallelLayout */
 
 var ParallelLayout = (() => {
-	function lines(chars) {
+	function lines(chars, box) {
 		const rows = [];
 		let row;
 		for (let i = 0; i < chars.length; i++) {
@@ -35,7 +35,12 @@ var ParallelLayout = (() => {
 			if (row.end || char.lineBreakAfter) row = null;
 		}
 		for (const line of rows) line.text = line.text.trim();
-		return rows.filter(line => line.text);
+		return rows.filter(line => {
+			if (!line.text) return false;
+			if (!box || !line.vertical || !/^arXiv:\s*\d/i.test(line.text)) return true;
+			const margin = (box[2] - box[0]) * .1;
+			return line.rect[2] > box[0] + margin && line.rect[0] < box[2] - margin;
+		});
 	}
 
 	function crop(rows, kind) {
@@ -49,17 +54,46 @@ var ParallelLayout = (() => {
 		return { ...rows[0], text: rows.map(row => row.text).join(" "), rect, kind };
 	}
 
+	// A symbolic table may have no numeric cells. Look for repeated column positions
+	// below its caption while the rows are still in native PDF order.
+	function tableBelow(rows, caption) {
+		const sameLine = (a, b) => b && Math.abs(a.cy - b.cy) < a.height * .4;
+		let start = caption + 1;
+		while (start < rows.length && start <= caption + 6 && !sameLine(rows[start], rows[start + 1])) start++;
+		if (start > caption + 6 || start >= rows.length) return null;
+		let end = start, previous, matches = 0;
+		for (let i = start; i < rows.length;) {
+			const line = rows[i];
+			if (line.vertical || Math.abs(line.cy - rows[i - 1].cy) > line.height * 6) break;
+			let next = i + 1;
+			while (sameLine(line, rows[next])) next++;
+			if (next - i > 1) {
+				const cells = rows.slice(i, next);
+				if (previous && cells.filter(({ rect: [x,, right] }) => previous.some(({ rect }) =>
+					Math.abs(x - rect[0]) < line.height || Math.abs(x + right - rect[0] - rect[2]) < line.height * 2
+				)).length >= 3) matches++;
+				previous = cells;
+				end = next;
+			}
+			else if (!cell(line) || i > end + 1) break;
+			i = next;
+		}
+		return matches >= 2 ? { start, end } : null;
+	}
+
 	// Recognize cells before column sorting, which would scatter a table across both columns.
 	function regions(rows) {
 		const result = [];
 		for (let i = 0; i < rows.length;) {
 			const first = rows[i];
 			let end = i + 1;
-			if (first.vertical && /^arXiv:/i.test(first.text)) {
-				result.push(first);
+			const table = /^(?:Table|表)\s*\d+\s*[:.：]/i.test(first.text) && tableBelow(rows, i);
+			if (table) {
+				result.push(...rows.slice(i, table.start), crop(rows.slice(table.start, table.end), "figure"));
+				end = table.end;
 			}
 			else if (first.vertical) {
-				while (rows[end]?.vertical && !/^arXiv:/i.test(rows[end].text)) {
+				while (rows[end]?.vertical) {
 					const [x, y, right, top] = rows[end].rect;
 					const prev = rows[end - 1].rect;
 					const gap = Math.max(prev[1] - top, y - prev[3], x - prev[2]);
@@ -162,7 +196,7 @@ var ParallelLayout = (() => {
 	async function page(view, pageIndex) {
 		await view._ensureBasicPageData(pageIndex);
 		const { chars, viewBox } = view._pdfPages[pageIndex];
-		const rows = order(regions(lines(chars)), viewBox);
+		const rows = order(regions(lines(chars, viewBox)), viewBox);
 		const sizes = rows.map(row => row.size).sort((a, b) => a - b);
 		const usual = sizes[Math.floor((sizes.length - 1) / 2)];
 		const blocks = [];

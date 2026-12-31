@@ -74,9 +74,9 @@ test("rotated labels preserve separate plots and never absorb a margin identifie
 	const blocks = await extract([
 		label("blue", 25, 600), label("green", 38, 600),
 		label("red", 25, 300), label("yellow", 38, 300),
-		label("arXiv:0000", 10, 220)
+		label("arXiv:0000", 10, 220), line("arXiv:1234", 90, 100)
 	]);
-	assert.deepEqual(blocks.map(b => b.text), ["blue green", "red yellow", "arXiv:0000"]);
+	assert.deepEqual(blocks.map(b => b.text), ["blue green", "red yellow", "arXiv:1234"]);
 	assert.deepEqual(blocks.slice(0, 2).map(b => b.kind), ["figure", "figure"]);
 	assert.deepEqual(blocks[0].rects, [[25, 600, 46, 625]]);
 });
@@ -97,4 +97,27 @@ test("numbered display equations retain displaced denominators and equation numb
 	const blocks = await extract([formula, line("n", 150, 603), line("(2)", 300, 610), line("Next paragraph.", 20, 570)]);
 	assert.deepEqual(blocks.map(b => b.kind), ["formula", "text"]);
 	assert.deepEqual(blocks[0].rects, [[90, 603, 315, 620]]);
+});
+
+test("a symbolic table keeps its split header and aligned columns apart from caption and following prose", async () => {
+	const blocks = await extract([
+		line("Table 2: Growth rates", 20, 640), line("by task.", 20, 628),
+		line("Task", 20, 604), line("Time and required", 140, 604), line("storage", 200, 592),
+		...["Query O(n) O(m)", "Update O(m) O(n)", "Read O(k) O(k)"].flatMap((row, r) =>
+			row.split(" ").map((word, c) => line(word, 20 + c * 120, 580 - r * 12))),
+		line("Next section", 20, 520), line("Here we discuss the results.", 20, 490)
+	]);
+	assert.deepEqual(blocks.map(b => b.kind), ["text", "figure", "text", "text"]);
+	assert.equal(blocks[0].text, "Table 2: Growth rates by task.");
+	assert.equal(blocks[1].text, "Task Time and required storage Query O(n) O(m) Update O(m) O(n) Read O(k) O(k)");
+	assert.equal(blocks[2].text, "Next section");
+});
+
+test("a caption alone cannot turn adjacent prose columns into a symbolic table", async () => {
+	const blocks = await extract([
+		line("Table 9: Summary.", 20, 650),
+		...["An", "example", "paragraph", "continues"].flatMap((word, i) =>
+			[line(word, 20, 600 - 12 * i), line(word, 300, 600 - 12 * i)])
+	]);
+	assert.deepEqual(blocks.map(b => b.kind), ["text", "text", "text"]);
 });
