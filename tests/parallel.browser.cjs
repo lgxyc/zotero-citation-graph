@@ -162,6 +162,14 @@ module.exports = async function parallelReading(browser) {
 			};
 		};
 		window.crops = [];
+		const pdf = view._iframeWindow.PDFViewerApplication;
+		const canvas = pdf.pdfViewer.getPageView(0).canvas = document.createElement("canvas");
+		canvas.width = 500;
+		canvas.height = 800;
+		pdf.eventBus = {
+			on(type, callback) { window.pageRendered = callback; },
+			off() { delete window.pageRendered; }
+		};
 		view._pdfRenderer = {
 			async renderRegionCrops(index, rects) {
 				window.crops.push({ index, rects });
@@ -175,6 +183,9 @@ module.exports = async function parallelReading(browser) {
 	const toggle = page.getByRole("button", { name: "双语", exact: true });
 	await toggle.click();
 	await panel.locator("img").nth(1).waitFor();
+	await page.evaluate(() => window.pageRendered({ pageNumber: 1 }));
+	assert.equal(await panel.locator("img").count(), 2);
+	assert.equal(await panel.locator("img").first().evaluate(node => node.style.width), "720px");
 	assert.deepEqual(await page.evaluate(() => window.crops), [
 		{ index: 0, rects: [[20, 690, 470, 710], [20, 640, 470, 660]] }
 	]);
@@ -195,9 +206,17 @@ module.exports = async function parallelReading(browser) {
 	await button("关闭").click();
 	await page.evaluate(() => { delete window.reader._primaryView._pdfRenderer; });
 	await toggle.click();
-	await panel.getByText("x = y").waitFor();
+	await panel.locator("canvas").nth(1).waitFor();
+	assert.equal(await panel.locator("canvas").first().evaluate(node => node.style.width), "720px");
 	await page.evaluate(() => window.finishCrops());
 	assert.equal(await panel.locator("img").count(), 0);
+	await button("关闭").click();
+	await page.evaluate(() => {
+		const pdf = window.reader._primaryView._iframeWindow.PDFViewerApplication;
+		delete pdf.pdfViewer.getPageView(0).canvas;
+	});
+	await toggle.click();
+	await panel.getByText("x = y").waitFor();
 	await button("关闭").click();
 	assert.deepEqual(errors, []);
 };

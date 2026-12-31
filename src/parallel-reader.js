@@ -472,37 +472,46 @@ var ParallelReader = (() => {
 			}
 		}
 
+		function displayCrop(row, image) {
+			const [left,, right] = bounds(null, row.block);
+			image.style.width = (right - left) * 1.6 + "px";
+			preserve(() => row.node.replaceChildren(image));
+		}
+
 		async function renderCrops(pageIndex, batch) {
 			const rects = batch.map(({ block }) => bounds(null, block));
+			let images = [];
 			try {
-				const images = await view._pdfRenderer.renderRegionCrops(pageIndex, Components.utils.cloneInto(rects, win));
-				for (const [i, row] of batch.entries()) {
-					if (closed || row.batch !== batch || !images[i]?.startsWith("data:image/png;base64,")) continue;
-					const image = element(doc, "img");
-					image.alt = row.block.text;
-					image.src = images[i];
-					await image.decode();
-					if (!closed && row.batch === batch) preserve(() => row.node.replaceChildren(image));
-				}
+				images = await view._pdfRenderer.renderRegionCrops(pageIndex, Components.utils.cloneInto(rects, win));
 			}
 			catch (error) {
 				if (!closed) Zotero.debug("Parallel reader: crop unavailable: " + error.name);
 			}
+			for (const [i, row] of batch.entries()) {
+				if (closed || row.batch !== batch) continue;
+				if (images[i]?.startsWith("data:image/png;base64,")) {
+					const image = element(doc, "img");
+					image.alt = row.block.text;
+					image.src = images[i];
+					try {
+						await image.decode();
+						if (!closed && row.batch === batch) displayCrop(row, image);
+						continue;
+					}
+					catch (error) { Zotero.debug("Parallel reader: invalid crop: " + error.name); }
+				}
+				if (!closed && row.batch === batch) {
+					row.batch = null;
+					canvasCrop(row);
+				}
+			}
 		}
 
-		function crop(row, batches) {
-			const { block, node } = row;
+		function canvasCrop(row) {
+			const { block } = row;
 			const page = viewer.getPageView(block.pageIndex);
 			const canvas = page.canvas;
-			if (!canvas?.width || !canvas.height) {
-				if (batches && view._pdfRenderer?.renderRegionCrops) {
-					if (!batches.has(block.pageIndex)) batches.set(block.pageIndex, []);
-					row.batch = batches.get(block.pageIndex);
-					row.batch.push(row);
-				}
-				return;
-			}
-			row.batch = null;
+			if (!canvas?.width || !canvas.height) return;
 			const [l, t, r, b] = bounds(page.viewport, block);
 			const sx = canvas.width / page.viewport.width, sy = canvas.height / page.viewport.height;
 			const scale = Math.min(1, 1200 / ((r - l) * sx), 1200 / ((b - t) * sy));
@@ -511,7 +520,7 @@ var ParallelReader = (() => {
 			image.height = Math.max(1, Math.round((b - t) * sy * scale));
 			image.setAttribute("aria-label", block.text);
 			image.getContext("2d").drawImage(canvas, l * sx, t * sy, (r - l) * sx, (b - t) * sy, 0, 0, image.width, image.height);
-			preserve(() => node.replaceChildren(image));
+			displayCrop(row, image);
 		}
 
 		const visibleCrops = new Set();
@@ -521,7 +530,13 @@ var ParallelReader = (() => {
 				const row = rows.get(entry.target.dataset.block);
 				if (entry.isIntersecting) {
 					visibleCrops.add(row);
-					crop(row, batches);
+					if (view._pdfRenderer?.renderRegionCrops) {
+						const { pageIndex } = row.block;
+						if (!batches.has(pageIndex)) batches.set(pageIndex, []);
+						row.batch = batches.get(pageIndex);
+						row.batch.push(row);
+					}
+					else canvasCrop(row);
 				}
 				else {
 					visibleCrops.delete(row);
@@ -535,7 +550,7 @@ var ParallelReader = (() => {
 		const bus = pdf.PDFViewerApplication.eventBus;
 		function rendered(event) {
 			for (const row of visibleCrops) {
-				if (row.block.pageIndex === event.pageNumber - 1) crop(row);
+				if (!row.batch && row.block.pageIndex === event.pageNumber - 1) canvasCrop(row);
 			}
 			if (active && !layer?.isConnected) select(active);
 		}
