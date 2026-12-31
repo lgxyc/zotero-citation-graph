@@ -33,7 +33,7 @@ test("PDF selections offer only Ask Codex without reading pages, opening URLs or
 	load("bootstrap.js");
 	await context.startup({ id: "test", version: "1", rootURI: "" });
 	assert.deepEqual(errors, []);
-	assert.equal(listeners.has("renderToolbar"), false);
+	assert.deepEqual(listeners.get("renderToolbar"), [context.ParallelReader.renderToolbar]);
 	assert.deepEqual(listeners.get("renderTextSelectionPopup"), [context.CitationGraph.renderSelectionPopup]);
 	const ask = t.mock.method(context.CodexClient.prototype, "ask", async () => "");
 	const element = () => ({ style: {}, setAttribute() {}, append() {}, prepend() {}, addEventListener() {} });

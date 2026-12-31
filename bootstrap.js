@@ -38,7 +38,7 @@ async function startup({ id, version, rootURI }) {
 	Services.scriptloader.loadSubScript(rootURI + "src/resolver.js");
 	Services.scriptloader.loadSubScript(rootURI + "content/lib/chat/markdown-it.min.js");
 	Services.scriptloader.loadSubScript(rootURI + "content/paper-markdown.js");
-	for (let file of ["notices", "codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "native-notes", "plugin"]) {
+	for (let file of ["notices", "codex", "mineru", "paper-index", "sources", "chat-notes", "chat-memory", "chat-window", "passage", "capture", "chat-dock", "paper-chat", "native-notes", "parallel-layout", "parallel-translation", "parallel-reader", "plugin"]) {
 		Services.scriptloader.loadSubScript(rootURI + "src/" + file + ".js");
 	}
 	await CitationGraph.startup({ id, version, rootURI });

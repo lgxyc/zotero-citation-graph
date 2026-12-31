@@ -1,6 +1,6 @@
 /* exported CitationGraph */
 /* global PaperImport */
-/* global Notices, Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock */
+/* global Notices, Zotero, CitationGraphResolver, CGReading, PaperChat, ChatDock, ParallelReader */
 
 "use strict";
 
@@ -56,6 +56,7 @@ var CitationGraph = {
 		await step("menus", () => this.registerMenus());
 		await step("section", () => this.registerSection());
 		await step("preferences", () => this.registerPrefPane());
+		await step("parallel reader", () => Zotero.Reader.registerEventListener("renderToolbar", ParallelReader.renderToolbar, this.id));
 		await step("reader selection", () => Zotero.Reader.registerEventListener("renderTextSelectionPopup", this.renderSelectionPopup, this.id));
 		for (let win of Zotero.getMainWindows()) {
 			this.onMainWindowLoad(win);
@@ -64,6 +65,7 @@ var CitationGraph = {
 	},
 
 	shutdown() {
+		ParallelReader.shutdown();
 		Notices.shutdown();
 		PaperChat.shutdown();
 		for (let [tabID, tab] of this._tabs) {
@@ -807,6 +809,7 @@ var CitationGraph = {
 		if (!attachment || attachment.deleted || !attachment.isPDFAttachment()) return;
 		const selection = params?.annotation?.text?.trim();
 		if (!selection) return;
+		ParallelReader.selection({ reader, doc, params, append });
 		const button = doc.createElement("button");
 		button.type = "button";
 		button.textContent = "询问 Codex";
