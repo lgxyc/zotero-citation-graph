@@ -1,7 +1,10 @@
 """Load the built plugin and a probe in a disposable Zotero profile."""
 
+from contextlib import contextmanager
+import errno
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,7 +95,23 @@ def run(binary, xpi, root, probe=None, *, timeout=90, gecko_menus=False, api_por
                         app.kill()
 
 
+@contextmanager
+def probe_directory():
+    root = Path(tempfile.mkdtemp()).resolve()
+    try:
+        yield root
+    finally:
+        # A late write can land between the directory scan and the final rmdir.
+        for attempt in range(4):
+            try:
+                shutil.rmtree(root)
+                break
+            except OSError as error:
+                if error.errno != errno.ENOTEMPTY or attempt == 3:
+                    raise
+                time.sleep(0.1 * 2**attempt)
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory).resolve()
+    with probe_directory() as root:
         run(sys.argv[1], Path(sys.argv[2]), root)

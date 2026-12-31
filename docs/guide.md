@@ -87,6 +87,22 @@ Save pending drafts in the old editor before upgrading. Saved notes, embedded im
 
 Earlier versions stored bookmarks and pinned translations in `citation-graph-marks` and cached translations in `citation-graph-translations` under the Zotero profile. These files remain in place and the plugin no longer reads or writes them. Existing preferences, exported PDFs and notes need no migration.
 
+## Read a paper in two languages
+
+Open a PDF with selectable text and click **双语** in the reader toolbar. Choose Chinese or English and a translation service. For Codex, run `codex login` first. If Translate for Zotero is installed, its configured service is also available.
+
+Opening the pane loads local translations. Click **开始翻译** to send passages to the selected service, starting near the current page. Codex also receives neighboring text for context. Click **暂停** to pause. Reopen the same attachment with the same service and language to reuse completed passages. The plugin stores source passages and translations in new files under `citation-graph-translations` in the Zotero profile.
+
+Drag the divider to resize the panes. Scroll either pane to follow the same passage in the other. Turn off **同步滚动** to browse independently. Hover to check the matching passage or click to locate it. Choose **仅译文** to hide the original and **双栏** to return.
+
+Select text and click **翻译选区** to translate it. Click a translated paragraph and choose **高亮原段** to highlight its entire source passage. For a precise quotation, select the sentence in the original and use Zotero’s highlight tool.
+
+Click **高亮并添加笔记** to reuse a matching highlight or create one and add the original, available translation and a link to the annotation to a note. Click the page number in the note to return to the highlight. Use **询问 Codex** to review the passage in chat before sending a question.
+
+Synchronized reading follows Zotero’s PDF position. When sync is off, closing the pane saves the translation position separately. Reopening the pane restores the width, target language and service if available.
+
+Translations reflow in reading order. A passage spanning two pages has a separate location on each page. Check complex tables, equations, figures and references against the original PDF.
+
 ## Ask about a PDF
 
 Sign in to the Codex CLI with ChatGPT using `codex login`. Select a paper in the graph or open its PDF, then click **ChatGPT** in the right sidebar. Above the input, click **+** to add papers, **框选截图** to capture a figure or the model name to choose a model and reasoning effort. You can also paste images into the input. Reopen the same PDF to resume a saved conversation.

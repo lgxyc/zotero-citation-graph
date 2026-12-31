@@ -124,7 +124,7 @@ npm ci
 npm run verify
 ```
 
-开发预览和离线回归使用虚构文库。用户要求真实验收时，由未参与实现的独立子代理执行[固定论文验收](CONTRIBUTING.md#real-paper-checks)并单独提交证据。优先使用隔离桌面。当前 macOS 脚本会占用前台，运行前须获明确同意，重启日常 Zotero 也须获明确同意。`npm run test:real` 在隔离的 Zotero 中通过界面导入缓存的 Attention Is All You Need v7 和 BERT v2，逐次校验 SHA-256。共同作者检查额外导入固定的 Tensor2Tensor 书目，不下载第三份 PDF。真实文本问答和截图问答使用本机已登录的 Codex 账户并消耗额度。
+开发预览和离线回归使用虚构文库。用户要求真实验收时，由未参与实现的独立子代理执行[固定论文验收](CONTRIBUTING.md#real-paper-checks)并单独提交证据。用户要求安装时，验收人员会先告知即将占用当前 macOS 桌面，再执行前台验收。通过后会安装插件并正常重启日常 Zotero。`npm run test:real` 在隔离的 Zotero 中通过界面导入缓存的 Attention Is All You Need v7 和 BERT v2，逐次校验 SHA-256。共同作者检查额外导入固定的 Tensor2Tensor 书目，不下载第三份 PDF。真实文本问答和截图问答使用本机已登录的 Codex 账户并消耗额度。
 
 安装包生成在 `build/` 目录。详见[架构说明](docs/ARCHITECTURE.md)、[贡献指南](CONTRIBUTING.md)和[安全问题反馈](SECURITY.md)。
 
