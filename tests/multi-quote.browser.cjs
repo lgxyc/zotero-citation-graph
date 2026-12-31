@@ -83,11 +83,40 @@ async function checkMultiQuote(browser) {
 	await input.fill("");
 	await page.locator("#send").click();
 	assert.match((await action("ask")).question, /按编号/);
+	state.draft.quotes[0].comment = "A question ".repeat(35);
 	messages.push({ role: "user", text: "Compare", context: state.draft }, { role: "assistant", text: "Done" });
 	await render({ draft: undefined });
 	await row.waitFor({ state: "hidden" });
 	assert.equal(await page.locator(".answer-quote-number").count(), 0);
 	assert.match(await page.locator(".sent-quote").textContent(), /A question.*river/);
+	const label = page.locator(".sent-quote summary");
+	await label.click();
+	assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth));
+	await label.click();
+	// Closing Markdown changes the DOM but must keep the selected occurrence.
+	messages.push({ role: "user", text: "Continue" }, { role: "assistant", text: "river and **river", interrupted: true });
+	await render({ busy: true, draft: undefined });
+	await page.getByText("river and **river", { exact: true }).waitFor();
+	await page.locator(".assistant").last().evaluate(answer => {
+		const node = answer.querySelector("p").firstChild;
+		const range = document.createRange();
+		range.setStart(node, node.length - 5);
+		range.setEnd(node, node.length);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(range);
+	});
+	await page.locator("#confirmSelection").click();
+	const streamed = (await action("quoteAnswer")).quote;
+	await render({ busy: true, draft: { quotes: [{ ...streamed, id: "stream" }] } });
+	await page.locator(".answer-quote-number").waitFor();
+	await page.evaluate(() => window.postMessage({ type: "delta", text: "** flows past another river." }, "*"));
+	await page.locator(".assistant").last().locator("strong").waitFor();
+	await row.locator(".quote-locate").click();
+	assert.equal(await page.locator("#error").textContent(), "");
+	assert.ok(await page.evaluate(() => {
+		const [range] = window.CSS.highlights.get("draft-quotes");
+		return range.toString() === "river" && range.startContainer.parentElement.tagName === "STRONG";
+	}));
 	assert.deepEqual(errors, []);
 }
 

@@ -44,6 +44,44 @@
 		return { path, offset };
 	}
 
+	// A closing Markdown delimiter can wrap already visible text in a new element.
+	// Track its position independently of those delimiters, never by first match.
+	const plain = text => text.replace(/[*_~`]/g, "");
+
+	function textAnchor(answer, range) {
+		const prefix = document.createRange();
+		prefix.selectNodeContents(answer);
+		prefix.setEnd(range.startContainer, range.startOffset);
+		const before = plain(prefix.toString() + range.toString().match(/^\s*/)[0]);
+		return { offset: before.length, prefix: before.slice(-32) };
+	}
+
+	function recoverRange(answer, { anchor, text }) {
+		if (!anchor) return;
+		const rendered = answer.textContent;
+		let start = anchor.offset;
+		for (const delimiter of rendered.matchAll(/[*_~`]/g)) {
+			if (delimiter.index >= start) break;
+			start++;
+		}
+		while (start < rendered.length && !plain(rendered[start]) && !rendered.startsWith(text, start)) start++;
+		if (!rendered.startsWith(text, start)
+			|| !plain(rendered.slice(0, start)).endsWith(anchor.prefix)) return;
+		const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+		const range = document.createRange();
+		let offset = 0;
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			const end = offset + node.length;
+			if (offset <= start && start < end) range.setStart(node, start - offset);
+			if (end >= start + text.length) {
+				range.setEnd(node, start + text.length - offset);
+				if (excerpt(range) === text) return { answer, range };
+				return;
+			}
+			offset = end;
+		}
+	}
+
 	function resolve(messages, quote) {
 		if (!Number.isSafeInteger(quote.index)) return;
 		const answer = messages.querySelector('.assistant[data-index="' + quote.index + '"]');
@@ -55,9 +93,10 @@
 			range.setEnd(...point(quote.end));
 		}
 		catch {
-			return;
+			return recoverRange(answer, quote);
 		}
 		if (excerpt(range) === quote.text) return { answer, range };
+		return recoverRange(answer, quote);
 	}
 
 	function mount(messages, onOpen, onRelease, onQuote) {
@@ -217,7 +256,8 @@
 
 		function accept(side) {
 			if (!selected) return;
-			const { quote } = selected;
+			const { quote, answer, range } = selected;
+			if (!side) quote.anchor = textAnchor(answer, range);
 			const value = comment.value.trim();
 			dismiss();
 			if (side) onOpen(quote.index, quote.text);

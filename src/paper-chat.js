@@ -424,7 +424,7 @@ class PaperPanel {
 	async quoteAction(session, m) {
 		if (m.id !== session.id) return;
 		if (m.action === "quoteAnswer") {
-			const { index, text, comment, start, end } = m.quote || {};
+			const { index, text, comment, start, end, anchor } = m.quote || {};
 			const natural = n => Number.isSafeInteger(n) && n >= 0;
 			const boundary = point => natural(point?.offset) && Array.isArray(point.path)
 				&& point.path.length <= 256 && point.path.every(natural);
@@ -432,7 +432,10 @@ class PaperPanel {
 				|| !text.trim() || !boundary(start) || !boundary(end) || typeof comment !== "string" || comment.length > 4000)
 				throw Error("回答选区已失效，请重新选择");
 			const copy = ({ path, offset }) => ({ path: [...path], offset });
-			return this.addQuote({ kind: "answer", index, text, comment, start: copy(start), end: copy(end) });
+			const quote = { kind: "answer", index, text, comment, start: copy(start), end: copy(end) };
+			if (natural(anchor?.offset) && typeof anchor.prefix === "string" && anchor.prefix.length <= 32)
+				quote.anchor = { offset: anchor.offset, prefix: anchor.prefix };
+			return this.addQuote(quote);
 		}
 		const quotes = session.draft?.quotes;
 		const quote = quotes?.find(q => q.id === m.quoteId);
@@ -632,8 +635,19 @@ class PaperPanel {
 		if (["page", "imagePage"].includes(m.action)) return this.navigate(m);
 		if (m.action === "draft" && m.id === this.active && typeof m.text === "string") {
 			const images = m.images === undefined ? session.draft?.images || [] : validatedImages(m.images);
-			session.draft = { ...session.draft, text: m.text, images, editIndex: m.editIndex };
+			const prior = session.draft;
+			const changed = prior?.editIndex !== m.editIndex;
+			let draft = prior;
+			if (changed && Number.isSafeInteger(m.editIndex)) {
+				const message = session.messages[m.editIndex];
+				if (message?.role !== "user") throw Error("未找到原问题");
+				draft = { beforeEdit: Number.isInteger(prior?.editIndex) ? prior.beforeEdit : prior,
+					quotes: message.context?.quotes };
+			}
+			else if (changed) draft = prior?.beforeEdit;
+			session.draft = { ...draft, text: m.text, images, editIndex: m.editIndex };
 			this.saveDraft();
+			if (changed) this.render();
 			return;
 		}
 		if (m.action === "searchHistory") {
@@ -753,7 +767,9 @@ class PaperPanel {
 		if (abstracts && images.length) throw Error("摘要初筛不发送图片，请移除图片或取消本次初筛");
 		if (images.length && option.supportsImages === false) throw Error("当前模型不支持图片，请切换到支持图片的模型");
 		if (editing) {
-			if (!previous) delete original.draft;
+			if (quotes?.some(q => q.kind === "answer" && q.index >= editIndex))
+				throw Error("新分支不包含这条回答，请移除对应选段或取消编辑。");
+			if (!previous && Number.isInteger(draft?.editIndex)) original.draft = draft.beforeEdit;
 			this.branch(editIndex);
 		}
 		const session = this.current;

@@ -191,7 +191,7 @@ footer { padding-block: 6px 14px; }
 }
 .quote-preview { display: grid; justify-items: stretch; grid-template-columns: minmax(0, 1fr); width: 100%; overflow: hidden; text-align: left; line-height: 20px; }
 .quote-preview span { display: block; white-space: pre-wrap; }
-.quote-preview[aria-expanded=false] span, .sent-quote summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-preview[aria-expanded=false] span, .sent-quote:not([open]) summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quote-comment { color: var(--ink); font-weight: 550; }
 .quote-edit svg { width: 15px; height: 15px; }
 .quote-remove { font-size: 17px; line-height: 20px; }

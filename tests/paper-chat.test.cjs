@@ -938,7 +938,7 @@ test("draft excerpts follow the session and send once with the original images, 
 	panel.frame.focus = () => assert.fail("Opening an excerpt moved keyboard focus");
 	await chat.open(win, panel.attachment, pdfQuote(3, "How wide?"));
 	const quote = { kind: "answer", index: 1, text: "Main answer", comment: "Is that true?",
-		start: { path: [0, 0], offset: 0 }, end: { path: [0, 0], offset: 11 } };
+		anchor: { offset: 0, prefix: "" }, start: { path: [0, 0], offset: 0 }, end: { path: [0, 0], offset: 11 } };
 	await panel.handle({ action: "quoteAnswer", id, quote });
 	await panel.handle({ action: "quoteAnswer", id, quote: { ...quote, index: 0 } }).then(
 		() => assert.fail("A user question cannot become an answer excerpt"), e => assert.match(e.message, /回答选区/));
@@ -965,6 +965,7 @@ test("draft excerpts follow the session and send once with the original images, 
 	assert.equal(text, request.question);
 	assert.equal(images[0].url, png);
 	assert.equal(quotes.length, 3);
+	assert.equal(quotes[1].anchor.offset, 0);
 	await panel.handle({ ...request, id, images });
 	const { input } = calls.at(-1);
 	assert.deepEqual(input.excerpts, [
@@ -1018,5 +1019,37 @@ test("failed sends and stops before streaming recover selections, text and image
 	assert.equal(panel.current.messages[1].interrupted, true);
 	assert.equal(panel.current.messages[0].context.quotes[0].position.pageIndex, 2);
 	assert.equal(panel.current.draft.quotes[0].comment, "Next question");
+	panel.close();
+});
+
+test("editing an earlier question separates the pending draft and cannot quote an answer beyond the fork", async () => {
+	const { open, calls, clients } = sideFixture();
+	const panel = await open("BRANCH");
+	const id = panel.active;
+	panel.addQuote(pdfQuote(1, "First"));
+	await panel.handle(request);
+	const quote = { kind: "answer", index: 1, text: "Main answer", comment: "Later",
+		start: { path: [0], offset: 0 }, end: { path: [0], offset: 11 } };
+	await panel.handle({ action: "draft", id, text: "Next", images: [{ url: png }] });
+	await panel.handle({ action: "quoteAnswer", id, quote });
+	const edit = { action: "draft", id, text: "Revised", images: [], editIndex: 0 };
+	await panel.handle(edit);
+	assert.deepEqual(Array.from(panel.current.draft.quotes, q => q.comment), ["First"]);
+	await panel.handle({ action: "draft", id, text: "Next", images: [{ url: png }] });
+	assert.equal(panel.current.draft.quotes[0].comment, "Later");
+	await panel.handle(edit);
+	await panel.handle({ action: "quoteAnswer", id, quote });
+	await assert.rejects(panel.handle({ ...request, editIndex: 0 }), /分支/);
+	assert.equal(panel.active, id);
+	assert.equal(calls.length, 1);
+	await panel.handle({ action: "quoteRemove", id, quoteId: panel.current.draft.quotes.at(-1).id });
+	clients[0].reply = () => { throw Error("offline"); };
+	await panel.handle({ ...request, question: "Revised", editIndex: 0 });
+	assert.deepEqual(calls.at(-1).input.excerpts.map(q => q.comment), ["First"]);
+	assert.equal(panel.current.draft.quotes[0].comment, "First");
+	await panel.handle({ action: "switch", id });
+	assert.equal(panel.current.draft.text, "Next");
+	assert.equal(panel.current.draft.images[0].url, png);
+	assert.equal(panel.current.draft.quotes[0].comment, "Later");
 	panel.close();
 });

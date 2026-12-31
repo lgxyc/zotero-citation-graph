@@ -606,7 +606,7 @@
 		const restore = changed || !state?.models.length;
 		state = next;
 		if (changed) {
-			originalDraft = null;
+			originalDraft = state.draft?.beforeEdit;
 			sideSelection.clear();
 			restoreDraft(state.draft);
 		}
@@ -660,7 +660,10 @@
 			side.render(data);
 		}
 		else if (data?.type === "sideDelta") side.delta(data);
-		else if (data?.type === "restoreDraft" && (!data.id || data.id === state.active)) restoreDraft(data.draft);
+		else if (data?.type === "restoreDraft" && (!data.id || data.id === state.active)) {
+			originalDraft = data.draft?.beforeEdit;
+			restoreDraft(data.draft);
+		}
 		else if (data?.type === "historyResults" && data.query === search.value.trim()) showHistory(data.ids);
 		else if (data?.type === "notice") {
 			const notice = element("sideChat").hidden ? element("notice") : element("sideNotice");
