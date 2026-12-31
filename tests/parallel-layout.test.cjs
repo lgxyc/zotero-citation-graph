@@ -57,3 +57,44 @@ test("display math and caption-adjacent artwork stay separate from translatable 
 	assert.equal(layout.nearest(blocks, 45, 590).text, "F = ma (1)");
 	assert.equal(new Set(blocks.map(b => b.id)).size, blocks.length);
 });
+
+test("a centered continuation keeps its word boundary despite a native paragraph break", async () => {
+	const start = line("A result for this area or", 20, 620);
+	start.at(-1).paragraphBreakAfter = true;
+	const blocks = await extract([start, line("other fields.", 50, 606)]);
+	assert.deepEqual(blocks.map(b => b.text), ["A result for this area or other fields."]);
+});
+
+test("rotated labels preserve separate plots and never absorb a margin identifier", async () => {
+	function label(text, x, y) {
+		return line(text, x, y).map((char, i) => ({
+			...char, rotation: 90, inlineRect: [x, y + i * 5, x + 8, y + i * 5 + 5]
+		}));
+	}
+	const blocks = await extract([
+		label("blue", 25, 600), label("green", 38, 600),
+		label("red", 25, 300), label("yellow", 38, 300),
+		label("arXiv:0000", 10, 220)
+	]);
+	assert.deepEqual(blocks.map(b => b.text), ["blue green", "red yellow", "arXiv:0000"]);
+	assert.deepEqual(blocks.slice(0, 2).map(b => b.kind), ["figure", "figure"]);
+	assert.deepEqual(blocks[0].rects, [[25, 600, 46, 625]]);
+});
+
+test("numeric table cells remain one crop without taking the caption or prose", async () => {
+	const blocks = await extract([
+		line("Table 1: Scores", 20, 650),
+		...["Group A B", "July 2 3", "June 4 5"].flatMap((row, r) =>
+			row.split(" ").map((word, c) => line(word, 20 + c * 100, 615 - r * 14))),
+		line("We compare these scores.", 20, 540)
+	]);
+	assert.deepEqual(blocks.map(b => b.kind), ["text", "figure", "text"]);
+	assert.deepEqual(blocks[1].rects, [[20, 587, 225, 625]]);
+});
+
+test("numbered display equations retain displaced denominators and equation numbers", async () => {
+	const formula = line("Average(x) = x", 90, 610).map(char => ({ ...char, fontName: "CMMI" }));
+	const blocks = await extract([formula, line("n", 150, 603), line("(2)", 300, 610), line("Next paragraph.", 20, 570)]);
+	assert.deepEqual(blocks.map(b => b.kind), ["formula", "text"]);
+	assert.deepEqual(blocks[0].rects, [[90, 603, 315, 620]]);
+});
