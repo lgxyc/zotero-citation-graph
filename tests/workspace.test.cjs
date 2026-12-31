@@ -53,3 +53,18 @@ test("PDF selections offer only Ask Codex without reading pages, opening URLs or
 	assert.equal(Zotero.CitationGraph, undefined);
 	assert.deepEqual(errors, []);
 });
+
+test("the offline graph probe waits for the collection to bind and load its item tree", async () => {
+	const collectionsView = { itemTreeView: null };
+	const itemsView = { async waitForLoad() {
+		assert.equal(collectionsView.itemTreeView, this);
+		throw Error("Item tree load failed");
+	} };
+	const win = { Zotero_Tabs: {}, ZoteroPane: { itemsView, collectionsView } };
+	const Zotero = {
+		CitationGraph: {}, getMainWindow: () => win,
+		Promise: { delay() { collectionsView.itemTreeView = itemsView; } }
+	};
+	const checkGraph = vm.runInNewContext(fs.readFileSync("scripts/zotero/probe.js", "utf8") + "\ncheckGraph", { Zotero });
+	await assert.rejects(checkGraph(), /Item tree load failed/);
+});

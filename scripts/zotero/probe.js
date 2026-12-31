@@ -21,6 +21,9 @@ async function checkGraph() {
 	const plugin = await waitFor(() => Zotero.CitationGraph, "installed plugin");
 	if (!Zotero.getMainWindow()) Zotero.openMainWindow();
 	const win = await waitFor(() => Zotero.getMainWindow()?.Zotero_Tabs && Zotero.getMainWindow(), "library window");
+	// The tabs can appear before the first collection has attached its item tree.
+	const view = await waitFor(() => win.ZoteroPane?.collectionsView?.itemTreeView, "library item tree");
+	await view.waitForLoad();
 	const items = [];
 	for (const year of [2022, 2024, 2024, 2025, null]) {
 		const item = new Zotero.Item("journalArticle");
