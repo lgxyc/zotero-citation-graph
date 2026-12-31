@@ -344,7 +344,7 @@ test("reading a saved batch keeps all selected sources and seeds an editable ful
 	const [, pdf, , seed] = chat.mock.calls[0].arguments;
 	assert.equal(pdf.id, 88);
 	assert.deepEqual([...seed.ids], [1, 2]);
-	assert.equal(seed.task, "full");
+	assert.equal(seed.task, undefined);
 	assert.match(seed.prompt, /逐篇/);
 	assert.match(chat.mock.calls[1].arguments[3].prompt, /精读/);
 });
@@ -387,7 +387,8 @@ test("comparison with no local files opens an abstract draft only for records co
 	assert.equal(await compare(), true);
 	const [, primary, , seed] = chat.mock.calls[0].arguments;
 	assert.equal(primary, records[0]);
-	assert.equal(seed.task, "abstract");
+	assert.equal(seed.task, undefined);
+	assert.match(seed.prompt, /仅根据摘要/);
 	assert.deepEqual([...seed.ids], [1, 2]);
 	assert.equal(await instance.readImported({}, records), false);
 });

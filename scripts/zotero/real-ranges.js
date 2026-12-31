@@ -31,9 +31,8 @@ async function checkRealRanges(context) {
 		const quote = citation?.dataset.quote || "";
 		await record(value, { question, answer, quote, pages, excerpts });
 		const coverage = find(".sources .coverage").textContent;
-		const expected = value === "full" ? 15 : 6;
-		if (task() || pages.length !== expected || new Set(pages).size !== expected || !pages.includes(cited)
-			|| pages.some(page => page < 1 || page > 15) || coverage.includes("批注") !== (value === "annotations")
+		if (task() || (value === "abstract" && pages.length !== 1) || new Set(pages).size !== pages.length || !pages.includes(cited)
+			|| pages.some(page => page < 1 || page > 15) || (value === "annotations" && !coverage.includes("批注"))
 			|| !find(".sources section").textContent.includes(item.getField("title")))
 			throw Error("Unexpected " + value + " sources: " + pages);
 		const normalize = text => text.normalize("NFKC").replace(/\s+/g, " ").trim();
@@ -48,12 +47,7 @@ async function checkRealRanges(context) {
 	}
 	if (item.getField("abstractNote")) throw Error("Expected an import without a library abstract");
 	await command("摘要初筛");
-	await click(find("#send"));
-	const error = await wait(() => find("#stop").hidden && find("#error").textContent, "missing library abstract");
-	if (!error.includes("无摘要") || find(".assistant") || find(".sources") || task()) throw Error("Unexpected abstract fallback: " + error);
-	await shot("abstract");
-	await record("abstract", { error, noFallback: true });
-	const { quote } = await ask("auto", "Which architecture does the abstract propose for sequence transduction? Name it in one short English sentence and quote the sentence from the abstract with a page citation.", /transformer/i, 1);
+	const { quote } = await ask("abstract", " Only read PDF page 1. Which architecture does the abstract propose for sequence transduction? Name it in one short English sentence and quote the sentence from the abstract with a page citation.", /transformer/i, 1);
 	const abstract = context.pages[0].split("Abstract")[1];
 	if (!abstract.includes(quote.replace(/\s+/g, " "))) throw Error("Wrong abstract excerpt");
 	await fresh();

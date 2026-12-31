@@ -16,7 +16,7 @@ var Sources = (() => {
 	async function attachment(main, key) {
 		const item = await lookup(main, key);
 		const pdf = item.isRegularItem?.() ? await Zotero.CitationGraph.localPDF(item) : item;
-		if (!pdf || pdf.libraryID !== main.libraryID || !await pdf.fileExists()) throw Error("无本地 PDF，请下载附件或使用 /摘要初筛");
+		if (!pdf || pdf.libraryID !== main.libraryID || !await pdf.fileExists()) throw new PaperError("无本地 PDF，请下载附件或查阅摘要");
 		return pdf;
 	}
 
@@ -74,13 +74,15 @@ var Sources = (() => {
 		return [...result.values()];
 	}
 
+	class PaperError extends Error {}
+
 	function pageNumbers(input, count) {
 		const pages = new Set();
 		for (const part of String(input).split(/[,，]/)) {
 			const match = part.trim().match(/^(\d+)(?:\s*[-–—]\s*(\d+))?$/);
-			if (!match) throw Error("历史问题的 PDF 页码无效，请重新提问");
+			if (!match) throw new PaperError("PDF 页码无效，请重新提问");
 			const start = Number(match[1]), end = Number(match[2] || start);
-			if (start < 1 || start > end || end > count) throw Error("页码超出范围，PDF 共 " + count + " 页");
+			if (start < 1 || start > end || end > count) throw new PaperError("页码超出范围，PDF 共 " + count + " 页");
 			for (let page = start; page <= end; page++) pages.add(page - 1);
 		}
 		return [...pages].sort((a, b) => a - b);
@@ -149,143 +151,196 @@ var Sources = (() => {
 		return notes;
 	}
 
-	async function read(pdf, wanted, options, warnings, budget) {
-		const { range = "auto", imagePages = [] } = options;
-		const title = titleOf(pdf);
-		let index = await PaperIndex.indexFor(pdf);
-		const count = index.pages.length;
-		const original = index.pages;
-		let pages = original;
-		let kind = "PDF";
-		if (range === "selection") {
-			const selection = options.selection?.trim();
-			if (!selection) throw Error("请先选择原文");
-			const page = selectionPage(pages, selection);
-			return { key: pdf.key, title, kind: "选文", totalPages: count, chunks: [{ page, text: selection, original: original[page - 1] }] };
-		}
-		if (options.mineru) {
-			const cached = await MinerU.pages(pdf, count).catch(() => null);
-			if (cached && index.hash !== await pdf.attachmentHash) throw Error("读取期间 PDF 已更改，请重试");
-			if (cached?.some(Boolean)) {
-				pages = pages.map((text, i) => cached[i] || text);
-				kind = cached.every(Boolean) ? "MinerU" : "MinerU + PDF";
+	function paperTool(images) {
+		const actions = ["info", "abstract", "search", "read", "annotations"];
+		if (images) actions.push("image");
+		return {
+			type: "function", name: "paper", deferLoading: false,
+			description: "Access a paper from the current directory (source 1 = S1). info gives PDF page count; abstract reads Zotero metadata; search returns all matching physical page numbers for a literal query; read returns complete page text; annotations returns only user annotations."
+				+ (images ? " image renders one PDF page, including scans, figures and tables." : "")
+				+ " Repeat freely, choosing your own page ranges. Respect the user's explicit scope.",
+			inputSchema: {
+				type: "object", required: ["source", "action"], additionalProperties: false,
+				properties: {
+					source: { type: "integer", minimum: 1 },
+					action: { type: "string", enum: actions },
+					pages: { type: "string", description: "One-based PDF pages, e.g. 2,5-9. Omit for all pages. Required for image." },
+					query: { type: "string", description: "Literal text for search (case and whitespace insensitive)." },
+					mineru: { type: "boolean", description: "Use cached MinerU extraction where available for search or read." }
+				}
 			}
-			else warnings.push(title + " 未找到可用的 MinerU 缓存，使用 PDF 文字");
-		}
-		if (range === "section") pages = sectionPages(pages, options.section);
-		const body = pages;
-		let notes;
-		if (options.annotations) {
-			notes = annotations(pdf, count);
-			if (notes.some(Boolean)) {
-				pages = pages.map((page, i) => page || range !== "section" ? page + notes[i] : "");
-				kind += " + 批注";
-			}
-			else warnings.push(title + " 没有文字批注");
-		}
-		if (range === "auto" && pages !== index.pages) index = PaperIndex.build(pages);
-		let selected;
-		if (range === "current") selected = pageNumbers(currentPage(pdf, options.win), count);
-		else if (range === "pages") selected = pageNumbers(options.pages, count);
-		else if (range === "auto") {
-			const ranked = PaperIndex.rank(index, wanted, imagePages);
-			if (notes) {
-				const priority = i => imagePages.includes(i + 1) ? 2 : Number(!!notes[i]);
-				ranked.sort((a, b) => priority(b) - priority(a));
-			}
-			selected = ranked.slice(0, Math.max(1, Math.min(6, Math.floor(budget / 1200))));
-			selected.sort((a, b) => a - b);
-		}
-		else if (range === "section" || range === "full") selected = pages.map((_, i) => i);
-		else throw Error("无法识别历史问题的检索设置，请重新提问");
-		selected = selected.filter(i => pages[i]);
-		if (!selected.length && !imagePages.length) throw Error("未找到可提取的文字，请先进行 OCR");
-		const covered = selected.filter(i => body[i].trim()).length;
-		if (range === "full" && covered < count) warnings.push(title + " 有 " + (count - covered) + " 页未提取到文字");
-		if (covered < selected.length) warnings.push(title + " 的部分页面只有批注，不能作为论文原文引用");
-		const limit = Math.floor(budget / Math.max(1, selected.length));
-		// Annotations affect retrieval, but never enter the text used for quotation checks.
-		let partial = false;
-		const chunks = selected.map(i => {
-			let text = body[i], note = notes?.[i] || "";
-			if (range === "auto" && text.length + note.length > limit) {
-				partial = true;
-				const noteLimit = Math.max(limit - text.length, Math.floor(limit / 2));
-				note = PaperIndex.excerpt(note, wanted, noteLimit);
-				text = PaperIndex.excerpt(text, wanted, limit - note.length);
-			}
-			return { page: i + 1, text, note, original: original[i] };
-		});
-		if (partial) warnings.push(title + " 已提取相关片段");
-		return { key: pdf.key, title, kind, totalPages: count, partial, chunks };
+		};
 	}
 
 	async function context(main, query = "", options = {}) {
-		const keys = [...new Set(options.keys || [])].filter(key => key !== main.key);
-		if (keys.length && ["current", "selection"].includes(options.range)) throw Error("当前页和选文仅适用于单篇论文");
+		const keys = [...new Set([main.key, ...(options.keys || [])])];
+		const { range, turn } = options;
+		if (keys.length > 1 && ["current", "selection"].includes(range)) throw Error("当前页和选文仅适用于单篇论文");
 		const wanted = PaperIndex.terms(query);
-		const warnings = [], sources = [], evidence = [], unavailable = [];
-		const abstracts = options.range === "abstract";
+		const warnings = [], sources = [], evidence = [], unavailable = [], records = [];
 		const names = new Map(options.sources?.map(s => [s.key, s.title]));
-		const budget = Math.floor(120000 / (keys.length + 1));
-		if (budget < 200) throw Error("所选文献过多，请缩小范围至 600 篇以内");
-		for (const key of [main.key, ...keys]) {
-			if (options.turn?.cancelled) throw Error("已停止生成");
+		function check() {
+			if (turn?.cancelled) throw Error("已停止生成");
+		}
+		for (const key of keys) {
+			check();
 			try {
-				if (abstracts) {
-					const item = key === main.key ? main : await lookup(main, key);
-					const paper = item.parentItem || item;
-					const title = titleOf(item);
-					const abstract = (paper.getField("abstractNote") || "").trim();
-					if (!abstract) warnings.push(title + " 缺少摘要，不能据此判断");
-					if (abstract.length > budget) warnings.push(title + " 摘要过长，仅发送前 " + budget + " 个字符");
-					evidence.push(abstract ? [{ text: abstract.slice(0, budget) }] : []);
-					sources.push({ title, key: paper.key, kind: "摘要", pages: [], abstract: abstract.slice(0, budget) });
-					continue;
-				}
-				const pdf = key === main.key && !main.isRegularItem?.() ? main : await attachment(main, key);
-				const config = key === main.key ? options : { ...options, imagePages: [] };
-				const { chunks, ...source } = await read(pdf, wanted, config, warnings, budget);
-				source.year = CitationGraphResolver.yearOf(pdf.parentItem || pdf);
-				evidence.push(chunks);
-				const readable = chunks.filter(c => c.page && c.text.trim());
-				source.pages = readable.map(c => c.page);
-				source.excerpts = readable.slice(0, 6).map(({ page, text }) => ({ page, text: PaperIndex.excerpt(text, wanted, 240) }));
-				source.bodyOnly = true;
-				sources.push(source);
+				const item = key === main.key ? main : await lookup(main, key);
+				const paper = item.parentItem || item;
+				sources.push({ key, title: titleOf(item), year: CitationGraphResolver.yearOf(paper), kind: "未查阅", pages: [], bodyOnly: true });
+				records.push({ item, paper, kinds: new Set() });
+				evidence.push([]);
 			}
 			catch (error) {
-				if (key === main.key && (!keys.length || options.imagePages?.length || options.selection)) throw error;
-				const title = key === main.key ? titleOf(main) : names.get(key) || key;
+				if (key === main.key) throw error;
+				const title = names.get(key) || key;
 				unavailable.push(title);
 				warnings.push(title + " 已跳过，" + error.message);
 			}
 		}
-		if (!sources.length) throw Error(warnings.join("\n"));
-		if (abstracts && !evidence.some(chunks => chunks.length)) throw Error("所选文献均无摘要，请补充摘要或改选其他文献");
+		const spec = paperTool(options.supportsImages !== false);
+		async function call(args, selectedText = false) {
+			check();
+			const { source, action, pages, mineru, query: term } = args || {};
+			const i = source - 1;
+			if (!Number.isSafeInteger(source) || !records[i] || !spec.inputSchema.properties.action.enum.includes(action)
+				|| (pages !== undefined && typeof pages !== "string") || (mineru !== undefined && typeof mineru !== "boolean"))
+				throw new PaperError("无效的文献编号或检索参数");
+			const record = records[i], entry = sources[i];
+			function used(kind) {
+				for (const value of kind.split(" + ")) record.kinds.add(value);
+				entry.kind = [...record.kinds].join(" + ");
+			}
+			const label = sources.length > 1 ? "S" + source + " " : "";
+			if (action === "abstract") {
+				const abstract = (record.paper.getField("abstractNote") || "").trim();
+				entry.abstract = abstract;
+				used("摘要");
+				return abstract || "（无摘要）";
+			}
+			const { item } = record;
+			if (!record.pdf) {
+				try { record.pdf = item.isRegularItem?.() ? await attachment(main, item.key) : item; }
+				catch (error) {
+					const warning = entry.title + " 无本地 PDF";
+					if (!warnings.includes(warning)) warnings.push(warning);
+					throw error;
+				}
+			}
+			const pdf = record.pdf;
+			check();
+			const index = record.index ||= await PaperIndex.indexFor(pdf);
+			check();
+			const count = index.pages.length;
+			entry.totalPages = count;
+			entry.key = pdf.key;
+			if (action === "info") return "PDF 共 " + count + " 页";
+			const selected = pages === undefined ? index.pages.keys() : pageNumbers(pages, count);
+			if (action === "image") {
+				if (!pages || selected.length !== 1) throw new PaperError("请指定一个 PDF 页码");
+				const page = selected[0] + 1;
+				const imageUrl = await PaperIndex.pageImage(pdf, page, options.win);
+				check();
+				if (index.hash !== await pdf.attachmentHash) throw new PaperError("读取期间 PDF 已更改，请重试");
+				if (!entry.pages.includes(page)) entry.pages.push(page);
+				used("PDF 图像");
+				return [{ type: "inputText", text: "[" + label + "p. " + page + "]" }, { type: "inputImage", imageUrl }];
+			}
+			let body = index.pages;
+			let kind = "PDF";
+			if (mineru) {
+				const cached = await MinerU.pages(pdf, count).catch(() => null);
+				check();
+				if (cached && index.hash !== await pdf.attachmentHash) throw new PaperError("读取期间 PDF 已更改，请重试");
+				if (cached?.some(Boolean)) {
+					body = body.map((text, n) => cached[n] || text);
+					kind = cached.every(Boolean) ? "MinerU" : "MinerU + PDF";
+				}
+				else warnings.push(entry.title + " 未找到可用的 MinerU 缓存，使用 PDF 文字");
+			}
+			if (action === "search") {
+				if (typeof term !== "string" || !term.trim()) throw new PaperError("请提供要查找的文字");
+				const needle = normalize(term);
+				const matches = Array.from(selected).filter(n => normalize(body[n]).includes(needle)).map(n => n + 1);
+				return JSON.stringify({ totalPages: count, matches });
+			}
+			if (range === "section") body = sectionPages(body, options.section);
+			const notes = action === "annotations" || (scoped && options.annotations) ? annotations(pdf, count) : null;
+			if (notes && !notes.some(Boolean)) warnings.push(entry.title + " 没有文字批注");
+			const parts = [];
+			function include(page, text, note) {
+				if (text.trim()) {
+					parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
+					if (page) {
+						evidence[i].push({ page, text, original: index.pages[page - 1] });
+						if (!entry.pages.includes(page)) {
+							entry.pages.push(page);
+							(entry.excerpts ||= []).push({ page, text: PaperIndex.excerpt(text, wanted, 240) });
+						}
+					}
+				}
+				if (note) {
+					const noted = (entry.annotationPages ||= []);
+					if (!noted.includes(page)) noted.push(page);
+					parts.push("[" + label + "第 " + page + " 页批注，仅供参考，不作为论文原文引用]\n" + note.trim());
+				}
+			}
+			if (range === "selection" || selectedText) {
+				const text = options.selection?.trim();
+				if (!text) throw Error("请先选择原文");
+				kind = "选文";
+				include(selectionPage(body, text), text);
+			}
+			else {
+				let missing = 0;
+				for (const n of selected) {
+					if (!body[n]) missing++;
+					include(n + 1, action === "annotations" ? "" : body[n], range === "section" && !body[n] ? "" : notes?.[n]);
+				}
+				if (missing && action === "read" && range !== "section") warnings.push(entry.title + " 有 " + missing + " 页未提取到文字");
+			}
+			if (action === "annotations") {
+				if (parts.length) used("批注");
+				return parts.join("\n\n") || "所选页面没有文字批注";
+			}
+			if (!parts.length && !options.imagePages?.length) throw new PaperError("未找到可提取的文字，请查看页图或先进行 OCR");
+			used(kind);
+			if (entry.annotationPages?.length) used("批注");
+			return parts.join("\n\n");
+		}
+
 		const parts = [];
-		for (const [i, chunks] of evidence.entries()) {
-			const label = sources.length > 1 || abstracts ? "S" + (i + 1) + " " : "";
-			if (label) parts.push(label + sources[i].title + (sources[i].year ? " (" + sources[i].year + ")" : ""));
-			if (abstracts) {
-				parts.push(chunks[0]?.text || "（无摘要）");
+		const scoped = ["current", "pages", "section", "selection", "abstract"].includes(range);
+		for (const [i, source] of sources.entries()) {
+			const title = "S" + (i + 1) + " " + source.title + (source.year ? " (" + source.year + ")" : "");
+			if (!scoped || sources.length > 1 || range === "abstract") parts.push(title);
+			if (!scoped) {
+				if (i === 0 && options.selection?.trim()) {
+					try { parts.push(await call({ source: 1, action: "read" }, true)); }
+					catch {
+						check();
+						warnings.push("无法核对选文页码，仍可按需查阅其他资料");
+					}
+				}
 				continue;
 			}
-			for (const { page, text, note } of chunks) {
-				if (text.trim()) parts.push((page ? "[" + label + "p. " + page + "]" : "[选文]") + "\n" + text);
-				if (note) parts.push("[" + label + "第 " + page + " 页批注，仅供参考，不作为论文原文引用]\n" + note.trim());
-			}
+			const pages = range === "current" ? String(currentPage(main, options.win)) : range === "pages" ? options.pages : undefined;
+			if (range === "pages" && !pages) throw Error("历史问题缺少页码，请重新提问");
+			parts.push(await call({ source: i + 1, action: range === "abstract" ? "abstract" : "read", pages, mineru: options.mineru }));
 		}
+		if (range === "abstract" && !sources.some(s => s.abstract)) throw Error("所选文献均无摘要，请补充摘要或改选其他文献");
 		// Match within a single retrieved page, without retaining the full text in chat storage.
 		function checkQuotes(answer) {
 			let missed = 0;
 			for (const [, ordinal, number, text] of answer.matchAll(/\[(?:S(\d{1,4})\s+)?p\.\s*(\d{1,6})\](?:⟦([^⟧\n]{1,500})⟧)?/gi)) {
 				const index = Number(ordinal || 1) - 1;
 				const page = Number(number);
-				const chunk = evidence[index]?.find(c => c.page === page);
+				const chunks = evidence[index];
 				const compact = value => value.replace(/\s+/g, " ").trim();
-				if (!chunk?.text.trim() || (!ordinal && sources.length > 1) || (text && (!compact(text)
-					|| !compact(chunk.text).includes(compact(text)) || !compact(chunk.original).includes(compact(text))))) {
+				const matched = text ? chunks?.some(c => c.page === page && compact(text)
+					&& compact(c.text).includes(compact(text)) && compact(c.original).includes(compact(text)))
+					: sources[index]?.pages.includes(page);
+				if ((!ordinal && sources.length > 1) || !matched) {
 					missed++;
 					continue;
 				}
@@ -293,7 +348,18 @@ var Sources = (() => {
 			}
 			if (missed) warnings.push(missed + " 处引文未在本轮对应页资料中匹配，请打开原文核对");
 		}
-		return { paper: parts.join("\n\n"), sources, warnings, unavailable, checkQuotes };
+		const tool = scoped ? undefined : {
+			spec,
+			async call(args) {
+				try { return await call(args); }
+				catch (error) {
+					check();
+					if (error instanceof PaperError) throw error;
+					throw Error("无法读取该资料，请检查本地附件或尝试其他读取方式");
+				}
+			}
+		};
+		return { tool, paper: parts.join("\n\n"), sources, warnings, unavailable, checkQuotes };
 	}
 
 	return { attachment, lookup, collections, search, resolve, context };

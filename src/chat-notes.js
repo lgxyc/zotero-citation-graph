@@ -57,7 +57,8 @@ var ChatNotes = (() => {
 			const status = source.kind === "摘要" ? (source.abstract ? "仅摘要" : "缺少摘要") :
 				[source.kind, source.totalPages && (source.pages.length + " / " + source.totalPages + " 页"),
 					source.partial && "仅相关片段", comparison && source.pages?.length > 0 && ("PDF 页码 " + source.pages.join("、")), (source.quotes?.length || 0) + " 处引文匹配"].filter(Boolean).join(" · ");
-			html.push("<p>" + label + " · " + escape(status) + "</p>");
+			const annotations = source.annotationPages?.length ? " · 批注页码 " + source.annotationPages.join("、") : "";
+			html.push("<p>" + label + " · " + escape(status + annotations) + "</p>");
 			if (!comparison) continue;
 			if (source.kind === "摘要") {
 				if (source.abstract) html.push("<blockquote><p>" + escape(source.abstract) + "</p></blockquote>");

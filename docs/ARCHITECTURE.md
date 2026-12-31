@@ -13,3 +13,9 @@ The preferences editor and the host share [reading rules](../content/reading.js)
 ## View lifecycle
 
 Switch the active scope only after loading succeeds so a failed selection can be retried without losing the current graph. Zotero cannot restore custom graph tabs, so the host removes them on shutdown and clears stale tabs at startup.
+
+## Paper chat
+
+A slash command inserts text into the draft. The saved list is authoritative, including an empty list. Older preferences contain only user commands, so the editor merges those with the defaults before the first save. A revision check prevents a second window from overwriting a newer list.
+
+Each turn binds the paper tool to the selected Zotero records. Codex addresses them by ordinal and receives no file paths. A search locates pages. Only material actually read can support a verified quotation. Keep the evidence for verification in memory and store page references and excerpts with the answer.
