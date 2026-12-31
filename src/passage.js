@@ -121,5 +121,5 @@ var Passage = (() => {
 		}
 	}
 
-	return { open, createHighlight };
+	return { open };
 })();

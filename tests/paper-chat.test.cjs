@@ -120,8 +120,9 @@ test("imported full-text sessions preserve drafts and abstract turns omit histor
 });
 
 test("an explicit passage stays isolated unless the question adds papers, images or a task", async () => {
-	const { open } = fixture();
+	const { open, calls } = sideFixture();
 	const panel = await open("FIRST");
+	assert.equal(calls.length, 0);
 	async function ask(fields, range) {
 		await panel.handle({ ...request, ...fields });
 		const context = panel.current.messages.at(-2).context;
@@ -129,6 +130,8 @@ test("an explicit passage stays isolated unless the question adds papers, images
 		assert.equal(context.selection, "selected phrase");
 	}
 	await ask({}, "selection");
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].input.selection, "selected phrase");
 	await ask({ task: "full" }, "full");
 	await ask({ task: "annotations" }, "auto");
 	await ask({ images: [{ url: png }] }, "auto");
@@ -852,20 +855,19 @@ function nativeFixture() {
 	return { commands, created, pdf, note, instance, editor, pane, win, notes, context, library };
 }
 
-test("hidden reader deck inserts Markdown, native math and translated selections without replacing editor state", async () => {
+test("hidden reader deck inserts the selected answer with Markdown, native math and PDF links", async () => {
 	const { notes, win, pdf, commands, created } = nativeFixture();
-	const entry = { text: "A < B \\(x_i\\)", translation: "基线 $z$\n\\[\ny = 2\n\\]", page: 4 };
-	await notes.addTranslation(win, pdf, entry);
+	const text = "## Results\n\n- **Spring**\n- <img onerror=x> [link](javascript:abc)\n\nA < B \\(x_i\\) [p. 4]\n\n\\[\ny = 2\n\\]\n\nIgnored";
+	const message = { role: "assistant", text, sources: [{ key: pdf.key, pages: [4] }] };
+	await notes.save(pdf, message, text.split("\n\nIgnored")[0], win);
 	const [command] = commands;
 	assert.equal(command.action, "insertHTML");
 	assert.equal(command.pos, null);
+	assert.match(command.html, /<h2>Results<\/h2>\s*<ul>\s*<li><strong>Spring/);
+	assert.doesNotMatch(command.html, /Ignored|<img|href="javascript:/);
 	assert.match(command.html, /A &lt; B <span class="math">\$x_i\$<\/span>/);
 	assert.match(command.html, /<pre class="math">\$\$\s*y = 2\s*\$\$<\/pre>/);
 	assert.match(command.html, /open-pdf\/groups\/41\/items\/SNOW\?page=4.*Ice &amp; Snow/);
-	const text = "## Results\n\n- **Spring**\n- <img onerror=x> [link](javascript:abc)\n\nIgnored";
-	await notes.save(pdf, { role: "assistant", text }, text.split("\n\nIgnored")[0], win);
-	assert.match(commands[1].html, /<h2>Results<\/h2>\s*<ul>\s*<li><strong>Spring/);
-	assert.doesNotMatch(commands[1].html, /Ignored|<img|<a /);
 	assert.equal(created.length, 0);
 });
 

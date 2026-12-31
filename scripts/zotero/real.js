@@ -1,4 +1,4 @@
-/* global Zotero, IOUtils, fixture, checkRealRanges, checkRealRestart, resumeRealRestart, checkRealSaved, checkRealPaste, importPaper, realInput, runProbe, checkRealGraph, checkRealPane, checkRealScope, checkRealSettings, checkRealResearch, checkRealAnnotation, checkRealSelection, checkRealChat, checkRealBilingual, checkRealVision, checkRealDialog, checkRealSummary, checkRealFilters, checkRealPrompts, checkRealTools, checkRealRecovery, checkRealExtraction */
+/* global Zotero, IOUtils, fixture, checkRealRanges, checkRealRestart, resumeRealRestart, checkRealSaved, checkRealPaste, importPaper, realInput, runProbe, checkRealGraph, checkRealPane, checkRealScope, checkRealSettings, checkRealResearch, checkRealAnnotation, checkRealSelection, checkRealChat, checkRealVision, checkRealDialog, checkRealSummary, checkRealFilters, checkRealPrompts, checkRealTools, checkRealExtraction */
 /* exported startup */
 function startup() {
 	runProbe(async data => {
@@ -173,9 +173,7 @@ function startup() {
 					await pause(30000);
 					throw Error("Cmd+Q did not quit Zotero");
 				}
-				else if (fixture.case === "bilingual") await checkRealBilingual(context);
 				else if (["scan", "ocr", "mineru"].includes(fixture.case)) await checkRealExtraction(context);
-				else if (fixture.case === "recovery") await checkRealRecovery(context);
 				else if (fixture.case === "paste") await checkRealPaste(context);
 				else if (fixture.case === "vision") await checkRealVision(context);
 				else if (fixture.case === "dialog") await checkRealDialog(context);

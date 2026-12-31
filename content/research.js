@@ -9,8 +9,7 @@
 		["解释公式", "沿用原文记号，解释各符号和假设，逐步说明公式的推导及用途。"],
 		["分析实验", "按数据集、基线、指标与消融实验梳理证据，指出结果支持的结论及局限。"],
 		["梳理批注", "按主题整理我的批注，区分论文原文、个人评论和待核实的问题。", "annotations"],
-		["MinerU", "", "mineru"],
-		["翻译选文", "将选文翻译为中文，保留原始公式、引用编号和专业术语。"]
+		["MinerU", "", "mineru"]
 	].map(([name, prompt, action]) => ({ name, prompt, action }));
 	const tasks = new Map(prompts.filter(p => p.action && p.action !== "compare").map(p => [p.action, p.name]));
 

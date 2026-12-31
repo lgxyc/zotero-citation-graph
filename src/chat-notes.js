@@ -25,7 +25,6 @@ var ChatNotes = (() => {
 		const { source: ordinal, explicit, quote } = tokens[i].meta;
 		const page = Number(tokens[i].content);
 		const raw = "[" + (explicit ? "S" + ordinal + " " : "") + "p. " + page + "]";
-		if (!message) return raw + (quote ? "⟦" + escape(quote) + "⟧" : "");
 		const source = message.sources?.[ordinal - 1];
 		if (source?.kind === "摘要" || !source?.pages?.includes(page) || (!explicit && message.sources.length > 1))
 			return raw + (transcript && quote ? "⟦" + escape(quote) + "⟧" : "") + "（未匹配来源）";
@@ -46,14 +45,6 @@ var ChatNotes = (() => {
 		const standalone = message.comparison === true || message.sources?.length > 1;
 		const html = markdown.render(text, { attachment, message }) + coverage(attachment, message, standalone);
 		return NativeNotes.add(win, attachment, html, standalone);
-	}
-
-	async function addTranslation(win, pdf, { text, translation, page }) {
-		if (!Number.isSafeInteger(page) || page < 1) throw Error("原文页码无效");
-		const title = (pdf.parentItem || pdf).getField("title");
-		const html = "<blockquote>" + markdown.render(text) + "</blockquote>" + markdown.render(translation)
-			+ "<p>" + link(pdf, pdf.key, page, title + " · p. " + page) + "</p>";
-		return NativeNotes.add(win, pdf, html);
 	}
 
 	function coverage(attachment, message, comparison = false) {
@@ -141,5 +132,5 @@ var ChatNotes = (() => {
 		return true;
 	}
 
-	return { save, addTranslation, transcript, exportSession };
+	return { save, transcript, exportSession };
 })();

@@ -14,8 +14,8 @@ from run import run
 SOURCE = Path(__file__).parent
 CACHE = Path.home() / ".cache/zotero-research-workspace/papers"
 CASES = (
-    "graph", "annotation", "chat", "bilingual", "research", "selection", "vision", "dialog",
-    "summary", "filters", "prompts", "tools", "recovery", "saved", "paste", "ranges", "restart",
+    "graph", "annotation", "chat", "research", "selection", "vision", "dialog",
+    "summary", "filters", "prompts", "tools", "saved", "paste", "ranges", "restart",
 )
 
 EXTRA = ("scan", "ocr", "mineru")
@@ -103,8 +103,6 @@ def check(binary, xpi, output, cases=CASES, cache=CACHE, mcp_python=None, deriva
             for attempt in range(1, 4):
                 folder = root / (case if attempt == 1 else f"{case}-{attempt}")
                 folder.mkdir()
-                if case == "recovery":
-                    (folder / "profile/citation-graph-translations").mkdir(mode=0o500, parents=True)
                 probe = folder / "real.js"
                 probe.write_text(driver)
                 if hashlib.sha256(xpi.read_bytes()).hexdigest() != inputs["xpi"]:

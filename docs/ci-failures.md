@@ -7,3 +7,9 @@ Keep one section per cause. Describe the diagnostic evidence, correction and reu
 - PR number, run/attempt link, full failing SHA, job and step, sanitized evidence, action taken and local verification result or reason unavailable.
 
 Use a pending entry while investigating an unknown cause. Omit credentials, personal data and raw logs. Keep subsequent remote verification links and outcomes in the PR so a successful check requires no further documentation commit. Add entries only for observed failures.
+
+## Selection before the library item tree is attached
+
+The [isolated graph probe](../scripts/zotero/probe.js) started creating records when the tab bar appeared. Zotero 10.0.11 initializes the collection and item views separately. Until the first collection binds its item tree, `CollectionTree.selectItems` can call `waitForLoad()` on a null reference. The probe now waits for that binding and for the attached tree to load before creating records. The [offline regression test](../tests/workspace.test.cjs) delays the binding and checks that a load failure reaches the caller.
+
+- [PR #44](https://github.com/lgxyc/zotero-research-workspace/pull/44), [run 52915800173, attempt 1](https://github.com/lgxyc/zotero-research-workspace/actions/runs/52915800173/attempts/1), `a80f296db4c8013d5f49f68b16aab78c445a3a62`, `verify` / `Exercise the XPI in an isolated Zotero profile`. The step failed with `this.itemTreeView is null` at `collectionTree.js:767`. Reproduced the failure offline with the bundled selection method and a delayed binding. With the readiness check in place, the same fixture selected its item and `node --test tests/workspace.test.cjs` passed.
